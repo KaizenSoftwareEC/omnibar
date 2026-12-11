@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend build (type-check + Vite)
+        run: npm run build
+
+      - name: Core tests (parsers, model, auth helpers)
+        run: cargo test -p omnibar-core
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+        continue-on-error: true
+
+      - name: Clippy (core)
+        run: cargo clippy -p omnibar-core --all-targets -- -D warnings
+
+      - name: Check Tauri backend for Windows MSVC
+        run: cargo check -p omnibar --target x86_64-pc-windows-msvc

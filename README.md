@@ -1,0 +1,97 @@
+# OmniBar
+
+**AI plan quotas and balances in your Windows tray — no provider CLI required.**
+
+OmniBar is a small Tauri 2 desktop app (Rust backend + React) that lives in the
+Windows system tray. Left-click the tray icon to open the floating panel and see,
+alphabetically, the quota windows, plan and balances of:
+
+| Provider        | Quota windows shown                                   | Balance shown          | How you sign in (no CLI installed) |
+| --------------- | ----------------------------------------------------- | ---------------------- | ---------------------------------- |
+| **Antigravity** | Gemini / Claude-GPT buckets (5h, 7d…)                 | —                      | Import a Google access token (see limitations) |
+| **Claude**      | 5 hour, 7 day (Sonnet/Opus scoped when reported)      | Extra usage remaining  | Paste an OAuth token; own browser login in progress |
+| **Codex**       | 5 hour, 7 day, code-review window                     | ChatGPT credits (USD)  | Paste an OAuth token / PAT; own browser login in progress |
+| **Kimi**        | 5 hour, 7 day, monthly total quota                    | Booster wallet (CNY)   | `sk-kimi-…` API key, or device-code login (fully CLI-free) |
+
+## Why OmniBar?
+
+Most quota widgets only work if you already installed each vendor's CLI and
+logged in through it, because they read the CLI's local credential files.
+OmniBar keeps credentials **itself**: you paste an API key / OAuth token once
+(or sign in with its own login flow), it stores the secret in the **Windows
+Credential Manager**, and the Rust backend queries each provider directly.
+If a refresh fails, the panel keeps showing the last known values marked
+`STALE` instead of going blank. One provider being down never erases the others.
+
+## Themes
+
+The panel and widget are styled entirely with CSS custom properties, so skins
+are runtime-switchable extremes, not recompiles. Bundled themes:
+**Glass Midnight** (default), **EVA Segmented** (angular HUD, mono, ticked
+bars), **Vapor Slabs** (sunset gradients), and **Paper Brutalist** (flat ink
+on paper). Adding a theme = adding one `[data-theme="…"]` token block in
+`src/themes.css`.
+
+- Tray panel, plus an optional always-on-top floating **widget** (tray menu → *Toggle floating widget*) showing the tightest quota.
+- Low-quota windows turn critical-red below a remaining threshold (default 20%).
+- Auto-start with Windows (tray menu), refreshes every 5 minutes and on demand.
+- Offline demo mode with synthetic data when running outside the desktop shell.
+
+## Install / build from source
+
+Requirements: Windows 10 1809+ / 11 (WebView2 runtime is preinstalled on
+Windows 11), Rust 1.77+, Node.js 20+, and for packaging the
+Visual Studio Build Tools with *Desktop development with C++*.
+
+```powershell
+npm install
+cargo install tauri-cli --version "^2"
+npm run tauri build        # NSIS installer + portable exe under src-tauri/target/release/bundle/
+```
+
+For development:
+
+```powershell
+npm run tauri dev          # hot-reload frontend + native shell
+cargo test -p omnibar-core # provider parsers, model, auth helpers (headless)
+npm run build              # frontend type-check + production build
+```
+
+## Privacy & security
+
+Local-first: no OmniBar account, no analytics, no telemetry, no ads.
+Network requests go only to the four providers' usage endpoints
+(`api.anthropic.com`, `chatgpt.com`, `api.kimi.com`,
+`daily-cloudcode-pa.googleapis.com`) over HTTPS. Secrets live in the Windows
+Credential Manager and are **never** sent to the renderer, logged, or shown
+again in the UI. See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
+
+> OmniBar is a community project, not affiliated with Anthropic, OpenAI,
+> Moonshot AI or Google. Provider quota endpoints are undocumented and can
+> change without notice; parsers fail closed to last-known-good data.
+
+## Known limitations
+
+- **Own OAuth login**: Kimi's device-code flow payloads are implemented and
+  verified against the reference implementation. The Claude/Codex browser
+  authorize flows (PKCE builders in `crates/omnibar-core/src/auth.rs`) still
+  need end-to-end verification with a real account — until then, paste a
+  token in *Connect accounts*. Whether a plain OpenAI API key is accepted by
+  the Codex usage endpoint is unverified.
+- **Antigravity**: Google publishes no OAuth client for third-party quota
+  apps, so the adapter works from an imported access token and fails closed
+  (`LOGIN REQUIRED`) until one is provided. It intentionally uses the
+  `daily-cloudcode-pa` host — the unprefixed host returns dummy fractions.
+- Installers are not code-signed yet (Windows SmartScreen may warn).
+
+## Contributing
+
+PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Provider parsers are
+pure functions with fixture tests; please add a fixture when you touch one.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Inspired by
+[KimiCodeBar-Windows](https://github.com/JYH1878/KimiCodeBar-Windows) (tray
+behavior) and [ai-usage-dashboard](https://github.com/neyham/ai-usage-dashboard)
+(themeable quota cards).
