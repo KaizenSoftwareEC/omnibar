@@ -76,6 +76,7 @@ body {
   border-radius: var(--radius); clip-path: var(--card-clip); padding: 14px 16px;
 }
 .settings h2 { margin: 0 0 6px; font-size: 15px; font-family: var(--font-display); }
+.settings h2.settings-sub { margin-top: 16px; }
 .secret-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
 .secret-row label { min-width: 96px; }
 .secret-row input {

@@ -13,13 +13,117 @@ use omnibar_core::providers::{
 use omnibar_core::{
     sort_snapshots, ProviderId, ProviderSnapshot, SecretStore, SnapshotStatus, VaultError,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const VAULT_SERVICE: &str = "OmniBar";
-const REFRESH_INTERVAL_SECS: u64 = 300; // 5 minutes, adaptive refresh is a later task
+
+/// User configuration persisted next to the app (`settings.json` in the OS
+/// config dir). The frontend mirrors language/theme from here so the tray
+/// menu, widget and panel always agree.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    /// "en" | "es"
+    pub language: String,
+    /// glass | eva | vapor | paper
+    pub theme: String,
+    pub refresh_interval_minutes: u64,
+    pub alert_threshold_percent: f64,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            language: "en".into(),
+            theme: "glass".into(),
+            refresh_interval_minutes: 5,
+            alert_threshold_percent: 20.0,
+        }
+    }
+}
+
+impl AppSettings {
+    fn normalized(mut self) -> Self {
+        if !matches!(self.language.as_str(), "en" | "es") {
+            self.language = "en".into();
+        }
+        if !matches!(self.theme.as_str(), "glass" | "eva" | "vapor" | "paper") {
+            self.theme = "glass".into();
+        }
+        self.refresh_interval_minutes = self.refresh_interval_minutes.clamp(1, 1440);
+        if !self.alert_threshold_percent.is_finite() {
+            self.alert_threshold_percent = 20.0;
+        }
+        self.alert_threshold_percent = self.alert_threshold_percent.clamp(0.0, 100.0);
+        self
+    }
+
+    fn load(path: &PathBuf) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
+            .unwrap_or_default()
+            .normalized()
+    }
+
+    fn save(&self, path: &PathBuf) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let body = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(path, body).map_err(|e| e.to_string())
+    }
+}
+
+/// Localized tray strings. The renderer owns the full dictionaries in
+/// src/locales/*.json; the tray only needs these four labels + tooltip.
+fn tray_labels(
+    lang: &str,
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
+    match lang {
+        "es" => (
+            "Actualizar cuotas",
+            "Alternar widget flotante",
+            "Iniciar con Windows",
+            "Salir de OmniBar",
+            "OmniBar — cuotas de planes de IA",
+        ),
+        _ => (
+            "Refresh quotas",
+            "Toggle floating widget",
+            "Start with Windows",
+            "Quit OmniBar",
+            "OmniBar — AI plan quotas",
+        ),
+    }
+}
+
+fn tray_menu(
+    app: &tauri::AppHandle,
+    lang: &str,
+) -> Result<tauri::menu::Menu<tauri::Wry>, Box<dyn std::error::Error>> {
+    use tauri::menu::{Menu, MenuItem};
+    let (refresh, widget, autostart, quit, _) = tray_labels(lang);
+    let refresh_item = MenuItem::with_id(app, "refresh", refresh, true, None::<&str>)?;
+    let widget_item = MenuItem::with_id(app, "widget", widget, true, None::<&str>)?;
+    let autostart_item = MenuItem::with_id(app, "autostart", autostart, true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
+    Ok(Menu::with_items(
+        app,
+        &[&refresh_item, &widget_item, &autostart_item, &quit_item],
+    )?)
+}
 
 fn now_unix() -> i64 {
     SystemTime::now()
@@ -67,6 +171,20 @@ struct AppState {
     store: KeyringStore,
     /// Last-known-good snapshot per provider, shown stale on refresh failure.
     cache: Mutex<HashMap<ProviderId, ProviderSnapshot>>,
+    settings: Mutex<AppSettings>,
+    settings_path: Mutex<Option<PathBuf>>,
+}
+
+fn current_settings(state: &AppState) -> AppSettings {
+    state.settings.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+fn persist_settings(state: &AppState, settings: &AppSettings) -> Result<(), String> {
+    let path = state.settings_path.lock().ok().and_then(|p| p.clone());
+    match path {
+        Some(p) => settings.save(&p),
+        None => Ok(()), // setup() has not resolved the config dir yet
+    }
 }
 
 fn empty_snapshot(provider: ProviderId, status: SnapshotStatus, detail: &str) -> ProviderSnapshot {
@@ -79,23 +197,17 @@ fn empty_snapshot(provider: ProviderId, status: SnapshotStatus, detail: &str) ->
         fetched_at_unix: now_unix(),
         stale: false,
         detail: Some(detail.to_string()),
+        detail_value: None,
     }
 }
 
+/// Returns an i18n key (renderer translates it via src/locales/*.json).
 fn login_hint(provider: ProviderId) -> &'static str {
     match provider {
-        ProviderId::Claude => {
-            "Paste a Claude OAuth token in Settings — OmniBar does not need the Claude Code CLI installed."
-        }
-        ProviderId::Codex => {
-            "Paste a Codex/ChatGPT OAuth token (or PAT) in Settings — no Codex CLI required."
-        }
-        ProviderId::Kimi => {
-            "Paste a Kimi Code API key (sk-kimi-…) in Settings, or use Kimi device login."
-        }
-        ProviderId::Antigravity => {
-            "Import an Antigravity/Google access token in Settings (Antigravity has no public OAuth client to log in with directly)."
-        }
+        ProviderId::Claude => "detail.loginClaude",
+        ProviderId::Codex => "detail.loginCodex",
+        ProviderId::Kimi => "detail.loginKimi",
+        ProviderId::Antigravity => "detail.loginAntigravity",
     }
 }
 
@@ -103,8 +215,8 @@ fn login_hint(provider: ProviderId) -> &'static str {
 enum FetchError {
     AuthExpired,
     RateLimited(Option<u64>),
-    /// Sanitized message only — never contains the token or response body.
-    Unavailable(String),
+    /// (i18n key, optional interpolation value) — never token/response body.
+    Unavailable(&'static str, Option<i64>),
 }
 
 async fn fetch_live(
@@ -122,9 +234,7 @@ async fn fetch_live(
                 .header("user-agent", "claude-cli/2.1.323 (external, cli)")
                 .send()
                 .await
-                .map_err(|e| {
-                    FetchError::Unavailable(format!("network error ({})", e.is_timeout()))
-                })?;
+                .map_err(|_| FetchError::Unavailable("detail.networkError", None))?;
             let sc = resp.status().as_u16();
             let ra = retry_after_secs(&resp);
             let body = resp.json::<Value>().await.unwrap_or(Value::Null);
@@ -137,7 +247,7 @@ async fn fetch_live(
                 .header("user-agent", "CodexBar")
                 .send()
                 .await
-                .map_err(|_| FetchError::Unavailable("network error".into()))?;
+                .map_err(|_| FetchError::Unavailable("detail.networkError", None))?;
             let sc = resp.status().as_u16();
             let ra = retry_after_secs(&resp);
             let body = resp.json::<Value>().await.unwrap_or(Value::Null);
@@ -149,7 +259,7 @@ async fn fetch_live(
                 .bearer_auth(token)
                 .send()
                 .await
-                .map_err(|_| FetchError::Unavailable("network error".into()))?;
+                .map_err(|_| FetchError::Unavailable("detail.networkError", None))?;
             let sc = resp.status().as_u16();
             let ra = retry_after_secs(&resp);
             let body = resp.json::<Value>().await.unwrap_or(Value::Null);
@@ -166,7 +276,7 @@ async fn fetch_live(
                 .json(&serde_json::json!({}))
                 .send()
                 .await
-                .map_err(|_| FetchError::Unavailable("network error".into()))?;
+                .map_err(|_| FetchError::Unavailable("detail.networkError", None))?;
             let sc = resp.status().as_u16();
             let ra = retry_after_secs(&resp);
             let body = resp.json::<Value>().await.unwrap_or(Value::Null);
@@ -179,13 +289,14 @@ async fn fetch_live(
         401 | 403 => return Err(FetchError::AuthExpired),
         429 => return Err(FetchError::RateLimited(retry_after)),
         other => {
-            return Err(FetchError::Unavailable(format!(
-                "provider returned HTTP {other}"
-            )))
+            return Err(FetchError::Unavailable(
+                "detail.httpError",
+                Some(other as i64),
+            ))
         }
     }
     if body.is_null() {
-        return Err(FetchError::Unavailable("invalid response body".into()));
+        return Err(FetchError::Unavailable("detail.invalidResponse", None));
     }
 
     let parsed = match provider {
@@ -194,7 +305,7 @@ async fn fetch_live(
         ProviderId::Kimi => parse_kimi_usage(&body, now),
         ProviderId::Antigravity => parse_antigravity_quota(&body, None, now),
     };
-    parsed.map_err(|e| FetchError::Unavailable(e.to_string()))
+    parsed.map_err(|_| FetchError::Unavailable("detail.invalidResponse", None))
 }
 
 fn retry_after_secs(resp: &reqwest::Response) -> Option<u64> {
@@ -242,7 +353,7 @@ async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
                 out.push(empty_snapshot(
                     provider,
                     SnapshotStatus::AuthExpired,
-                    "Session expired — paste a fresh token in Settings.",
+                    "detail.sessionExpired",
                 ));
             }
             Err(FetchError::RateLimited(secs)) => {
@@ -252,7 +363,11 @@ async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
                     .ok()
                     .and_then(|c| c.get(&provider).cloned())
                     .unwrap_or_else(|| {
-                        empty_snapshot(provider, SnapshotStatus::Unavailable, "rate limited")
+                        empty_snapshot(
+                            provider,
+                            SnapshotStatus::Unavailable,
+                            "detail.rateLimitedFallback",
+                        )
                     });
                 snap.status = SnapshotStatus::RateLimited {
                     retry_after_secs: secs,
@@ -260,15 +375,16 @@ async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
                 snap.stale = true;
                 out.push(snap);
             }
-            Err(FetchError::Unavailable(msg)) => {
+            Err(FetchError::Unavailable(key, value)) => {
                 let mut snap = state
                     .cache
                     .lock()
                     .ok()
                     .and_then(|c| c.get(&provider).cloned())
-                    .unwrap_or_else(|| empty_snapshot(provider, SnapshotStatus::Unavailable, &msg));
+                    .unwrap_or_else(|| empty_snapshot(provider, SnapshotStatus::Unavailable, key));
                 snap.stale = true;
-                snap.detail = Some(msg);
+                snap.detail = Some(key.to_string());
+                snap.detail_value = value;
                 out.push(snap);
             }
         }
@@ -285,6 +401,57 @@ fn parse_provider(s: &str) -> Result<ProviderId, String> {
         "kimi" => Ok(ProviderId::Kimi),
         other => Err(format!("unknown provider: {other}")),
     }
+}
+
+#[tauri::command]
+fn get_settings(state: tauri::State<'_, Arc<AppState>>) -> Result<AppSettings, String> {
+    Ok(current_settings(&state))
+}
+
+/// Merge-update persisted settings. Language changes rebuild the tray menu
+/// immediately so native UI follows the new language without a restart.
+#[tauri::command]
+fn update_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    language: Option<String>,
+    theme: Option<String>,
+    refresh_interval_minutes: Option<u64>,
+    alert_threshold_percent: Option<f64>,
+) -> Result<AppSettings, String> {
+    let mut updated = current_settings(&state);
+    let old_language = updated.language.clone();
+    if let Some(language) = language {
+        if !matches!(language.as_str(), "en" | "es") {
+            return Err(format!("unsupported language: {language}"));
+        }
+        updated.language = language;
+    }
+    if let Some(theme) = theme {
+        updated.theme = theme;
+    }
+    if let Some(refresh_interval_minutes) = refresh_interval_minutes {
+        updated.refresh_interval_minutes = refresh_interval_minutes;
+    }
+    if let Some(alert_threshold_percent) = alert_threshold_percent {
+        updated.alert_threshold_percent = alert_threshold_percent;
+    }
+    let updated = updated.normalized();
+
+    if let Ok(mut guard) = state.settings.lock() {
+        *guard = updated.clone();
+    }
+    persist_settings(&state, &updated)?;
+
+    if updated.language != old_language {
+        if let Some(tray) = app.tray_by_id("omnibar-tray") {
+            let menu = tray_menu(&app, &updated.language).map_err(|e| e.to_string())?;
+            tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+            let (_, _, _, _, tooltip) = tray_labels(&updated.language);
+            tray.set_tooltip(Some(tooltip)).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -338,6 +505,8 @@ fn main() {
     let state = Arc::new(AppState {
         store: KeyringStore,
         cache: Mutex::new(HashMap::new()),
+        settings: Mutex::new(AppSettings::default()),
+        settings_path: Mutex::new(None),
     });
 
     tauri::Builder::default()
@@ -347,21 +516,23 @@ fn main() {
         ))
         .manage(state.clone())
         .setup(move |app| {
-            use tauri::menu::{Menu, MenuItem};
             use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
             use tauri::Emitter;
+            use tauri::Manager as _;
 
-            let refresh_item =
-                MenuItem::with_id(app, "refresh", "Refresh quotas", true, None::<&str>)?;
-            let widget_item =
-                MenuItem::with_id(app, "widget", "Toggle floating widget", true, None::<&str>)?;
-            let autostart_item =
-                MenuItem::with_id(app, "autostart", "Start with Windows", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit OmniBar", true, None::<&str>)?;
-            let menu = Menu::with_items(
-                app,
-                &[&refresh_item, &widget_item, &autostart_item, &quit_item],
-            )?;
+            // Load persisted settings (language/theme/interval/threshold).
+            if let Ok(dir) = app.path().app_config_dir() {
+                let path = dir.join("settings.json");
+                if let Ok(mut slot) = state.settings_path.lock() {
+                    *slot = Some(path.clone());
+                }
+                if let Ok(mut slot) = state.settings.lock() {
+                    *slot = AppSettings::load(&path);
+                }
+            }
+            let lang = current_settings(&state).language;
+            let menu = tray_menu(app.handle(), &lang)?;
+            let (_, _, _, _, tooltip) = tray_labels(&lang);
 
             let tray = TrayIconBuilder::with_id("omnibar-tray")
                 .icon(
@@ -369,7 +540,7 @@ fn main() {
                         .cloned()
                         .expect("bundled app icon required (icons/icon.png)"),
                 )
-                .tooltip("OmniBar — AI plan quotas")
+                .tooltip(tooltip)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
@@ -415,7 +586,11 @@ fn main() {
             let periodic_state = state.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    tokio::time::sleep(Duration::from_secs(REFRESH_INTERVAL_SECS)).await;
+                    // Interval is re-read each cycle so settings apply live.
+                    let mins = current_settings(&periodic_state)
+                        .refresh_interval_minutes
+                        .max(1);
+                    tokio::time::sleep(Duration::from_secs(mins * 60)).await;
                     let snaps = compute_snapshots(&periodic_state).await;
                     let _ = handle.emit("snapshots-updated", &snaps);
                 }
@@ -425,7 +600,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_snapshots,
             save_secret,
-            delete_secret
+            delete_secret,
+            get_settings,
+            update_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running OmniBar");

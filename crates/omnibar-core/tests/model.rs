@@ -29,6 +29,7 @@ fn sort_snapshots_orders_by_display_name() {
         fetched_at_unix: 0,
         stale: false,
         detail: None,
+        detail_value: None,
     };
     let mut snaps = vec![
         mk(ProviderId::Kimi),

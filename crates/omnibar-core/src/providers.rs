@@ -123,15 +123,17 @@ fn base(provider: ProviderId, now: i64) -> ProviderSnapshot {
         fetched_at_unix: now,
         stale: false,
         detail: None,
+        detail_value: None,
     }
 }
 
 fn label_for_window_seconds(secs: u64) -> String {
+    // Canonical durations use i18n keys; the renderer translates `window.*`.
     match secs {
-        18000 => "5 hour".into(),
-        604800 => "7 day".into(),
-        3600 => "1 hour".into(),
-        86400 => "1 day".into(),
+        18000 => "window.5h".into(),
+        604800 => "window.7d".into(),
+        3600 => "window.1h".into(),
+        86400 => "window.1d".into(),
         s if s % 86400 == 0 => format!("{} day", s / 86400),
         s if s % 3600 == 0 => format!("{} hour", s / 3600),
         s => format!("{}s", s),
@@ -165,9 +167,9 @@ pub fn parse_claude_usage(
                 .and_then(|s| s.get("model"))
                 .and_then(|m| get_str(m, &["displayName", "id"]));
             let (id, label) = match (kind, model) {
-                ("session", _) => ("session".to_string(), "5 hour".to_string()),
-                ("weekly_all", _) => ("weekly_all".to_string(), "7 day".to_string()),
-                ("weekly_scoped", Some(m)) => (format!("weekly_{m}"), format!("7 day · {m}")),
+                ("session", _) => ("session".to_string(), "window.5h".to_string()),
+                ("weekly_all", _) => ("weekly_all".to_string(), "window.7d".to_string()),
+                ("weekly_scoped", Some(m)) => (format!("weekly_{m}"), format!("window.7d · {m}")),
                 (k, _) => (k.to_string(), k.replace('_', " ")),
             };
             let reset = lim
@@ -180,8 +182,8 @@ pub fn parse_claude_usage(
     if snap.windows.is_empty() {
         // Legacy shape: five_hour / seven_day {utilization, resets_at} (percent units).
         for (keys, id, label) in [
-            (&["five_hour", "fiveHour"][..], "5h", "5 hour"),
-            (&["seven_day", "sevenDay"][..], "7d", "7 day"),
+            (&["five_hour", "fiveHour"][..], "5h", "window.5h"),
+            (&["seven_day", "sevenDay"][..], "7d", "window.7d"),
             (
                 &["seven_day_sonnet", "sevenDaySonnet"][..],
                 "7d-sonnet",
@@ -222,7 +224,7 @@ pub fn parse_claude_usage(
                 .map(|lim| ((lim - used_cents) / 100.0).max(0.0))
                 .unwrap_or(0.0);
             snap.balances.push(Balance {
-                label: "Extra usage left".into(),
+                label: "balance.extraUsageLeft".into(),
                 amount,
                 currency: get_str(extra, &["currency"]).unwrap_or("USD").to_string(),
             });
@@ -290,7 +292,7 @@ pub fn parse_codex_usage(v: &Value, now: i64) -> Result<ProviderSnapshot, ParseE
         if has && !unlimited {
             if let Some(amount) = get_f64(credits, &["balance"]) {
                 snap.balances.push(Balance {
-                    label: "Credits".into(),
+                    label: "balance.credits".into(),
                     amount,
                     currency: "USD".into(),
                 });
@@ -302,7 +304,8 @@ pub fn parse_codex_usage(v: &Value, now: i64) -> Result<ProviderSnapshot, ParseE
         .and_then(|c| get_f64(c, &["available_count"]))
     {
         if n > 0.0 {
-            snap.detail = Some(format!("{} reset credits available", n as u64));
+            snap.detail = Some("detail.resetCreditsAvailable".into());
+            snap.detail_value = Some(n as i64);
         }
     }
     Ok(snap)
@@ -348,7 +351,7 @@ pub fn parse_kimi_usage(v: &Value, now: i64) -> Result<ProviderSnapshot, ParseEr
                     Some(match unit {
                         "HOUR" => format!("{} hour", dur as u64),
                         "DAY" => format!("{} day", dur as u64),
-                        _ if dur == 300.0 => "5 hour".to_string(),
+                        _ if dur == 300.0 => "window.5h".to_string(),
                         _ => format!("{} min", dur as u64),
                     })
                 })
@@ -359,10 +362,10 @@ pub fn parse_kimi_usage(v: &Value, now: i64) -> Result<ProviderSnapshot, ParseEr
         }
     }
     if let Some(usage) = v.get("usage") {
-        add_usage(&mut snap, usage, "usage", "5 hour");
+        add_usage(&mut snap, usage, "usage", "window.5h");
     }
     if let Some(total) = v.get("totalQuota").or_else(|| v.get("total_quota")) {
-        add_usage(&mut snap, total, "total", "Total quota");
+        add_usage(&mut snap, total, "total", "window.total");
     }
     if snap.windows.is_empty() {
         return Err(ParseError("kimi usages: no quota windows".into()));
@@ -375,7 +378,7 @@ pub fn parse_kimi_usage(v: &Value, now: i64) -> Result<ProviderSnapshot, ParseEr
             if let Some(balance) = wallet.get("balance") {
                 if let Some(left) = get_f64(balance, &["amountLeft", "amount_left"]) {
                     snap.balances.push(Balance {
-                        label: "Booster wallet".into(),
+                        label: "balance.boosterWallet".into(),
                         amount: left / 1e8,
                         currency: "CNY".into(),
                     });
@@ -425,9 +428,9 @@ pub fn parse_antigravity_quota(
                 .map(str::to_string)
                 .unwrap_or_else(|| {
                     if bucket_id.contains("week") || bucket_id.contains("7d") {
-                        "7 day".into()
+                        "window.7d".into()
                     } else if bucket_id.contains("session") || bucket_id.contains("5h") {
-                        "5 hour".into()
+                        "window.5h".into()
                     } else if group_name.is_empty() {
                         bucket_id.to_string()
                     } else {

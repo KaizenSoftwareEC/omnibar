@@ -1,0 +1,72 @@
+{
+  "app": {
+    "title": "OmniBar",
+    "refresh": "Refresh",
+    "refreshing": "Refreshing…",
+    "theme": "Theme",
+    "language": "Language",
+    "loading": "Loading quotas…",
+    "footer": "Local-first · secrets stay in Windows Credential Manager · no telemetry"
+  },
+  "demo": {
+    "banner": "SYNTHETIC DEMO · OFFLINE — no accounts connected"
+  },
+  "widget": {
+    "noData": "no data"
+  },
+  "status": {
+    "live": "LIVE",
+    "stale": "STALE",
+    "loginRequired": "LOGIN REQUIRED",
+    "sessionExpired": "SESSION EXPIRED",
+    "rateLimited": "RATE LIMITED",
+    "unavailable": "UNAVAILABLE"
+  },
+  "quota": {
+    "left": "{{percent}}% left",
+    "resetIn": "resets in {{when}}"
+  },
+  "window": {
+    "1h": "1 hour",
+    "5h": "5 hour",
+    "7d": "7 day",
+    "1d": "1 day",
+    "primary": "primary",
+    "secondary": "secondary",
+    "codeReview": "code review",
+    "total": "Total quota"
+  },
+  "balance": {
+    "extraUsageLeft": "Extra usage left",
+    "credits": "Credits",
+    "boosterWallet": "Booster wallet"
+  },
+  "settings": {
+    "title": "Connect accounts",
+    "description": "Paste an API key / OAuth token per provider. Stored only in the Windows Credential Manager, used only by the OmniBar backend — the official CLIs do not need to be installed.",
+    "placeholderSaved": "•••• saved — paste to replace",
+    "placeholderEmpty": "paste token / API key",
+    "save": "Save",
+    "saved": "{{provider}} saved to Credential Manager.",
+    "saveFailed": "Could not save {{provider}}.",
+    "desktopOnly": "Saving keys works in the desktop app (Windows Credential Manager).",
+    "configuration": "Configuration",
+    "refreshInterval": "Refresh every (minutes)",
+    "alertThreshold": "Alert when remaining below (%)",
+    "apply": "Apply",
+    "configSaved": "Configuration saved.",
+    "configFailed": "Could not save configuration."
+  },
+  "detail": {
+    "loginClaude": "Paste a Claude OAuth token in Settings — OmniBar does not need the Claude Code CLI installed.",
+    "loginCodex": "Paste a Codex/ChatGPT OAuth token (or PAT) in Settings — no Codex CLI required.",
+    "loginKimi": "Paste a Kimi Code API key (sk-kimi-…) in Settings, or use Kimi device login.",
+    "loginAntigravity": "Import an Antigravity/Google access token in Settings (Antigravity has no public OAuth client to log in with directly).",
+    "sessionExpired": "Session expired — paste a fresh token in Settings.",
+    "networkError": "Network error. Showing last known values if available.",
+    "httpError": "Provider returned HTTP {{code}}.",
+    "invalidResponse": "The provider response could not be read (it may have changed).",
+    "rateLimitedFallback": "Rate limited by provider.",
+    "resetCreditsAvailable": "{{count}} reset credits available"
+  }
+}

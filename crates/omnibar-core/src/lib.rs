@@ -104,8 +104,12 @@ pub struct ProviderSnapshot {
     pub fetched_at_unix: i64,
     /// True when this is last-known-good data shown after a failed refresh.
     pub stale: bool,
-    /// Sanitized, human-readable detail. Never contains secrets or raw bodies.
+    /// i18n key (e.g. "detail.loginClaude") OR sanitized fallback text when the
+    /// key is not in the frontend dictionary. Never secrets or raw bodies.
+    /// The renderer translates known keys; see src/locales/*.json.
     pub detail: Option<String>,
+    /// Optional numeric interpolation value for `detail` (HTTP code, counts…).
+    pub detail_value: Option<i64>,
 }
 
 impl ProviderSnapshot {
@@ -225,6 +229,7 @@ pub fn demo_snapshots(now_unix: i64) -> Vec<ProviderSnapshot> {
             fetched_at_unix: now_unix,
             stale: false,
             detail: None,
+            detail_value: None,
         },
         ProviderSnapshot {
             provider: ProviderId::Claude,
@@ -234,7 +239,7 @@ pub fn demo_snapshots(now_unix: i64) -> Vec<ProviderSnapshot> {
                 window("7d", "7 day", 63.0, now_unix, 3 * 86400),
             ],
             balances: vec![Balance {
-                label: "Extra usage".into(),
+                label: "balance.extraUsageLeft".into(),
                 amount: 12.50,
                 currency: "USD".into(),
             }],
@@ -242,6 +247,7 @@ pub fn demo_snapshots(now_unix: i64) -> Vec<ProviderSnapshot> {
             fetched_at_unix: now_unix,
             stale: false,
             detail: None,
+            detail_value: None,
         },
         ProviderSnapshot {
             provider: ProviderId::Codex,
@@ -251,7 +257,7 @@ pub fn demo_snapshots(now_unix: i64) -> Vec<ProviderSnapshot> {
                 window("7d", "7 day", 27.0, now_unix, 5 * 86400),
             ],
             balances: vec![Balance {
-                label: "Credits".into(),
+                label: "balance.credits".into(),
                 amount: 3.00,
                 currency: "USD".into(),
             }],
@@ -259,6 +265,7 @@ pub fn demo_snapshots(now_unix: i64) -> Vec<ProviderSnapshot> {
             fetched_at_unix: now_unix,
             stale: false,
             detail: None,
+            detail_value: None,
         },
         ProviderSnapshot {
             provider: ProviderId::Kimi,
@@ -268,7 +275,7 @@ pub fn demo_snapshots(now_unix: i64) -> Vec<ProviderSnapshot> {
                 window("7d", "7 day", 46.0, now_unix, 2 * 86400),
             ],
             balances: vec![Balance {
-                label: "Booster wallet".into(),
+                label: "balance.boosterWallet".into(),
                 amount: 25.00,
                 currency: "CNY".into(),
             }],
@@ -276,6 +283,7 @@ pub fn demo_snapshots(now_unix: i64) -> Vec<ProviderSnapshot> {
             fetched_at_unix: now_unix,
             stale: false,
             detail: None,
+            detail_value: None,
         },
     ];
     sort_snapshots(&mut snaps);

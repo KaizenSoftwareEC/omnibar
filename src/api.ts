@@ -31,8 +31,25 @@ export interface ProviderSnapshot {
   status: SnapshotStatus;
   fetched_at_unix: number;
   stale: boolean;
+  /** i18n key from the backend (src/locales/*.json) or sanitized fallback text. */
   detail: string | null;
+  detail_value: number | null;
 }
+
+/** Persisted user configuration (backend settings.json in the desktop app). */
+export interface AppSettings {
+  language: string;
+  theme: string;
+  refresh_interval_minutes: number;
+  alert_threshold_percent: number;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  language: "en",
+  theme: "glass",
+  refresh_interval_minutes: 5,
+  alert_threshold_percent: 20,
+};
 
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
   antigravity: "Antigravity",
@@ -59,50 +76,76 @@ export function demoSnapshots(now = Math.floor(Date.now() / 1000)): ProviderSnap
       provider: "antigravity",
       plan: "Google AI Pro (demo)",
       windows: [
-        win("gemini-5h", "Gemini · 5h", 34, now, 3 * 3600),
-        win("gemini-7d", "Gemini · 7d", 58, now, 4 * 86400),
-        win("claude-gpt-5h", "Claude/GPT · 5h", 71, now, 3600),
+        win("gemini-5h", "Gemini · window.5h", 34, now, 3 * 3600),
+        win("gemini-7d", "Gemini · window.7d", 58, now, 4 * 86400),
+        win("claude-gpt-5h", "Claude/GPT · window.5h", 71, now, 3600),
       ],
       balances: [],
       status: { kind: "ok" },
       fetched_at_unix: now,
       stale: false,
       detail: null,
+      detail_value: null,
     },
     {
       provider: "claude",
       plan: "Claude Max (demo)",
-      windows: [win("5h", "5 hour", 42, now, 2 * 3600), win("7d", "7 day", 63, now, 3 * 86400)],
-      balances: [{ label: "Extra usage", amount: 12.5, currency: "USD" }],
+      windows: [win("5h", "window.5h", 42, now, 2 * 3600), win("7d", "window.7d", 63, now, 3 * 86400)],
+      balances: [{ label: "balance.extraUsageLeft", amount: 12.5, currency: "USD" }],
       status: { kind: "ok" },
       fetched_at_unix: now,
       stale: false,
       detail: null,
+      detail_value: null,
     },
     {
       provider: "codex",
       plan: "ChatGPT Plus (demo)",
-      windows: [win("5h", "5 hour", 18, now, 4 * 3600), win("7d", "7 day", 27, now, 5 * 86400)],
-      balances: [{ label: "Credits", amount: 3, currency: "USD" }],
+      windows: [win("5h", "window.5h", 18, now, 4 * 3600), win("7d", "window.7d", 27, now, 5 * 86400)],
+      balances: [{ label: "balance.credits", amount: 3, currency: "USD" }],
       status: { kind: "ok" },
       fetched_at_unix: now,
       stale: false,
       detail: null,
+      detail_value: null,
     },
     {
       provider: "kimi",
       plan: "Kimi Code (demo)",
-      windows: [win("5h", "5 hour", 85, now, 1800), win("7d", "7 day", 46, now, 2 * 86400)],
-      balances: [{ label: "Booster wallet", amount: 25, currency: "CNY" }],
+      windows: [win("5h", "window.5h", 85, now, 1800), win("7d", "window.7d", 46, now, 2 * 86400)],
+      balances: [{ label: "balance.boosterWallet", amount: 25, currency: "CNY" }],
       status: { kind: "ok" },
       fetched_at_unix: now,
       stale: false,
       detail: null,
+      detail_value: null,
     },
   ]);
 }
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** Desktop app: persisted settings from the Rust backend (null in browser demo). */
+export async function fetchSettings(): Promise<AppSettings | null> {
+  if (!isTauri) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<AppSettings>("get_settings");
+  } catch {
+    return null;
+  }
+}
+
+/** Desktop app: merge-update persisted settings; returns the saved result. */
+export async function updateSettingsRemote(partial: Partial<AppSettings>): Promise<AppSettings> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<AppSettings>("update_settings", {
+    language: partial.language ?? null,
+    theme: partial.theme ?? null,
+    refreshIntervalMinutes: partial.refresh_interval_minutes ?? null,
+    alertThresholdPercent: partial.alert_threshold_percent ?? null,
+  });
+}
 
 /** Fetch sanitized snapshots from the Rust backend; offline demo outside Tauri. */
 export async function fetchSnapshots(): Promise<{ snaps: ProviderSnapshot[]; demo: boolean }> {

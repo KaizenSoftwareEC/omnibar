@@ -54,11 +54,12 @@ fn codex_wham_windows_balance_and_plan() {
     assert_eq!(snap.provider, ProviderId::Codex);
     assert_eq!(snap.plan.as_deref(), Some("pro"));
     assert_eq!(snap.windows.len(), 2);
-    assert_eq!(snap.windows[0].label, "5 hour");
-    assert_eq!(snap.windows[1].label, "7 day");
+    assert_eq!(snap.windows[0].label, "window.5h");
+    assert_eq!(snap.windows[1].label, "window.7d");
     assert_eq!(snap.balances[0].amount, 3.5);
     assert_eq!(snap.balances[0].currency, "USD");
-    assert!(snap.detail.unwrap().contains('2'));
+    assert_eq!(snap.detail.as_deref(), Some("detail.resetCreditsAvailable"));
+    assert_eq!(snap.detail_value, Some(2));
 }
 
 #[test]
