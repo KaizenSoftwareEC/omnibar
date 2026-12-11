@@ -1,0 +1,19 @@
+[package]
+name = "omnibar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OmniBar — Windows tray bar for AI plan quotas and balances (Antigravity, Claude, Codex, Kimi)."
+
+[dependencies]
+omnibar-core = { path = "../crates/omnibar-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+keyring = "3"
+reqwest = { version = "0.12", features = ["json"] }
+tokio = { version = "1", features = ["time"] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

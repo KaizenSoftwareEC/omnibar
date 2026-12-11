@@ -1,0 +1,101 @@
+/*
+ * OmniBar theme system (S4).
+ * Three layers: primitives -> semantic aliases -> components.
+ * A theme is ONLY a set of custom properties on [data-theme="..."] below.
+ * New extreme themes = new block here; components never hardcode colors.
+ */
+
+:root {
+  /* primitives */
+  --p-black: #05070d;
+  --p-white: #f4f7ff;
+  --p-cyan: #22d3ee;
+  --p-magenta: #f0abfc;
+  --p-lime: #a3e635;
+  --p-red: #f87171;
+  --p-amber: #fbbf24;
+  --p-paper: #f5efe2;
+  --p-ink: #171512;
+
+  /* semantic defaults (glass-midnight) */
+  --bg: var(--p-black);
+  --surface: rgb(16 22 38 / 0.78);
+  --surface-edge: rgb(148 197 255 / 0.18);
+  --text: var(--p-white);
+  --text-dim: rgb(226 238 255 / 0.62);
+  --accent: var(--p-cyan);
+  --accent-2: var(--p-magenta);
+  --ok: #34d399;
+  --warn: var(--p-amber);
+  --critical: var(--p-red);
+  --bar-track: rgb(255 255 255 / 0.09);
+
+  /* component */
+  --radius: 18px;
+  --bar-h: 10px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --deco: none;
+}
+
+[data-theme="glass"] {
+  --bg: radial-gradient(120% 140% at 20% 0%, #12325c 0%, var(--p-black) 55%);
+  --surface: rgb(16 22 38 / 0.78);
+  --text: var(--p-white);
+  --accent: var(--p-cyan);
+  --accent-2: var(--p-magenta);
+}
+
+[data-theme="eva"] {
+  /* Classic segmented HUD: near-black, hazard lime, angular cuts, mono type. */
+  --bg: repeating-linear-gradient(0deg, #0a0d05 0 3px, #0d1107 3px 6px);
+  --surface: #111508;
+  --surface-edge: #3f6212;
+  --text: #ecfccb;
+  --text-dim: #a3b18a;
+  --accent: var(--p-lime);
+  --accent-2: var(--p-amber);
+  --ok: var(--p-lime);
+  --bar-track: #1a2410;
+  --radius: 2px;
+  --bar-shape: 0;
+  --card-clip: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+  --font: "Consolas", "SF Mono", monospace;
+  --font-display: var(--font);
+}
+
+[data-theme="vapor"] {
+  /* Vapor slabs: sunset gradient surfaces, oversized rounded bars, magenta/cyan split. */
+  --bg: linear-gradient(160deg, #2b1055 0%, #7597de 130%);
+  --surface: linear-gradient(135deg, rgb(240 171 252 / 0.32), rgb(34 211 238 / 0.22));
+  --surface-edge: rgb(255 255 255 / 0.45);
+  --text: #fff7ff;
+  --text-dim: rgb(255 247 255 / 0.72);
+  --accent: var(--p-magenta);
+  --accent-2: var(--p-cyan);
+  --ok: #6ee7b7;
+  --bar-track: rgb(43 16 85 / 0.45);
+  --radius: 26px;
+  --bar-h: 16px;
+}
+
+[data-theme="paper"] {
+  /* Brutalist paper: flat cream, thick ink borders, hard shadows, no gradients. */
+  --bg: var(--p-paper);
+  --surface: #fffdf4;
+  --surface-edge: var(--p-ink);
+  --text: var(--p-ink);
+  --text-dim: #57534e;
+  --accent: #dc2626;
+  --accent-2: #1d4ed8;
+  --ok: #15803d;
+  --warn: #b45309;
+  --critical: #dc2626;
+  --bar-track: #e7e0c8;
+  --radius: 0;
+  --bar-shape: 0;
+  --bar-h: 14px;
+  --font-display: Georgia, "Times New Roman", serif;
+}
