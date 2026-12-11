@@ -46,13 +46,13 @@ Visual Studio Build Tools with *Desktop development with C++*.
 ```powershell
 npm install
 cargo install tauri-cli --version "^2"
-npm run tauri build        # NSIS installer + portable exe under src-tauri/target/release/bundle/
+cargo tauri build          # NSIS installer + portable exe under src-tauri/target/release/bundle/
 ```
 
 For development:
 
 ```powershell
-npm run tauri dev          # hot-reload frontend + native shell
+cargo tauri dev            # hot-reload frontend + native shell
 cargo test -p omnibar-core # provider parsers, model, auth helpers (headless)
 npm run build              # frontend type-check + production build
 ```
