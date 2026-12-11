@@ -30,7 +30,7 @@ const VAULT_SERVICE: &str = "OmniBar";
 pub struct AppSettings {
     /// "en" | "es"
     pub language: String,
-    /// glass | eva | vapor | paper
+    /// glass | eva | terminal | vapor | paper
     pub theme: String,
     pub refresh_interval_minutes: u64,
     pub alert_threshold_percent: f64,
@@ -52,7 +52,10 @@ impl AppSettings {
         if !matches!(self.language.as_str(), "en" | "es") {
             self.language = "en".into();
         }
-        if !matches!(self.theme.as_str(), "glass" | "eva" | "vapor" | "paper") {
+        if !matches!(
+            self.theme.as_str(),
+            "glass" | "eva" | "terminal" | "vapor" | "paper"
+        ) {
             self.theme = "glass".into();
         }
         self.refresh_interval_minutes = self.refresh_interval_minutes.clamp(1, 1440);

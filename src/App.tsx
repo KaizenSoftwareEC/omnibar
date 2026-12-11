@@ -21,6 +21,7 @@ import "./app.css";
 const THEMES = [
   { id: "glass", label: "Glass Midnight" },
   { id: "eva", label: "EVA Segmented" },
+  { id: "terminal", label: "Terminal Console" },
   { id: "vapor", label: "Vapor Slabs" },
   { id: "paper", label: "Paper Brutalist" },
 ] as const;
