@@ -28,9 +28,8 @@ If a refresh fails, the panel keeps showing the last known values marked
 The panel and widget are styled entirely with CSS custom properties, so skins
 are runtime-switchable extremes, not recompiles. Bundled themes:
 **Glass Midnight** (default), **EVA Segmented** (angular HUD, mono, ticked
-bars), **Terminal Console** (a working terminal session — prompt, ASCII
-block-bar CLI output and shell commands: `status`, `refresh`,
-`theme <name>`, `lang <en|es>`, `threshold <0-100>`, `clear`, `exit`),
+bars), **Terminal Console** (terminal look — black CRT, phosphor green,
+scanlines, block bars, prompt-style headings — over the same dashboard),
 **Vapor Slabs** (sunset gradients), and
 **Paper Brutalist** (flat ink on paper). Adding a theme = adding one
 `[data-theme="…"]` token block in

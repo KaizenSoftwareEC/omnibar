@@ -68,19 +68,5 @@
     "invalidResponse": "No se pudo leer la respuesta del proveedor (puede haber cambiado).",
     "rateLimitedFallback": "El proveedor aplicó un límite de velocidad.",
     "resetCreditsAvailable": "{{count}} créditos de reinicio disponibles"
-  },
-  "terminal": {
-    "prompt": "visitor@omnibar:~$",
-    "sessionCommand": "omnibar status --all",
-    "help": "Comandos disponibles:\n  status            mostrar cuotas y saldos\n  refresh           actualizar datos\n  theme <tema>      glass | eva | terminal | vapor | paper\n  lang <en|es>      cambiar idioma\n  threshold <0-100> alertar bajo ese % restante\n  whoami            quién eres\n  clear             limpiar la terminal\n  exit              salir del tema terminal",
-    "commandNotFound": "bash: {{command}}: comando no encontrado (prueba: help)",
-    "themeChanged": "tema cambiado a {{theme}}",
-    "themeUnknown": "tema desconocido. Prueba: glass | eva | terminal | vapor | paper",
-    "languageChanged": "idioma cambiado a {{language}}",
-    "languageUnknown": "idioma desconocido. Prueba: en | es",
-    "thresholdChanged": "umbral de alerta cambiado a {{value}}%",
-    "thresholdUnknown": "uso: threshold <0-100>",
-    "refreshing": "actualizando…",
-    "logout": "logout"
   }
 }
