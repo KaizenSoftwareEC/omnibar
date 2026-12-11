@@ -1,0 +1,194 @@
+//! Own-auth helpers (S3): OmniBar logs in BY ITSELF — no official CLI needed.
+//!
+//! Verified from reference implementations: Kimi device OAuth payloads and
+//! the Claude refresh-token endpoint/field names. The Claude/Codex browser
+//! authorize URLs use the public client registrations of their official
+//! clients; the full browser completion flow still needs verification with a
+//! real account before release (tracked as T4 in odd/tasks/omnibar.md), so
+//! those builders are isolated here for one-place correction.
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+/// Claude Code's public OAuth client id (also used by reference quota tools).
+pub const CLAUDE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+/// Kimi Code OAuth client id (device flow, from KimiCodeBar-Windows).
+pub const KIMI_CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
+/// Codex CLI public OAuth client id.
+pub const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TokenSet {
+    pub access_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_in_secs: Option<u64>,
+}
+
+pub fn parse_token_response(v: &Value) -> Result<TokenSet, String> {
+    let access = v
+        .get("access_token")
+        .and_then(|x| x.as_str())
+        .ok_or_else(|| "token response: missing access_token".to_string())?;
+    Ok(TokenSet {
+        access_token: access.to_string(),
+        refresh_token: v
+            .get("refresh_token")
+            .and_then(|x| x.as_str())
+            .map(str::to_string),
+        expires_in_secs: v.get("expires_in").and_then(|x| x.as_u64()),
+    })
+}
+
+/// PKCE S256: BASE64URL(SHA256(verifier)) without padding.
+pub fn pkce_challenge(verifier: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(verifier.as_bytes());
+    URL_SAFE_NO_PAD.encode(hasher.finalize())
+}
+
+fn urlenc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn query(params: &[(&str, &str)]) -> String {
+    params
+        .iter()
+        .map(|(k, v)| format!("{}={}", urlenc(k), urlenc(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+// ---------------------------------------------------------------------------
+// Claude (experimental builder — verify live before release, see module doc)
+// ---------------------------------------------------------------------------
+
+pub fn claude_authorize_url(state: &str, code_challenge: &str) -> String {
+    format!(
+        "https://claude.com/cai/oauth/authorize?{}",
+        query(&[
+            ("code", "true"),
+            ("client_id", CLAUDE_CLIENT_ID),
+            ("response_type", "code"),
+            ("redirect_uri", "https://platform.claude.com/oauth/code/callback"),
+            (
+                "scope",
+                "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
+            ),
+            ("code_challenge", code_challenge),
+            ("code_challenge_method", "S256"),
+            ("state", state),
+        ])
+    )
+}
+
+/// POST https://platform.claude.com/v1/oauth/token (verified shape).
+pub fn claude_refresh_payload(refresh_token: &str) -> Value {
+    json!({
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": CLAUDE_CLIENT_ID,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Codex (experimental builder — verify live before release, see module doc)
+// ---------------------------------------------------------------------------
+
+pub fn codex_authorize_url(state: &str, code_challenge: &str) -> String {
+    format!(
+        "https://auth.openai.com/oauth/authorize?{}",
+        query(&[
+            ("client_id", CODEX_CLIENT_ID),
+            ("response_type", "code"),
+            ("redirect_uri", "http://localhost:1455/auth/callback"),
+            ("scope", "openid profile email offline_access"),
+            ("code_challenge", code_challenge),
+            ("code_challenge_method", "S256"),
+            ("state", state),
+            ("id_token_add_organizations", "true"),
+            ("codex_cli_simplified_flow", "true"),
+        ])
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Kimi device OAuth (verified payloads; the only fully CLI-free login)
+// ---------------------------------------------------------------------------
+
+pub fn kimi_device_authorization_payload() -> Value {
+    json!({ "client_id": KIMI_CLIENT_ID })
+}
+
+pub fn kimi_device_token_payload(device_code: &str) -> Value {
+    json!({
+        "client_id": KIMI_CLIENT_ID,
+        "device_code": device_code,
+        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+    })
+}
+
+pub fn kimi_refresh_payload(refresh_token: &str) -> Value {
+    json!({
+        "client_id": KIMI_CLIENT_ID,
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_challenge_is_base64url_sha256() {
+        // RFC 7636 appendix B test vector.
+        assert_eq!(
+            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn authorize_urls_carry_client_and_pkce() {
+        let c = claude_authorize_url("st", "CH");
+        assert!(c.starts_with("https://claude.com/cai/oauth/authorize?"));
+        assert!(c.contains(CLAUDE_CLIENT_ID));
+        assert!(c.contains("code_challenge_method=S256"));
+        let x = codex_authorize_url("st", "CH");
+        assert!(x.starts_with("https://auth.openai.com/oauth/authorize?"));
+        assert!(x.contains(CODEX_CLIENT_ID));
+        assert!(x.contains("localhost%3A1455"));
+    }
+
+    #[test]
+    fn kimi_payloads_match_device_flow() {
+        assert_eq!(
+            kimi_device_authorization_payload()["client_id"],
+            KIMI_CLIENT_ID
+        );
+        let poll = kimi_device_token_payload("DC");
+        assert_eq!(poll["device_code"], "DC");
+        assert!(poll["grant_type"].as_str().unwrap().contains("device_code"));
+    }
+
+    #[test]
+    fn token_response_requires_access_token() {
+        assert!(parse_token_response(&json!({})).is_err());
+        let t = parse_token_response(&json!({"access_token": "a", "expires_in": 3600})).unwrap();
+        assert_eq!(t.access_token, "a");
+        assert_eq!(t.expires_in_secs, Some(3600));
+    }
+}

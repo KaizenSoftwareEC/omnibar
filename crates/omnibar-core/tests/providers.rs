@@ -1,0 +1,108 @@
+use omnibar_core::providers::{
+    parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
+};
+use omnibar_core::ProviderId;
+use serde_json::json;
+
+const NOW: i64 = 1_700_000_000;
+
+#[test]
+fn claude_limits_array_is_preferred_and_percent_units() {
+    // Shape from Win-CodexBar scoped_weekly.rs: limits[] {kind, percent, resetsAt}
+    let v = json!({
+        "limits": [
+            {"kind": "session", "percent": 42.0, "resetsAt": "2023-11-14T22:13:20Z"},
+            {"kind": "weekly_all", "percent": 63.5, "resetsAt": "2023-11-20T22:13:20Z"}
+        ],
+        "extra_usage": {"is_enabled": true, "used_credits": 250, "monthly_limit": 1000, "currency": "USD"}
+    });
+    let snap = parse_claude_usage(&v, Some("Max 20x"), NOW).unwrap();
+    assert_eq!(snap.provider, ProviderId::Claude);
+    assert_eq!(snap.windows.len(), 2);
+    assert_eq!(snap.windows[0].used_percent, 42.0);
+    assert_eq!(snap.windows[0].remaining_percent(), 58.0);
+    assert!(snap.windows[0].resets_at_unix.is_some());
+    assert_eq!(snap.plan.as_deref(), Some("Max 20x"));
+    // extra usage balance = monthly_limit - used_credits (minor units -> dollars below)
+    assert_eq!(snap.balances.len(), 1);
+    assert_eq!(snap.balances[0].currency, "USD");
+}
+
+#[test]
+fn claude_legacy_fields_used_when_no_limits() {
+    let v = json!({
+        "five_hour": {"utilization": 10.0, "resets_at": "2023-11-15T00:00:00Z"},
+        "seven_day": {"utilization": 90.0, "resets_at": "2023-11-21T00:00:00Z"}
+    });
+    let snap = parse_claude_usage(&v, None, NOW).unwrap();
+    assert_eq!(snap.windows.len(), 2);
+    assert_eq!(snap.windows[1].remaining_percent(), 10.0);
+}
+
+#[test]
+fn codex_wham_windows_balance_and_plan() {
+    let v = json!({
+        "plan_type": "pro",
+        "rate_limit": {
+            "primary_window": {"used_percent": 24, "limit_window_seconds": 18000, "reset_at": 1700007200},
+            "secondary_window": {"used_percent": 55, "limit_window_seconds": 604800, "reset_at": 1700500000},
+            "credits": {"has_credits": true, "unlimited": false, "balance": "3.50"}
+        },
+        "rate_limit_reset_credits": {"available_count": 2}
+    });
+    let snap = parse_codex_usage(&v, NOW).unwrap();
+    assert_eq!(snap.provider, ProviderId::Codex);
+    assert_eq!(snap.plan.as_deref(), Some("pro"));
+    assert_eq!(snap.windows.len(), 2);
+    assert_eq!(snap.windows[0].label, "5 hour");
+    assert_eq!(snap.windows[1].label, "7 day");
+    assert_eq!(snap.balances[0].amount, 3.5);
+    assert_eq!(snap.balances[0].currency, "USD");
+    assert!(snap.detail.unwrap().contains('2'));
+}
+
+#[test]
+fn kimi_usage_string_numbers_booster_and_total() {
+    let v = json!({
+        "usage": {"limit": "1000", "used": "250", "remaining": "750", "resetTime": "2023-11-14T22:13:20Z"},
+        "totalQuota": {"limit": 10000, "remaining": 8000},
+        "boosterWallet": {"status": "ACTIVE", "balance": {"amountLeft": "250000000", "unit": "CNY"}}
+    });
+    let snap = parse_kimi_usage(&v, NOW).unwrap();
+    assert_eq!(snap.provider, ProviderId::Kimi);
+    assert!(!snap.windows.is_empty());
+    // booster: 250000000 * 1e-8 CNY = 2.5
+    assert!(snap
+        .balances
+        .iter()
+        .any(|b| (b.amount - 2.5).abs() < 1e-9 && b.currency == "CNY"));
+}
+
+#[test]
+fn antigravity_groups_remaining_fraction() {
+    let v = json!({
+        "groups": [
+            {"displayName": "Gemini", "buckets": [
+                {"bucketId": "session", "displayName": "5 hour", "remainingFraction": 0.66, "resetTime": "2023-11-14T22:13:20Z"},
+                {"bucketId": "weekly", "displayName": "7 day", "remaining": {"case": "fraction", "value": 0.25}, "resetTime": 1700007200}
+            ]},
+            {"displayName": "Disabled group", "buckets": [
+                {"bucketId": "x", "displayName": "Off", "remainingFraction": 0.5, "disabled": true}
+            ]}
+        ]
+    });
+    let snap = parse_antigravity_quota(&v, Some("Google AI Pro"), NOW).unwrap();
+    assert_eq!(snap.provider, ProviderId::Antigravity);
+    assert_eq!(snap.windows.len(), 2);
+    assert!((snap.windows[0].used_percent - 34.0).abs() < 1e-6);
+    assert!((snap.windows[1].used_percent - 75.0).abs() < 1e-6);
+    assert_eq!(snap.plan.as_deref(), Some("Google AI Pro"));
+}
+
+#[test]
+fn malformed_payloads_error_instead_of_panicking() {
+    assert!(parse_claude_usage(&json!({"nope": 1}), None, NOW).is_err());
+    assert!(parse_codex_usage(&json!({}), NOW).is_err());
+    assert!(parse_kimi_usage(&json!({"usage": {}}), NOW).is_err());
+    assert!(parse_antigravity_quota(&json!({"groups": []}), None, NOW).is_err());
+}
