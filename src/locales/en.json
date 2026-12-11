@@ -68,5 +68,19 @@
     "invalidResponse": "The provider response could not be read (it may have changed).",
     "rateLimitedFallback": "Rate limited by provider.",
     "resetCreditsAvailable": "{{count}} reset credits available"
+  },
+  "terminal": {
+    "prompt": "visitor@omnibar:~$",
+    "sessionCommand": "omnibar status --all",
+    "help": "Available commands:\n  status            show quotas and balances\n  refresh           refresh data\n  theme <name>      glass | eva | terminal | vapor | paper\n  lang <en|es>      switch language\n  threshold <0-100> alert below that % remaining\n  whoami            who are you\n  clear             clear the terminal\n  exit              leave the terminal theme",
+    "commandNotFound": "bash: {{command}}: command not found (try: help)",
+    "themeChanged": "theme set to {{theme}}",
+    "themeUnknown": "unknown theme. Try: glass | eva | terminal | vapor | paper",
+    "languageChanged": "language set to {{language}}",
+    "languageUnknown": "unknown language. Try: en | es",
+    "thresholdChanged": "alert threshold set to {{value}}%",
+    "thresholdUnknown": "usage: threshold <0-100>",
+    "refreshing": "refreshing…",
+    "logout": "logout"
   }
 }

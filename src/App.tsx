@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
@@ -61,6 +61,57 @@ function fmtReset(t: TFunction, unix: number | null, nowSec: number): string {
   const when =
     d >= 86400 ? `${Math.round(d / 86400)}d` : d >= 3600 ? `${Math.round(d / 3600)}h` : d >= 60 ? `${Math.round(d / 60)}m` : "…";
   return t("quota.resetIn", { when });
+}
+
+type TerminalLine = { text: string; critical?: boolean };
+
+/** ASCII block bar, 20 cells: filled = used. Terminal output, not a div gauge. */
+function blockBar(usedPercent: number): string {
+  const filled = Math.min(20, Math.max(0, Math.round((Math.min(100, Math.max(0, usedPercent)) / 100) * 20)));
+  return "█".repeat(filled) + "░".repeat(20 - filled);
+}
+
+function detailText(t: TFunction, snap: ProviderSnapshot): string | null {
+  if (!snap.detail) return null;
+  return t(snap.detail, {
+    count: snap.detail_value ?? undefined,
+    code: snap.detail_value ?? undefined,
+    defaultValue: snap.detail,
+  });
+}
+
+function statusText(t: TFunction, snap: ProviderSnapshot): string {
+  const s = snap.status;
+  if (s.kind === "ok") return t(snap.stale ? "status.stale" : "status.live");
+  if (s.kind === "auth_required") return t("status.loginRequired");
+  if (s.kind === "auth_expired") return t("status.sessionExpired");
+  if (s.kind === "rate_limited") return t("status.rateLimited");
+  return t("status.unavailable");
+}
+
+/** The `omnibar status` CLI block printed in the terminal theme. */
+function buildStatusLines(t: TFunction, snaps: ProviderSnapshot[], nowSec: number, threshold: number): TerminalLine[] {
+  if (snaps.length === 0) return [{ text: t("app.loading") }];
+  const lines: TerminalLine[] = [];
+  for (const snap of sortAlphabetical(snaps)) {
+    const name = PROVIDER_NAMES[snap.provider];
+    const head = `${name.padEnd(12)}${snap.plan ? `${snap.plan}  ` : ""}[${statusText(t, snap)}]`;
+    lines.push({ text: head });
+    for (const w of snap.windows) {
+      const remaining = 100 - Math.min(100, Math.max(0, w.used_percent));
+      const reset = fmtReset(t, w.resets_at_unix, nowSec);
+      lines.push({
+        text: `  ${windowLabel(t, w).padEnd(20)}[${blockBar(w.used_percent)}] ${t("quota.left", { percent: Math.round(remaining) })}${reset ? ` · ${reset}` : ""}`,
+        critical: remaining < threshold,
+      });
+    }
+    for (const b of snap.balances) {
+      lines.push({ text: `  ${t(b.label, { defaultValue: b.label })}: ${b.amount.toFixed(2)} ${b.currency}` });
+    }
+    const detail = detailText(t, snap);
+    if (detail) lines.push({ text: `  ${detail}` });
+  }
+  return lines;
 }
 
 function QuotaBar({ t, w, nowSec, threshold }: { t: TFunction; w: QuotaWindow; nowSec: number; threshold: number }) {
@@ -143,6 +194,9 @@ export default function App() {
   const [saveMsg, setSaveMsg] = useState("");
   const [intervalInput, setIntervalInput] = useState(String(settings.refresh_interval_minutes));
   const [thresholdInput, setThresholdInput] = useState(String(settings.alert_threshold_percent));
+  const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([]);
+  const [terminalInput, setTerminalInput] = useState("");
+  const terminalInputRef = useRef<HTMLInputElement>(null);
   const nowSec = Math.floor(Date.now() / 1000);
   const threshold = settings.alert_threshold_percent;
 
@@ -185,6 +239,73 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  // Opening the terminal theme starts a session with the status command.
+  useEffect(() => {
+    if (theme === "terminal" && terminalLines.length === 0) {
+      setTerminalLines([{ text: `${t("terminal.prompt")} ${t("terminal.sessionCommand")}` }]);
+    }
+  }, [theme, terminalLines.length, t]);
+
+  const submitTerminalCommand = (e: FormEvent) => {
+    e.preventDefault();
+    const raw = terminalInput.trim();
+    if (!raw) return;
+    setTerminalInput("");
+    const [cmd, arg] = raw.split(/\s+/, 2);
+    const echo: TerminalLine = { text: `${t("terminal.prompt")} ${raw}` };
+    const append = (...lines: TerminalLine[]) => setTerminalLines((prev) => [...prev, echo, ...lines]);
+    switch (cmd.toLowerCase()) {
+      case "help":
+        append(...t("terminal.help").split("\n").map((text) => ({ text })));
+        break;
+      case "status":
+        append(...buildStatusLines(t, snaps, nowSec, threshold));
+        break;
+      case "refresh":
+        append({ text: t("terminal.refreshing") });
+        void refresh();
+        break;
+      case "theme":
+        if (arg && THEMES.some((th) => th.id === arg)) {
+          append({ text: t("terminal.themeChanged", { theme: arg }) });
+          void updateSettings({ theme: arg });
+        } else {
+          append({ text: t("terminal.themeUnknown") });
+        }
+        break;
+      case "lang":
+        if (arg === "en" || arg === "es") {
+          append({ text: t("terminal.languageChanged", { language: arg }) });
+          void updateSettings({ language: arg });
+        } else {
+          append({ text: t("terminal.languageUnknown") });
+        }
+        break;
+      case "threshold": {
+        const value = Number(arg);
+        if (arg !== undefined && Number.isFinite(value) && value >= 0 && value <= 100) {
+          append({ text: t("terminal.thresholdChanged", { value }) });
+          void updateSettings({ alert_threshold_percent: value });
+        } else {
+          append({ text: t("terminal.thresholdUnknown") });
+        }
+        break;
+      }
+      case "whoami":
+        append({ text: "visitor" });
+        break;
+      case "clear":
+        setTerminalLines([]);
+        break;
+      case "exit":
+        append({ text: t("terminal.logout") });
+        void updateSettings({ theme: "glass" });
+        break;
+      default:
+        append({ text: t("terminal.commandNotFound", { command: cmd }) });
+    }
+  };
 
   useEffect(() => {
     void refresh();
@@ -258,7 +379,7 @@ export default function App() {
       .sort((a, b) => a.left - b.left)[0];
     return (
       <main className="widget" data-theme={theme}>
-        <strong>{t("app.title")}</strong>
+        <strong>{theme === "terminal" ? `$ ${t("app.title")}` : t("app.title")}</strong>
         {worst ? (
           <span className={worst.left < threshold ? "widget-worst critical" : "widget-worst"}>
             {worst.name} · {t("quota.left", { percent: Math.round(worst.left) })}
@@ -266,6 +387,44 @@ export default function App() {
         ) : (
           <span>{t("widget.noData")}</span>
         )}
+      </main>
+    );
+  }
+
+  if (theme === "terminal") {
+    // A real terminal session, not a recolored dashboard: scrollback output
+    // plus a working prompt (`help`, `status`, `theme …`, `lang …`, …).
+    return (
+      <main className="terminal-view" onClick={() => terminalInputRef.current?.focus()}>
+        <div className="terminal-screen" role="log" aria-label="OmniBar terminal">
+          {demo && <div className="terminal-line dim"># {t("demo.banner")}</div>}
+          {terminalLines.map((l, i) => (
+            <div key={i} className={l.critical ? "terminal-line critical" : "terminal-line"}>
+              {l.text || " "}
+            </div>
+          ))}
+          {buildStatusLines(t, snaps, nowSec, threshold).map((l, i) => (
+            <div key={`s${i}`} className={l.critical ? "terminal-line critical" : "terminal-line"}>
+              {l.text || " "}
+            </div>
+          ))}
+          <form className="terminal-prompt" onSubmit={submitTerminalCommand}>
+            <span>{t("terminal.prompt")}&nbsp;</span>
+            <input
+              ref={terminalInputRef}
+              value={terminalInput}
+              onChange={(e) => setTerminalInput(e.target.value)}
+              aria-label="terminal command"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              autoFocus
+            />
+            <span className="terminal-cursor" aria-hidden="true">
+              ▋
+            </span>
+          </form>
+        </div>
       </main>
     );
   }
