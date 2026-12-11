@@ -36,6 +36,14 @@ on paper). Adding a theme = adding one `[data-theme="…"]` token block in
 - Low-quota windows turn critical-red below a remaining threshold (default 20%).
 - Auto-start with Windows (tray menu), refreshes every 5 minutes and on demand.
 - Offline demo mode with synthetic data when running outside the desktop shell.
+- **English / Español**, centralized in `src/locales/en.json` + `es.json`
+  (standard i18next bundled resources; `npm run i18n:check` enforces key
+  parity). Backend tray labels follow the same setting. First run defaults
+  to English — switch in the panel header.
+- **Configurable**: language, theme, refresh interval (1–1440 min) and the
+  low-quota alert threshold (%) persist in `settings.json` under the OS app
+  config dir (Windows: `%APPDATA%\dev.omnibar.app\settings.json`) and apply
+  live, including rebuilding the tray menu language.
 
 ## Install / build from source
 

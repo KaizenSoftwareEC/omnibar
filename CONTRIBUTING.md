@@ -13,6 +13,7 @@ Thanks for helping. Keep changes small, themeable, and secret-safe.
 ```powershell
 cargo test -p omnibar-core   # parsers/model/auth — headless, no network
 cargo fmt --all -- --check
+npm run i18n:check           # en/es locale key parity (52 keys)
 npm run build                # TypeScript + Vite production build
 cargo tauri dev              # manual smoke test on Windows
 ```
@@ -30,6 +31,10 @@ cargo tauri dev              # manual smoke test on Windows
   components; new themes are new token blocks.
 - Cards stay alphabetically ordered by provider (Antigravity, Claude, Codex,
   Kimi) — enforced in both Rust and TypeScript.
+- UI copy lives ONLY in `src/locales/en.json` / `es.json` (i18next keys);
+  backend `detail`/balance/window labels are keys too. Add the key to every
+  locale in the same PR and keep `npm run i18n:check` green. No hardcoded
+  user-facing strings in components or Rust tray code.
 - Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`), no
   AI-attribution trailers.
 
