@@ -52,7 +52,7 @@ function windowLabel(t: TFunction, w: QuotaWindow): string {
   };
   const [head, ...rest] = w.label.split(" · ");
   const translated = translatePart(head);
-  return rest.length ? `${translated} · ${rest.join(" · ")}` : translated;
+  return rest.length ? `${translated} · ${rest.map(translatePart).join(" · ")}` : translated;
 }
 
 function fmtReset(t: TFunction, unix: number | null, nowSec: number): string {
