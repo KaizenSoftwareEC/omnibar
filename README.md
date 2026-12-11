@@ -31,9 +31,12 @@ are runtime-switchable extremes, not recompiles. Bundled themes:
 bars), **Terminal Console** (terminal look — black CRT, phosphor green,
 scanlines, block bars, prompt-style headings — over the same dashboard),
 **Vapor Slabs** (sunset gradients), and
-**Paper Brutalist** (flat ink on paper). Adding a theme = adding one
-`[data-theme="…"]` token block in
-`src/themes.css`.
+**Paper Brutalist** (flat ink on paper). All controls are centralized custom
+components (`Button`, `Select`, `Input`, `Chip`, `Card` in
+`src/components/ui/` — no native `<select>`/widget styling) that only consume
+theme tokens. Adding a theme = one `[data-theme="…"]` token block in
+`src/themes.css` + one entry in `src/themes/registry.ts`;
+`npm run themes:check` enforces the token contract.
 
 - Tray panel, plus an optional always-on-top floating **widget** (tray menu → *Toggle floating widget*) showing the tightest quota.
 - Low-quota windows turn critical-red below a remaining threshold (default 20%).

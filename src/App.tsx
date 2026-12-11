@@ -12,83 +12,27 @@ import {
   type AppSettings,
   type ProviderId,
   type ProviderSnapshot,
-  type QuotaWindow,
 } from "./api";
 import { detectLanguage, isSupportedLanguage, setLanguage } from "./i18n";
+import { THEMES, isThemeId, type ThemeId } from "./themes/registry";
+import { Button } from "./components/ui/Button";
+import { Card } from "./components/ui/Card";
+import { Chip } from "./components/ui/Chip";
+import { Input } from "./components/ui/Input";
+import { Select } from "./components/ui/Select";
+import { QuotaBar } from "./components/QuotaBar";
 import "./themes.css";
 import "./app.css";
 
-const THEMES = [
-  { id: "glass", label: "Glass Midnight" },
-  { id: "eva", label: "EVA Segmented" },
-  { id: "terminal", label: "Terminal Console" },
-  { id: "vapor", label: "Vapor Slabs" },
-  { id: "paper", label: "Paper Brutalist" },
-] as const;
-
-type ThemeId = (typeof THEMES)[number]["id"];
 type ThemeSetting = ThemeId | string;
-
-function isTheme(v: string): v is ThemeId {
-  return THEMES.some((t) => t.id === v);
-}
-
-/** Backend window labels are i18n keys ("window.5h") or legacy English text. */
-function windowLabel(t: TFunction, w: QuotaWindow): string {
-  const known: Record<string, string> = {
-    "5 hour": "window.5h",
-    "7 day": "window.7d",
-    "1 hour": "window.1h",
-    "1 day": "window.1d",
-    "Total quota": "window.total",
-    primary: "window.primary",
-    secondary: "window.secondary",
-    "code review": "window.codeReview",
-  };
-  const translatePart = (part: string): string => {
-    if (part.startsWith("window.")) return t(part);
-    const key = known[part];
-    return key ? t(key) : part;
-  };
-  const [head, ...rest] = w.label.split(" · ");
-  const translated = translatePart(head);
-  return rest.length ? `${translated} · ${rest.map(translatePart).join(" · ")}` : translated;
-}
-
-function fmtReset(t: TFunction, unix: number | null, nowSec: number): string {
-  if (unix == null) return "";
-  const d = Math.max(0, unix - nowSec);
-  const when =
-    d >= 86400 ? `${Math.round(d / 86400)}d` : d >= 3600 ? `${Math.round(d / 3600)}h` : d >= 60 ? `${Math.round(d / 60)}m` : "…";
-  return t("quota.resetIn", { when });
-}
-
-function QuotaBar({ t, w, nowSec, threshold }: { t: TFunction; w: QuotaWindow; nowSec: number; threshold: number }) {
-  const used = Math.min(100, Math.max(0, w.used_percent));
-  const remaining = 100 - used;
-  const cls = remaining < threshold ? "bar critical" : "bar";
-  return (
-    <div className="qrow">
-      <div className="qrow-head">
-        <span>{windowLabel(t, w)}</span>
-        <span className="qrow-nums">
-          {t("quota.left", { percent: Math.round(remaining) })} · {fmtReset(t, w.resets_at_unix, nowSec)}
-        </span>
-      </div>
-      <div className={cls} role="progressbar" aria-valuenow={Math.round(used)} aria-valuemin={0} aria-valuemax={100}>
-        <div className="bar-fill" style={{ width: `${used}%` }} />
-      </div>
-    </div>
-  );
-}
 
 function StatusChip({ t, snap }: { t: TFunction; snap: ProviderSnapshot }) {
   const s = snap.status;
-  if (s.kind === "ok") return <span className="chip ok">{t(snap.stale ? "status.stale" : "status.live")}</span>;
-  if (s.kind === "auth_required") return <span className="chip bad">{t("status.loginRequired")}</span>;
-  if (s.kind === "auth_expired") return <span className="chip bad">{t("status.sessionExpired")}</span>;
-  if (s.kind === "rate_limited") return <span className="chip warn">{t("status.rateLimited")}</span>;
-  return <span className="chip warn">{t("status.unavailable")}</span>;
+  if (s.kind === "ok") return <Chip tone="ok">{t(snap.stale ? "status.stale" : "status.live")}</Chip>;
+  if (s.kind === "auth_required") return <Chip tone="bad">{t("status.loginRequired")}</Chip>;
+  if (s.kind === "auth_expired") return <Chip tone="bad">{t("status.sessionExpired")}</Chip>;
+  if (s.kind === "rate_limited") return <Chip tone="warn">{t("status.rateLimited")}</Chip>;
+  return <Chip tone="warn">{t("status.unavailable")}</Chip>;
 }
 
 function ProviderCard({ t, snap, nowSec, threshold }: { t: TFunction; snap: ProviderSnapshot; nowSec: number; threshold: number }) {
@@ -100,7 +44,7 @@ function ProviderCard({ t, snap, nowSec, threshold }: { t: TFunction; snap: Prov
       })
     : null;
   return (
-    <section className="card" data-provider={snap.provider}>
+    <Card data-provider={snap.provider}>
       <header className="card-head">
         <h2>{PROVIDER_NAMES[snap.provider]}</h2>
         <StatusChip t={t} snap={snap} />
@@ -119,7 +63,7 @@ function ProviderCard({ t, snap, nowSec, threshold }: { t: TFunction; snap: Prov
         </div>
       )}
       {detail && <p className="detail">{detail}</p>}
-    </section>
+    </Card>
   );
 }
 
@@ -128,7 +72,7 @@ function browserSettings(): AppSettings {
   return {
     ...DEFAULT_SETTINGS,
     language: detectLanguage(),
-    theme: theme && isTheme(theme) ? theme : DEFAULT_SETTINGS.theme,
+    theme: theme && isThemeId(theme) ? theme : DEFAULT_SETTINGS.theme,
   };
 }
 
@@ -275,29 +219,26 @@ export default function App() {
       <header className="app-head">
         <h1>{t("app.title")}</h1>
         <div className="controls">
-          <label>
-            {t("app.language")}{" "}
-            <select
-              value={isSupportedLanguage(settings.language) ? settings.language : "en"}
-              onChange={(e) => void updateSettings({ language: e.target.value })}
-            >
-              <option value="en">English</option>
-              <option value="es">Español</option>
-            </select>
-          </label>
-          <label>
-            {t("app.theme")}{" "}
-            <select value={theme} onChange={(e) => void updateSettings({ theme: e.target.value })}>
-              {THEMES.map((th) => (
-                <option key={th.id} value={th.id}>
-                  {th.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button onClick={() => void refresh()} disabled={loading}>
+          <span>{t("app.language")}</span>
+          <Select
+            ariaLabel={t("app.language")}
+            value={isSupportedLanguage(settings.language) ? settings.language : "en"}
+            options={[
+              { value: "en", label: "English" },
+              { value: "es", label: "Español" },
+            ]}
+            onChange={(v) => void updateSettings({ language: v })}
+          />
+          <span>{t("app.theme")}</span>
+          <Select
+            ariaLabel={t("app.theme")}
+            value={isThemeId(theme) ? theme : "glass"}
+            options={THEMES.map((th) => ({ value: th.id, label: th.label }))}
+            onChange={(v) => void updateSettings({ theme: v })}
+          />
+          <Button onClick={() => void refresh()} disabled={loading}>
             {loading ? t("app.refreshing") : t("app.refresh")}
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -310,13 +251,13 @@ export default function App() {
         {cards.length === 0 && <p className="detail">{t("app.loading")}</p>}
       </div>
 
-      <section className="settings">
+      <Card className="settings">
         <h2>{t("settings.title")}</h2>
         <p className="detail">{t("settings.description")}</p>
         {sortAlphabetical(snaps).map((s) => (
           <div key={s.provider} className="secret-row">
             <label htmlFor={`secret-${s.provider}`}>{PROVIDER_NAMES[s.provider]}</label>
-            <input
+            <Input
               id={`secret-${s.provider}`}
               type="password"
               autoComplete="off"
@@ -324,40 +265,36 @@ export default function App() {
               value={secrets[s.provider] ?? ""}
               onChange={(e) => setSecrets((prev) => ({ ...prev, [s.provider]: e.target.value }))}
             />
-            <button onClick={() => void saveSecret(s.provider)}>{t("settings.save")}</button>
+            <Button onClick={() => void saveSecret(s.provider)}>{t("settings.save")}</Button>
           </div>
         ))}
         <h2 className="settings-sub">{t("settings.configuration")}</h2>
         <div className="secret-row">
           <label htmlFor="cfg-interval">{t("settings.refreshInterval")}</label>
-          <input
+          <Input
             id="cfg-interval"
-            type="number"
-            min={1}
-            max={1440}
-            step={1}
+            type="text"
+            inputMode="numeric"
             value={intervalInput}
             onChange={(e) => setIntervalInput(e.target.value)}
           />
         </div>
         <div className="secret-row">
           <label htmlFor="cfg-threshold">{t("settings.alertThreshold")}</label>
-          <input
+          <Input
             id="cfg-threshold"
-            type="number"
-            min={0}
-            max={100}
-            step={5}
+            type="text"
+            inputMode="numeric"
             value={thresholdInput}
             onChange={(e) => setThresholdInput(e.target.value)}
           />
         </div>
         <div className="secret-row">
           <span />
-          <button onClick={() => void saveConfiguration()}>{t("settings.apply")}</button>
+          <Button onClick={() => void saveConfiguration()}>{t("settings.apply")}</Button>
         </div>
         {saveMsg && <p className="detail">{saveMsg}</p>}
-      </section>
+      </Card>
 
       <footer className="app-foot">{t("app.footer")}</footer>
     </main>

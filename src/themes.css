@@ -2,7 +2,17 @@
  * OmniBar theme system (S4).
  * Three layers: primitives -> semantic aliases -> components.
  * A theme is ONLY a set of custom properties on [data-theme="..."] below.
- * New extreme themes = new block here; components never hardcode colors.
+ * Components (src/components/**) never hardcode colors — tokens only.
+ *
+ * CREATE A THEME (3 steps, ~2 minutes):
+ * 1. Copy any block below, rename [data-theme="<id>"], change the values.
+ *    REQUIRED tokens (every block defines ALL of them, no inheritance):
+ *    --bg --surface --surface-edge --text --text-dim --accent --accent-2
+ *    --ok --warn --critical --bar-track --radius --bar-h --bar-shape
+ *    --card-clip --font --font-display
+ * 2. Add { id: "<id>", label: "<Name>" } to src/themes/registry.ts.
+ * 3. Run `npm run themes:check` — it fails if tokens are missing or the
+ *    registry and this file drift apart.
  */
 
 :root {
@@ -43,9 +53,21 @@
 [data-theme="glass"] {
   --bg: radial-gradient(120% 140% at 20% 0%, #12325c 0%, var(--p-black) 55%);
   --surface: rgb(16 22 38 / 0.78);
+  --surface-edge: rgb(148 197 255 / 0.18);
   --text: var(--p-white);
+  --text-dim: rgb(226 238 255 / 0.62);
   --accent: var(--p-cyan);
   --accent-2: var(--p-magenta);
+  --ok: #34d399;
+  --warn: var(--p-amber);
+  --critical: var(--p-red);
+  --bar-track: rgb(255 255 255 / 0.09);
+  --radius: 18px;
+  --bar-h: 10px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
 }
 
 [data-theme="eva"] {
@@ -58,8 +80,11 @@
   --accent: var(--p-lime);
   --accent-2: var(--p-amber);
   --ok: var(--p-lime);
+  --warn: var(--p-amber);
+  --critical: var(--p-red);
   --bar-track: #1a2410;
   --radius: 2px;
+  --bar-h: 10px;
   --bar-shape: 0;
   --card-clip: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
   --font: "Consolas", "SF Mono", monospace;
@@ -76,9 +101,15 @@
   --accent: var(--p-magenta);
   --accent-2: var(--p-cyan);
   --ok: #6ee7b7;
+  --warn: var(--p-amber);
+  --critical: var(--p-red);
   --bar-track: rgb(43 16 85 / 0.45);
   --radius: 26px;
   --bar-h: 16px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
 }
 
 [data-theme="terminal"] {
@@ -108,7 +139,7 @@ html[data-theme="terminal"] .app,
 html[data-theme="terminal"] .widget {
   text-shadow: 0 0 6px rgb(0 255 136 / 0.45);
 }
-html[data-theme="terminal"] .card,
+html[data-theme="terminal"] .ui-card,
 html[data-theme="terminal"] .settings {
   border-style: double;
   border-width: 3px;
@@ -122,7 +153,7 @@ html[data-theme="terminal"] .card-head h2::before {
   content: "▸ ";
   color: var(--accent);
 }
-html[data-theme="terminal"] .bar-fill {
+html[data-theme="terminal"] .qbar-fill {
   box-shadow: 0 0 8px var(--accent);
 }
 html[data-theme="terminal"] .app-head h1,
@@ -156,5 +187,7 @@ html[data-theme="terminal"] .app-head h1::after {
   --radius: 0;
   --bar-shape: 0;
   --bar-h: 14px;
-  --font-display: Georgia, "Times New Roman", serif;
+  --card-clip: none;
+  --font: Georgia, "Times New Roman", serif;
+  --font-display: var(--font);
 }

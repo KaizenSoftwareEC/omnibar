@@ -14,6 +14,7 @@ Thanks for helping. Keep changes small, themeable, and secret-safe.
 cargo test -p omnibar-core   # parsers/model/auth — headless, no network
 cargo fmt --all -- --check
 npm run i18n:check           # en/es locale key parity (52 keys)
+npm run themes:check         # theme token contract (17 tokens × themes)
 npm run build                # TypeScript + Vite production build
 cargo tauri dev              # manual smoke test on Windows
 ```
@@ -26,9 +27,15 @@ cargo tauri dev              # manual smoke test on Windows
   functions in `crates/omnibar-core/src/providers.rs` with fixture tests in
   `crates/omnibar-core/tests/providers.rs`. Add a fixture for any field you
   start/stop reading; endpoints are undocumented and drift.
+- UI components are centralized in `src/components/ui/` (`Button`, `Select`,
+  `Input`, `Chip`, `Card`) plus domain components (`QuotaBar`). Never use
+  native-styled controls (`<select>`, native number spinners, unstyled
+  buttons) in screens — compose the centralized components instead.
 - UI theming goes through CSS custom properties in `src/themes.css`
-  (three layers: primitives → semantic → components). No hardcoded colors in
-  components; new themes are new token blocks.
+  (three layers: primitives → semantic → components). Components may ONLY
+  use `var(--…)` tokens (no hardcoded colors). New theme = token block in
+  `themes.css` (all 17 required tokens) + entry in `src/themes/registry.ts`;
+  `npm run themes:check` must pass.
 - Cards stay alphabetically ordered by provider (Antigravity, Claude, Codex,
   Kimi) — enforced in both Rust and TypeScript.
 - UI copy lives ONLY in `src/locales/en.json` / `es.json` (i18next keys);
