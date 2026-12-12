@@ -226,7 +226,8 @@ html[data-window-state="maximized"] .widget-bar { border-radius: 0; }
   position: absolute; inset: 0; width: 100%; height: 100%;
   z-index: 0; pointer-events: none;
 }
-.app > :not(.animated-bg) { position: relative; z-index: 1; }
+.app > :not(.animated-bg):not(.resize-handle) { position: relative; z-index: 1; }
+main.app > .resize-handle { position: absolute; }
 
 /* Narrow fixed panel (<=400px viewport): components adapt, no wasted width. */
 @media (max-width: 400px) {
