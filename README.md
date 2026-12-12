@@ -27,10 +27,14 @@ If a refresh fails, the panel keeps showing the last known values marked
 ## Themes
 
 The panel and widget are styled entirely with CSS custom properties, so skins
-are runtime-switchable extremes, not recompiles. Bundled themes are the seven
-Gentle Shell themes (**Gentle** (default), **Clay**, **Clay Light**,
-**Gentleman Cute**, **Gentleman Sexy**, **Studio**, **Studio Light**)
-imported from `gentle-shell-gpui/crates/app/themes`. Settings also offers interface and
+are runtime-switchable extremes, not recompiles. Bundled themes are Gentle
+Shell's seven core themes (**Gentle** (default), **Clay**, **Clay Light**,
+**Gentleman Cute**, **Gentleman Sexy**, **Studio**, **Studio Light**) plus
+its 20 animated example themes (Aurora, Koi Pond, Neon Rain, Sakura Dusk…)
+imported from `gentle-shell-gpui/crates/app/themes` — the example themes
+carry live animated canvas backgrounds (the original scene files, vendored
+in `src/scenes/files/`, run on a small Canvas2D port of Gentle Shell's
+scene kit) behind a calming veil. Settings also offers interface and
 mono font selection, and equal-size preview cards for every theme (tap a
 card to see it live). All controls are centralized custom
 components (`Button`, `Select`, `Input`, `Chip`, `Card` in
