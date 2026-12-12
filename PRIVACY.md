@@ -4,8 +4,9 @@ OmniBar is local-first.
 
 - No OmniBar account, server, analytics, telemetry, crash reporting or ads.
 - Secrets (API keys / OAuth tokens you paste) are stored only in the Windows
-  Credential Manager via the OS keyring, used only by the Rust backend, and
-  never sent to the webview renderer, logs, or error messages.
+  Credential Manager via the OS keyring, used only by the Rust service, and
+  never shown in the UI, written to logs, or included in error messages.
+  The app is a single native GPUI process — there is no web renderer.
 - Network requests go directly from your machine to the provider endpoints:
   `api.anthropic.com` (Claude usage), `chatgpt.com` (Codex usage),
   `api.kimi.com` (Kimi usages), `daily-cloudcode-pa.googleapis.com`
