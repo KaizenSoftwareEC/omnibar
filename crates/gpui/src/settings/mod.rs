@@ -1,5 +1,5 @@
 //! GPUI Settings window: sidebar sections Proveedores /
-//! Apariencia / General over the shared `omnibar-service`.
+//! Apariencia / General over the shared `service`.
 //!
 //! - Providers: only configured providers listed; adding one picks a
 //!   single provider, then its form (paste key OR browser/device login
@@ -15,8 +15,8 @@ use gpui::{
     div, px, rgb, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
-use omnibar_core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SecretStore};
-use omnibar_service::{
+use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SecretStore};
+use service::{
     auth_login_status, cancel_login, complete_claude_login, compute_snapshots, current_settings,
     list_fonts, settings_update, start_antigravity_login, start_claude_login, start_codex_login,
     start_kimi_login, AppState, SettingsPatch,

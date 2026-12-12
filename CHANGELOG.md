@@ -31,7 +31,7 @@ Development history before this changelog existed lives in
 
 ### Changed
 
-- Native GPUI shell over the shared `omnibar-service` backend (settings,
+- Native GPUI shell over the shared `service` backend (settings,
   history and credential-vault files in the OS app-config dir).
   Distribution is a portable zip built by `scripts/build-windows.ps1`
   (Inno Setup script in `packaging/`).

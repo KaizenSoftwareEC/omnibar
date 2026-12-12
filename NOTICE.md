@@ -6,7 +6,7 @@ OmniBar displays the official provider logomarks for identification only
 (nominative fair use in a quota dashboard). Trademarks belong to their
 respective owners; no endorsement is implied.
 
-Provider marks are rasterized in `crates/omnibar-gpui/assets/` from
+Provider marks are rasterized in `crates/gpui/assets/` from
 artwork vendored from standard icon libraries:
 
 | Provider    | Mark source                                                              | Brand color |

@@ -1,4 +1,4 @@
-use omnibar_core::{
+use core::{
     configured_panel_snapshots, sort_snapshots, MemorySecretStore, ProviderId, ProviderSnapshot,
     QuotaWindow, SecretStore, SnapshotStatus,
 };

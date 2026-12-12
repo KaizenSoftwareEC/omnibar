@@ -3,11 +3,11 @@
 
 use crate::http::{refresh_provider, retry_after_secs, store_tokens};
 use crate::state::{record_samples, AppState};
-use omnibar_core::auth::parse_stored_secret;
-use omnibar_core::providers::{
+use core::auth::parse_stored_secret;
+use core::providers::{
     parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
 };
-use omnibar_core::{sort_snapshots, ProviderId, ProviderSnapshot, SecretStore, SnapshotStatus};
+use core::{sort_snapshots, ProviderId, ProviderSnapshot, SecretStore, SnapshotStatus};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -249,7 +249,7 @@ pub(crate) async fn resolve_snapshot(
     state: &AppState,
     client: &reqwest::Client,
     provider: ProviderId,
-    stored: &omnibar_core::auth::StoredCredential,
+    stored: &core::auth::StoredCredential,
 ) -> ProviderSnapshot {
     match fetch_live(client, provider, &stored.access_token).await {
         Ok(snap) => accept_snapshot(state, snap),

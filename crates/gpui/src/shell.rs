@@ -10,7 +10,7 @@ use gpui::{
     point, px, size, AnyWindowHandle, App, AsyncApp, Bounds, SharedString, TitlebarOptions,
     WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
-use omnibar_service::{compute_snapshots, current_settings, AppState};
+use service::{compute_snapshots, current_settings, AppState};
 use std::sync::{Arc, Mutex};
 
 /// Shared shell state: the backend service plus live window handles.

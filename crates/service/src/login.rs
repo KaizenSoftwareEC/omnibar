@@ -8,12 +8,12 @@ use crate::http::{
 };
 use crate::pipeline::{compute_snapshots, parse_provider};
 use crate::state::{AppState, PendingAuth};
-use omnibar_core::auth::{
+use core::auth::{
     antigravity_authorize_url, claude_authorize_url, claude_code_payload, codex_authorize_url,
     codex_code_payload, kimi_device_authorization_payload, kimi_device_token_payload,
     parse_token_response, pkce_challenge, ANTIGRAVITY_CLIENT_ID,
 };
-use omnibar_core::ProviderId;
+use core::ProviderId;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;

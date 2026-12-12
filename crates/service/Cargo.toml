@@ -1,12 +1,12 @@
 [package]
-name = "omnibar-service"
+name = "service"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "OmniBar backend service: settings, OS-vault secrets, provider fetch/resolve pipeline, history and own-login flows."
 
 [dependencies]
-omnibar-core = { path = "../omnibar-core" }
+core = { path = "../core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 keyring = "3"

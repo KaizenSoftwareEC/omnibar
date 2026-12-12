@@ -23,7 +23,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Core tests (parsers, model, auth helpers, history)
-        run: cargo test -p omnibar-core
+        run: cargo test -p core
 
       - name: Locale parity (en/es keys)
         run: node scripts/check-locales.mjs
@@ -33,7 +33,7 @@ jobs:
         continue-on-error: true
 
       - name: Clippy (core)
-        run: cargo clippy -p omnibar-core --all-targets -- -D warnings
+        run: cargo clippy -p core --all-targets -- -D warnings
 
       - name: Build GPUI shell for Windows MSVC
-        run: cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc
+        run: cargo build --release --manifest-path crates/gpui/Cargo.toml --target x86_64-pc-windows-msvc

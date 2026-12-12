@@ -11,8 +11,8 @@ use gpui::{
     MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString,
     StatefulInteractiveElement, Styled, Window, WindowControlArea,
 };
-use omnibar_core::{configured_panel_snapshots, ProviderId, ProviderSnapshot};
-use omnibar_service::{compute_snapshots, current_settings, AppState};
+use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot};
+use service::{compute_snapshots, current_settings, AppState};
 use std::sync::Arc;
 
 fn provider_code(id: ProviderId) -> &'static str {
@@ -146,7 +146,7 @@ impl Render for WidgetView {
         };
         let spark_points: Vec<(i64, f64)> = match &worst_win {
             Some((provider, window_id)) => {
-                let now = omnibar_service::now_unix();
+                let now = service::now_unix();
                 let mut pts: Vec<(i64, f64)> = self
                     .shell
                     .service

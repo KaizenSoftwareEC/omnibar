@@ -1,5 +1,5 @@
-use omnibar_core::history::{daily_deltas, prune_old, samples_to_csv, upsert_sample, UsageSample};
-use omnibar_core::ProviderId;
+use core::history::{daily_deltas, prune_old, samples_to_csv, upsert_sample, UsageSample};
+use core::ProviderId;
 
 fn sample(provider: ProviderId, window: &str, used: f64, at: i64) -> UsageSample {
     UsageSample {

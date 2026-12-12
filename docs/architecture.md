@@ -8,14 +8,14 @@ and vault files live in the OS app-config dir and the OS credential vault.
 ## Layers
 
 ```
-crates/omnibar-core     pure, headless-testable core
+crates/core     pure, headless-testable core
   providers.rs            Value -> ProviderSnapshot parsers (fixture-tested)
   auth.rs                 OAuth/PKCE payload builders, token parsing
   history.rs              usage sampling, daily deltas, CSV writer
   model (lib.rs)          ProviderSnapshot, sort order, SecretStore trait,
                           configured_panel_snapshots (display rule)
 
-crates/omnibar-service  platform-agnostic backend (shared by shells)
+crates/service  platform-agnostic backend (shared by shells)
   AppState                vault store, snapshot cache, settings, history,
                           pending login flows
   settings                AppSettings + normalized + merge-update patch
@@ -24,7 +24,7 @@ crates/omnibar-service  platform-agnostic backend (shared by shells)
                           Kimi device polling (tokio tasks, status in state)
   fonts                   installed OS font families
 
-crates/omnibar-gpui     the GPUI shell (only UI; no renderer/IPC)
+crates/gpui     the GPUI shell (only UI; no renderer/IPC)
   main.rs                 panel + detail pages, tray/window ops, Shell state
   settings.rs             sidebar Settings window (Proveedores/Apariencia/General)
   widget.rs               fixed widget bar + worst-provider sparkline

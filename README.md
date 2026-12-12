@@ -50,7 +50,7 @@ the others.
   Catppuccin, Gruvbox, One Dark, Solarized, Rosé Pine, Kanagawa, Everforest,
   Monokai, Ayu, Night Owl, GitHub Dark/Light, Material, Synthwave '84, OLED
   Black), grouped by category in Settings with truthful preview cards.
-  Tokens live in `crates/omnibar-gpui/assets/themes.json` (generated from the
+  Tokens live in `crates/gpui/assets/themes.json` (generated from the
   former CSS token blocks); switching is runtime, no recompile. The
   **Aurora** animated scene is ported to GPUI canvas and animates behind
   the panel; the other animated themes currently paint their static sky
@@ -60,7 +60,7 @@ the others.
 - **Local history charts** (no CLI logs involved): every successful refresh
   records sanitized samples to `history.jsonl` (30-day retention).
 - **English / Español**, centralized in
-  `crates/omnibar-gpui/locales/en.json` + `es.json`
+  `crates/gpui/locales/en.json` + `es.json`
   (`node scripts/check-locales.mjs` enforces key parity). Tray labels follow
   the same setting. First run defaults to English.
 - **Real data only**: with nothing configured the UI shows an honest empty
@@ -86,8 +86,8 @@ DirectX 11 + `fxc.exe` for GPUI's shaders). No WebView2 needed.
 For development:
 
 ```powershell
-cargo run -p omnibar-gpui          # desktop app (Windows/MSVC)
-cargo test -p omnibar-core         # provider parsers, model, auth helpers (headless)
+cargo run --manifest-path crates/gpui/Cargo.toml          # desktop app (Windows/MSVC)
+cargo test -p core         # provider parsers, model, auth helpers (headless)
 node scripts/check-locales.mjs     # en/es key parity
 ```
 

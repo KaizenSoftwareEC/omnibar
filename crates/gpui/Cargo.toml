@@ -1,13 +1,13 @@
 [package]
-name = "omnibar-gpui"
+name = "gpui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "OmniBar GPUI shell: native tray panel, widget bar and settings over omnibar-service."
+description = "OmniBar GPUI shell: native tray panel, widget bar and settings over service."
 
 [dependencies]
-omnibar-core = { path = "../omnibar-core" }
-omnibar-service = { path = "../omnibar-service" }
+core = { path = "../core" }
+service = { path = "../service" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "time"] }
 gpui = "0.3"

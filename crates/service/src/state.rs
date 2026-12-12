@@ -2,8 +2,8 @@
 
 use crate::pipeline::now_unix;
 use crate::settings::AppSettings;
-use omnibar_core::history::{parse_history_lines, prune_old, upsert_sample, UsageSample};
-use omnibar_core::{ProviderId, ProviderSnapshot, SecretStore, VaultError};
+use core::history::{parse_history_lines, prune_old, upsert_sample, UsageSample};
+use core::{ProviderId, ProviderSnapshot, SecretStore, VaultError};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

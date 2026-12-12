@@ -1,7 +1,7 @@
-use omnibar_core::providers::{
+use core::providers::{
     parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
 };
-use omnibar_core::ProviderId;
+use core::ProviderId;
 use serde_json::json;
 
 const NOW: i64 = 1_700_000_000;

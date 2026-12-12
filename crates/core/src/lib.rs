@@ -107,7 +107,7 @@ pub struct ProviderSnapshot {
     pub stale: bool,
     /// i18n key (e.g. "detail.loginClaude") OR sanitized fallback text when the
     /// key is not in the locale dictionary. Never secrets or raw bodies.
-    /// The UI translates known keys; see crates/omnibar-gpui/locales/*.json.
+    /// The UI translates known keys; see crates/gpui/locales/*.json.
     pub detail: Option<String>,
     /// Optional numeric interpolation value for `detail` (HTTP code, counts…).
     pub detail_value: Option<i64>,

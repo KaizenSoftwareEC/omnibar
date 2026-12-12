@@ -4,7 +4,7 @@
 
 1. Bump the version in **one** place: `Cargo.toml` →
    `[workspace.package] version` (all crates inherit it; the
-   `OmniBar/x.y.z` user-agent in `omnibar-service` follows automatically).
+   `OmniBar/x.y.z` user-agent in `service` follows automatically).
 2. Move the `[Unreleased]` section of [CHANGELOG.md](../CHANGELOG.md) under
    the new version heading with today's date.
 3. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`
@@ -25,9 +25,9 @@ Do not work around it by disabling user security features in instructions.
 
 ## Pre-release checklist
 
-- [ ] `cargo test -p omnibar-core`, `node scripts/check-locales.mjs`,
+- [ ] `cargo test -p core`, `node scripts/check-locales.mjs`,
       `cargo fmt --all -- --check` green locally (CI also runs them)
-- [ ] `cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc`
+- [ ] `cargo build --release --manifest-path crates/gpui/Cargo.toml --target x86_64-pc-windows-msvc`
       succeeds (or `.\scripts\build-windows.ps1`)
 - [ ] Tray, panel, widget, and Settings smoke-tested on Windows
 - [ ] Fresh exe actually contains the new UI (rebuild after UI changes —

@@ -13,7 +13,7 @@
 ## Run in development
 
 ```powershell
-cargo run -p omnibar-gpui   # desktop app (Windows/MSVC)
+cargo run --manifest-path crates/gpui/Cargo.toml   # desktop app (Windows/MSVC)
 ```
 
 The app lives in the system tray; click the tray icon or use the startup
@@ -23,11 +23,11 @@ configured the panel shows the honest empty state.
 ## Checks (CI runs these; see CONTRIBUTING.md)
 
 ```powershell
-cargo test -p omnibar-core
+cargo test -p core
 node scripts/check-locales.mjs
 cargo fmt --all -- --check
-cargo clippy -p omnibar-core --all-targets -- -D warnings
-cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc
+cargo clippy -p core --all-targets -- -D warnings
+cargo build --release --manifest-path crates/gpui/Cargo.toml --target x86_64-pc-windows-msvc
 ```
 
 ## Build the portable package (.zip)
@@ -63,10 +63,10 @@ Then cross-compile with those `.cso` files:
 ```bash
 docker run --rm -e GPUI_SHADERS_DIR=/work/target/gpui-shaders-fxc \
   -v "$PWD:/work" -w /work omnibar-xwin:latest \
-  cargo xwin build --release -p omnibar-gpui --target x86_64-pc-windows-msvc
+  cargo xwin build --release --manifest-path crates/gpui/Cargo.toml --target x86_64-pc-windows-msvc
 ```
 
-Copy `target/x86_64-pc-windows-msvc/release/omnibar-gpui.exe` to Windows
+Copy `target/x86_64-pc-windows-msvc/release/gpui.exe` to Windows
 (stop the running app first — a running exe cannot be overwritten). On a
 real Windows/MSVC machine none of this is needed: the GPUI build script
 runs `fxc.exe` itself, which is how CI builds it.

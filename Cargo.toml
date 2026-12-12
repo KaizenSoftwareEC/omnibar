@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/omnibar-core",
-    "crates/omnibar-gpui",
-    "crates/omnibar-service",
+    "crates/core",
+    "crates/gpui",
+    "crates/service",
 ]
 
 [workspace.package]

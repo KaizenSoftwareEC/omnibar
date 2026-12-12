@@ -9,8 +9,8 @@
 
 use crate::shell::{Shell, TrayAction};
 use gpui::App;
-use omnibar_core::configured_panel_snapshots;
-use omnibar_service::current_settings;
+use core::configured_panel_snapshots;
+use service::current_settings;
 use std::cell::RefCell;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;

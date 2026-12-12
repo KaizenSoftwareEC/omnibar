@@ -11,10 +11,10 @@
 
 ## Checks (must pass locally — see CONTRIBUTING.md)
 
-- [ ] `cargo test -p omnibar-core` (if Rust/core changed)
+- [ ] `cargo test -p core` (if Rust/core changed)
 - [ ] `node scripts/check-locales.mjs` (if any user-facing string changed — key added to **both** locales)
-- [ ] `cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc` (if the GPUI shell changed)
-- [ ] `cargo fmt --all -- --check` and `cargo clippy -p omnibar-core --all-targets -- -D warnings` (if Rust changed)
+- [ ] `cargo build --release -p gpui --target x86_64-pc-windows-msvc` (if the GPUI shell changed)
+- [ ] `cargo fmt --all -- --check` and `cargo clippy -p core --all-targets -- -D warnings` (if Rust changed)
 - [ ] Manual smoke test in the desktop app when UI/windows behavior changed
 
 ## Security checklist

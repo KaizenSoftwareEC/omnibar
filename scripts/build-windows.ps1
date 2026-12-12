@@ -6,12 +6,12 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc
+cargo build --release --manifest-path crates/gpui/Cargo.toml --target x86_64-pc-windows-msvc
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 $stage = "target\package\OmniBar-GPUI"
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item "target\x86_64-pc-windows-msvc\release\omnibar-gpui.exe" "$stage\OmniBar-GPUI.exe" -Force
+Copy-Item "target\x86_64-pc-windows-msvc\release\gpui.exe" "$stage\OmniBar-GPUI.exe" -Force
 Copy-Item "packaging\README.txt" "$stage\README.txt" -Force
 Copy-Item "LICENSE" "$stage\LICENSE.txt" -Force
 

@@ -893,6 +893,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1993,6 +2003,23 @@ dependencies = [
 
 [[package]]
 name = "gpui"
+version = "0.1.0"
+dependencies = [
+ "core",
+ "gpui 0.3.0",
+ "gpui_platform",
+ "image",
+ "rquickjs",
+ "serde_json",
+ "service",
+ "tokio",
+ "tray-icon",
+ "windows 0.62.2",
+ "winreg 0.55.0",
+]
+
+[[package]]
+name = "gpui"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
@@ -2106,7 +2133,7 @@ checksum = "7efcdfacb024cdf0e542353fb81900d74208ccf616cae844d9e7442a106d42d1"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
- "gpui",
+ "gpui 0.3.0",
  "gpui_platform_ios",
  "gpui_platform_linux",
  "gpui_platform_macos",
@@ -2131,7 +2158,7 @@ dependencies = [
  "dispatch2",
  "etagere",
  "futures",
- "gpui",
+ "gpui 0.3.0",
  "gpui_util",
  "image",
  "libc",
@@ -2163,7 +2190,7 @@ dependencies = [
  "anyhow",
  "block2 0.6.2",
  "futures",
- "gpui",
+ "gpui 0.3.0",
  "gpui_platform_apple",
  "log",
  "objc2 0.6.5",
@@ -2192,7 +2219,7 @@ dependencies = [
  "calloop-wayland-source",
  "filedescriptor",
  "futures",
- "gpui",
+ "gpui 0.3.0",
  "gpui_http_client",
  "gpui_renderer_wgpu",
  "gpui_util",
@@ -2237,7 +2264,7 @@ dependencies = [
  "dispatch2",
  "foreign-types 0.5.0",
  "futures",
- "gpui",
+ "gpui 0.3.0",
  "gpui_platform_apple",
  "gpui_scheduler",
  "gpui_util",
@@ -2270,7 +2297,7 @@ dependencies = [
  "async-channel",
  "console_error_panic_hook",
  "futures",
- "gpui",
+ "gpui 0.3.0",
  "gpui_http_client",
  "gpui_renderer_wgpu",
  "gpui_scheduler",
@@ -2302,7 +2329,7 @@ dependencies = [
  "anyhow",
  "dunce",
  "futures",
- "gpui",
+ "gpui 0.3.0",
  "gpui_renderer_d3d11",
  "gpui_scheduler",
  "gpui_util",
@@ -2338,7 +2365,7 @@ dependencies = [
  "anyhow",
  "etagere",
  "find-msvc-tools",
- "gpui",
+ "gpui 0.3.0",
  "gpui_util",
  "itertools",
  "log",
@@ -2356,7 +2383,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "etagere",
- "gpui",
+ "gpui 0.3.0",
  "gpui_util",
  "itertools",
  "js-sys",
@@ -4032,45 +4059,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "omnibar-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "omnibar-gpui"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "gpui_platform",
- "image",
- "omnibar-core",
- "omnibar-service",
- "rquickjs",
- "serde_json",
- "tokio",
- "tray-icon",
- "windows 0.62.2",
- "winreg 0.55.0",
-]
-
-[[package]]
-name = "omnibar-service"
-version = "0.1.0"
-dependencies = [
- "keyring",
- "omnibar-core",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5231,6 +5219,18 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "service"
+version = "0.1.0"
+dependencies = [
+ "core",
+ "keyring",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

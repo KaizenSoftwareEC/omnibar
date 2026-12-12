@@ -1,6 +1,6 @@
 //! OmniBar GPUI shell — native tray panel, widget bar and settings.
 //!
-//! One Rust process over the shared `omnibar-service` backend: no
+//! One Rust process over the shared `service` backend: no
 //! WebView, no renderer IPC; secrets never leave this process.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -19,7 +19,7 @@ mod widget;
 
 use gpui::{App, QuitMode};
 use gpui_platform::application;
-use omnibar_service::{current_settings, AppState};
+use service::{current_settings, AppState};
 use shell::{claim_single_instance, fetch_and_publish, open_panel_at, open_widget, Shell};
 use std::path::PathBuf;
 use std::sync::Arc;

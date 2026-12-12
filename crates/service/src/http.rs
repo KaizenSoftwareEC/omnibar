@@ -1,11 +1,11 @@
 //! Provider HTTP + token refresh helpers (no secrets in logs or errors).
 
 use crate::state::AppState;
-use omnibar_core::auth::{
+use core::auth::{
     claude_refresh_payload, codex_refresh_payload, kimi_refresh_payload, parse_token_response,
     TokenSet, ANTIGRAVITY_CLIENT_ID, ANTIGRAVITY_CLIENT_SECRET,
 };
-use omnibar_core::{ProviderId, SecretStore};
+use core::{ProviderId, SecretStore};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -154,7 +154,7 @@ pub(crate) fn antigravity_code_payload_env(code: &str, verifier: &str) -> Value 
         "code": code,
         "client_id": id,
         "client_secret": secret,
-        "redirect_uri": omnibar_core::auth::ANTIGRAVITY_REDIRECT_URI,
+        "redirect_uri": core::auth::ANTIGRAVITY_REDIRECT_URI,
         "code_verifier": verifier,
     })
 }

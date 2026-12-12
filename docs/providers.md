@@ -21,7 +21,7 @@ in the panel and widget; connect them in Settings → Proveedores.
   tokens are persisted) and retries; transient failures show last-known-good
   stale data.
 - Parsers are pure `serde_json::Value -> ProviderSnapshot` functions in
-  `crates/omnibar-core/src/providers.rs` with fixture tests — endpoints are
+  `crates/core/src/providers.rs` with fixture tests — endpoints are
   undocumented and drift, so fixtures pin the fields we read.
 
 ## Credentials
@@ -36,8 +36,8 @@ in the panel and widget; connect them in Settings → Proveedores.
 
 ## Adding a provider (contributors)
 
-1. Add the parser + fixtures in `crates/omnibar-core` (pure, no network).
-2. Wire the fetch/refresh path in `crates/omnibar-service/src/pipeline.rs`.
-3. Add the brand mark PNG to `crates/omnibar-gpui/assets/` (rasterized from
+1. Add the parser + fixtures in `crates/core` (pure, no network).
+2. Wire the fetch/refresh path in `crates/service/src/pipeline.rs`.
+3. Add the brand mark PNG to `crates/gpui/assets/` (rasterized from
    the standard SVG) and credit the mark in NOTICE.md (see TRADEMARKS.md).
 4. Keep alphabetical order and `node scripts/check-locales.mjs` green.

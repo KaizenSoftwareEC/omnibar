@@ -10,11 +10,11 @@ use gpui::{
     div, px, rgb, App, AppContext, Context, Div, InteractiveElement, IntoElement, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, Window,
 };
-use omnibar_core::{
+use core::{
     configured_panel_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus,
     CRITICAL_REMAINING_PERCENT,
 };
-use omnibar_service::{compute_snapshots, current_settings};
+use service::{compute_snapshots, current_settings};
 use std::sync::Arc;
 
 /// Panel inner width: 320px window − content padding − card padding.
@@ -156,7 +156,7 @@ impl PanelView {
         card
     }
 
-    fn window_label(&self, window: &omnibar_core::QuotaWindow) -> String {
+    fn window_label(&self, window: &core::QuotaWindow) -> String {
         if window.label.contains('.') {
             self.locales.t(&self.lang, &window.label)
         } else {
@@ -167,14 +167,14 @@ impl PanelView {
     fn detail_view(&self, snap: &ProviderSnapshot, cx: &mut Context<Self>) -> Div {
         let t = crate::themes::theme_tokens(&current_settings(&self.shell.service).theme);
         let provider = snap.provider;
-        let samples: Vec<omnibar_core::history::UsageSample> = self
+        let samples: Vec<core::history::UsageSample> = self
             .shell
             .service
             .history
             .lock()
             .map(|h| h.clone())
             .unwrap_or_default();
-        let now = omnibar_service::now_unix();
+        let now = service::now_unix();
         let mut pane = div().flex().flex_col().gap_3();
 
         pane = pane.child(
@@ -198,7 +198,7 @@ impl PanelView {
         pane = pane.child(self.card(snap, cx));
 
         // 24h trend: short (5h/session) + long (7d/week) windows.
-        let is_long = |w: &omnibar_core::QuotaWindow| {
+        let is_long = |w: &core::QuotaWindow| {
             (w.window_seconds.unwrap_or(0) >= 604_800)
                 || format!("{} {}", w.id, w.label)
                     .to_lowercase()
@@ -207,7 +207,7 @@ impl PanelView {
                     .to_lowercase()
                     .contains("week")
         };
-        let is_short = |w: &omnibar_core::QuotaWindow| {
+        let is_short = |w: &core::QuotaWindow| {
             w.window_seconds == Some(18_000)
                 || format!("{} {}", w.id, w.label)
                     .to_lowercase()
@@ -221,8 +221,8 @@ impl PanelView {
             .windows
             .iter()
             .find(|w| Some(w.id.as_str()) != long.map(|l| l.id.as_str()) && is_short(w));
-        let picked: Vec<&omnibar_core::QuotaWindow> = [short, long].into_iter().flatten().collect();
-        let picked: Vec<&omnibar_core::QuotaWindow> = if picked.is_empty() {
+        let picked: Vec<&core::QuotaWindow> = [short, long].into_iter().flatten().collect();
+        let picked: Vec<&core::QuotaWindow> = if picked.is_empty() {
             snap.windows.iter().take(2).collect()
         } else {
             picked
@@ -303,7 +303,7 @@ impl PanelView {
             .iter()
             .max_by_key(|w| w.window_seconds.unwrap_or(0))
         {
-            let deltas = omnibar_core::history::daily_deltas(&samples, provider, &primary.id, now);
+            let deltas = core::history::daily_deltas(&samples, provider, &primary.id, now);
             let max_delta = deltas
                 .iter()
                 .map(|d| d.delta_percent)
@@ -400,7 +400,7 @@ impl PanelView {
                         .border_color(rgb(t.surface_edge))
                         .hover(move |s| s.bg(rgb(t.surface_edge)))
                         .on_click(cx.listener(move |this, _e, _w, cx| {
-                            let mut filtered: Vec<omnibar_core::history::UsageSample> = this
+                            let mut filtered: Vec<core::history::UsageSample> = this
                                 .shell
                                 .service
                                 .history
@@ -413,7 +413,7 @@ impl PanelView {
                                 })
                                 .unwrap_or_default();
                             filtered.sort_by_key(|s| s.sampled_at_unix);
-                            let csv = omnibar_core::history::samples_to_csv(&filtered);
+                            let csv = core::history::samples_to_csv(&filtered);
                             let path = config_dir()
                                 .unwrap_or_default()
                                 .join(format!("history-{}.csv", provider.vault_id()));
