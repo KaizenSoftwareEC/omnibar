@@ -26,7 +26,8 @@
         "minimizable": false,
         "maximizable": false,
         "closable": false,
-        "shadow": false
+        "shadow": false,
+        "transparent": true
       },
       {
         "label": "settings",
@@ -38,7 +39,8 @@
         "visible": false,
         "resizable": true,
         "decorations": false,
-        "shadow": false
+        "shadow": false,
+        "transparent": true
       },
       {
         "label": "widget",

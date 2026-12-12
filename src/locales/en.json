@@ -102,7 +102,12 @@
     "search": "Search a setting…",
     "providersEmpty": "No providers configured yet.",
     "addProvider": "Add provider",
-    "hideUnconfigured": "Show only configured"
+    "hideUnconfigured": "Show only configured",
+    "selectProvider": "Choose the provider to add:",
+    "methodAntigravity": "Sign in with Google in your browser — nothing to install.",
+    "methodClaude": "Sign in with Claude in your browser, or paste your access key.",
+    "methodCodex": "Sign in with Codex in your browser, or paste your access key.",
+    "methodKimi": "Sign in with a confirmation code — nothing to install. You can also paste your Kimi key."
   },
   "detail": {
     "loginClaude": "Tap Sign in in Settings to enter with Claude — nothing else to install. You can also paste your access key.",

@@ -7,10 +7,13 @@ body {
   background: var(--bg);
 }
 
-/* Widget window is transparent: rounded bar corners must show the desktop,
-   not an opaque page background. */
+/* Widget/panel/settings windows are transparent: rounded corners must show
+   the desktop, not an opaque page background (the .app surface paints its
+   own themed background inside its border). */
 html:has(.widget-bar),
-body:has(.widget-bar) { background: transparent; }
+body:has(.widget-bar),
+html:has(main.app),
+body:has(main.app) { background: transparent; }
 
 /* Minimal themed scrollbars everywhere (menus, pages, charts). */
 * { scrollbar-width: thin; scrollbar-color: var(--surface-edge) transparent; }
@@ -29,6 +32,7 @@ main.app > header.app-head { z-index: 20; }
   position: relative; min-height: 100%; padding: 12px 16px 16px;
   display: flex; flex-direction: column; gap: 12px; overflow-x: hidden;
   /* Personalized themed border instead of the Windows window frame. */
+  background: var(--bg);
   border: 1px solid var(--surface-edge);
   border-radius: var(--radius);
 }
@@ -64,6 +68,8 @@ main.app > header.app-head { z-index: 20; }
 .settings-main > h2 { margin: 2px 0 10px; font-size: 17px; }
 .settings-main .secret-row { flex-wrap: wrap; }
 .settings-main .secret-row label { flex: 0 1 120px; }
+.settings-main .secret-row .ui-input { flex: 1 1 130px; }
+.settings-main .secret-row .ui-btn { flex: none; white-space: nowrap; }
 @media (max-width: 560px) {
   .settings-layout { flex-direction: column; min-height: 0; }
   .settings-sidebar {
@@ -114,6 +120,12 @@ main.app > header.app-head { z-index: 20; }
 }
 .login-url { color: var(--accent); word-break: break-all; font-size: 12px; }
 .login-actions { display: flex; gap: 8px; }
+.add-provider-box {
+  display: grid; gap: 8px; margin: 10px 0; padding: 12px 14px;
+  border: 1px solid var(--surface-edge); border-radius: var(--radius);
+  background: var(--bar-track);
+}
+.provider-picker { display: flex; gap: 6px; flex-wrap: wrap; }
 .secret-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
 .secret-row label { min-width: 96px; }
 

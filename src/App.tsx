@@ -233,13 +233,21 @@ interface SettingsContentProps {
 function SettingsContent(props: SettingsContentProps) {
   const { t } = props;
   const [tab, setTab] = useState<"accounts" | "appearance" | "general">("accounts");
-  const [showAllProviders, setShowAllProviders] = useState(false);
+  const [addingProvider, setAddingProvider] = useState<ProviderId | null>(null);
   const [sidebarQuery, setSidebarQuery] = useState("");
   const configuredProviders = PROVIDER_ORDER.filter((provider) => {
     const snap = props.snaps.find((x) => x.provider === provider);
     return snap ? snap.status.kind !== "auth_required" : false;
   });
-  const visibleProviders = showAllProviders ? PROVIDER_ORDER : configuredProviders;
+  // Once the provider being added becomes configured, close its form.
+  useEffect(() => {
+    if (
+      addingProvider &&
+      props.snaps.some((s) => s.provider === addingProvider && s.status.kind !== "auth_required")
+    ) {
+      setAddingProvider(null);
+    }
+  }, [addingProvider, props.snaps]);
   const navItems: { id: "accounts" | "appearance" | "general"; label: string; icon: string }[] = [
     { id: "accounts", label: t("settings.tabAccounts"), icon: "◉" },
     { id: "appearance", label: t("settings.tabAppearance"), icon: "✦" },
@@ -248,6 +256,40 @@ function SettingsContent(props: SettingsContentProps) {
   const filteredNav = navItems.filter((item) =>
     item.label.toLowerCase().includes(sidebarQuery.trim().toLowerCase()),
   );
+  const providerRow = (provider: ProviderId) => {
+        const s = props.snaps.find((x) => x.provider === provider);
+        return (
+          <div key={provider} className="secret-row">
+            <label htmlFor={`secret-${provider}`} className="secret-provider">
+              <ProviderIcon provider={provider} size={15} />
+              {PROVIDER_NAMES[provider]}
+            </label>
+            <Input
+              id={`secret-${provider}`}
+              type="password"
+              autoComplete="off"
+              placeholder={s?.status.kind === "ok" ? t("settings.placeholderSaved") : t("settings.placeholderEmpty")}
+              value={props.secrets[provider] ?? ""}
+              onChange={(e) => props.onSecretChange(provider, e.target.value)}
+            />
+            <Button variant="primary" onClick={() => props.onLogin(provider)}>
+              {t("auth.login")}
+            </Button>
+            <Button onClick={() => { props.onSaveSecret(provider); if (provider === addingProvider) setAddingProvider(null); }}>{t("settings.save")}</Button>
+            <Button variant="ghost" onClick={() => props.onRemoveSecret(provider)}>
+              {t("settings.remove")}
+            </Button>
+          </div>
+        );
+  };
+
+  const providerMethodText: Record<ProviderId, string> = {
+    antigravity: t("settings.methodAntigravity"),
+    claude: t("settings.methodClaude"),
+    codex: t("settings.methodCodex"),
+    kimi: t("settings.methodKimi"),
+  };
+
   return (
     <Card className="settings">
       <div className="settings-layout">
@@ -278,47 +320,36 @@ function SettingsContent(props: SettingsContentProps) {
           <h2>{navItems.find((i) => i.id === tab)?.label}</h2>
       {tab === "accounts" && (<>
       <p className="detail">{t("settings.description")}</p>
-      {visibleProviders.map((provider) => {
-        const s = props.snaps.find((x) => x.provider === provider);
-        return (
-          <div key={provider} className="secret-row">
-            <label htmlFor={`secret-${provider}`} className="secret-provider">
-              <ProviderIcon provider={provider} size={15} />
-              {PROVIDER_NAMES[provider]}
-            </label>
-            <Input
-              id={`secret-${provider}`}
-              type="password"
-              autoComplete="off"
-              placeholder={s?.status.kind === "ok" ? t("settings.placeholderSaved") : t("settings.placeholderEmpty")}
-              value={props.secrets[provider] ?? ""}
-              onChange={(e) => props.onSecretChange(provider, e.target.value)}
-            />
-            <Button variant="primary" onClick={() => props.onLogin(provider)}>
-              {t("auth.login")}
-            </Button>
-            <Button onClick={() => props.onSaveSecret(provider)}>{t("settings.save")}</Button>
-            <Button variant="ghost" onClick={() => props.onRemoveSecret(provider)}>
-              {t("settings.remove")}
+      {configuredProviders.map((provider) => providerRow(provider))}
+      {configuredProviders.length === 0 && !addingProvider && (
+        <p className="detail">{t("settings.providersEmpty")}</p>
+      )}
+      {configuredProviders.length < PROVIDER_ORDER.length &&
+        (!addingProvider ? (
+          <div className="login-actions">
+            <Button variant="ghost" onClick={() => setAddingProvider(PROVIDER_ORDER.find((p) => !configuredProviders.includes(p)) ?? null)}>
+              + {t("settings.addProvider")}
             </Button>
           </div>
-        );
-      })}
-      {visibleProviders.length === 0 && <p className="detail">{t("settings.providersEmpty")}</p>}
-      {!showAllProviders && (
-        <div className="login-actions">
-          <Button variant="ghost" onClick={() => setShowAllProviders(true)}>
-            + {t("settings.addProvider")}
-          </Button>
-        </div>
-      )}
-      {showAllProviders && configuredProviders.length < PROVIDER_ORDER.length && (
-        <div className="login-actions">
-          <Button variant="ghost" onClick={() => setShowAllProviders(false)}>
-            {t("settings.hideUnconfigured")}
-          </Button>
-        </div>
-      )}
+        ) : (
+          <div className="add-provider-box">
+            <p className="detail">{t("settings.selectProvider")}</p>
+            <div className="provider-picker">
+              {PROVIDER_ORDER.filter((p) => !configuredProviders.includes(p)).map((p) => (
+                <Button key={p} variant={addingProvider === p ? "primary" : "ghost"} onClick={() => setAddingProvider(p)}>
+                  <ProviderIcon provider={p} size={15} /> {PROVIDER_NAMES[p]}
+                </Button>
+              ))}
+            </div>
+            <p className="detail">{providerMethodText[addingProvider]}</p>
+            {providerRow(addingProvider)}
+            <div className="login-actions">
+              <Button variant="ghost" onClick={() => setAddingProvider(null)}>
+                {t("auth.cancel")}
+              </Button>
+            </div>
+          </div>
+        ))}
       {props.loginInfo && (
         <div className="login-box">
           <strong>
@@ -493,6 +524,12 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeSetting>(settings.theme);
   const [snaps, setSnaps] = useState<ProviderSnapshot[]>([]);
   const [history, setHistory] = useState<UsageSample[]>([]);
+  // Only configured providers appear anywhere (panel, pager, widget).
+  const configuredSnaps = sortAlphabetical(snaps.filter((s) => s.status.kind !== "auth_required"));
+  const panelPages: PanelPage[] = [
+    "overview",
+    ...PROVIDER_ORDER.filter((id) => configuredSnaps.some((s) => s.provider === id)),
+  ];
   const [loading, setLoading] = useState(false);
   const [secrets, setSecrets] = useState<Partial<Record<ProviderId, string>>>({});
   const [saveMsg, setSaveMsg] = useState("");
@@ -550,7 +587,7 @@ export default function App() {
   }, []);
 
   const goToPage = useCallback((index: number) => {
-    setPageIndex(Math.min(Math.max(0, index), PANEL_PAGES.length - 1));
+    setPageIndex(Math.min(Math.max(0, index), panelPages.length - 1));
   }, []);
 
   const openSettings = useCallback(async () => {
@@ -766,7 +803,7 @@ export default function App() {
   const windowParam = new URLSearchParams(location.search).get("window");
   const widgetMode = windowParam === "widget";
   const cards = useMemo(() => snaps, [snaps]);
-  const currentPage: PanelPage = PANEL_PAGES[pageIndex] ?? "overview";
+  const currentPage: PanelPage = panelPages[Math.min(pageIndex, panelPages.length - 1)] ?? "overview";
   const providerSnap =
     currentPage === "overview" ? undefined : snaps.find((s) => s.provider === currentPage);
   const currentThemeDef = THEMES.find((th) => th.id === settings.theme) ?? THEMES[0];
@@ -904,7 +941,7 @@ export default function App() {
         <div className="widget-top">
           <strong>{t("app.title")}</strong>
           <div className="widget-segs">
-            {sortAlphabetical(cards).map((snap) => {
+            {configuredSnaps.map((snap) => {
               const tightest = snap.windows.reduce(
                 (acc, w) => (acc === null || w.used_percent > acc.used_percent ? w : acc),
                 null as (typeof snap.windows)[number] | null,
@@ -1006,16 +1043,18 @@ export default function App() {
 
       {currentPage === "overview" ? (
         <Card className="overview">
-          {sortAlphabetical(snaps).map((s) => (
+          {configuredSnaps.map((s) => (
             <OverviewRow
               key={s.provider}
               t={t}
               snap={s}
               threshold={threshold}
-              onOpen={() => goToPage(PANEL_PAGES.indexOf(s.provider))}
+              onOpen={() => goToPage(panelPages.indexOf(s.provider))}
             />
           ))}
-          {cards.length === 0 && <p className="detail">{loading ? t("app.loading") : t("app.empty")}</p>}
+          {configuredSnaps.length === 0 && (
+            <p className="detail">{loading ? t("app.loading") : t("settings.providersEmpty")}</p>
+          )}
         </Card>
       ) : (
         <>
@@ -1037,9 +1076,9 @@ export default function App() {
       <div
         className="pager"
         role="tablist"
-        aria-label={t("nav.page", { current: pageIndex + 1, total: PANEL_PAGES.length })}
+        aria-label={t("nav.page", { current: pageIndex + 1, total: panelPages.length })}
       >
-        {PANEL_PAGES.map((p, i) => (
+        {panelPages.map((p, i) => (
           <Button
             key={p}
             className={`pager-dot${i === pageIndex ? " active" : ""}`}
