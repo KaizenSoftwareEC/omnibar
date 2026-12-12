@@ -572,6 +572,12 @@ fn open_settings(app: tauri::AppHandle) {
     show_window(&app, "settings");
 }
 
+/// Open the extended panel window (used by clicking the widget bar).
+#[tauri::command]
+fn open_panel(app: tauri::AppHandle) {
+    show_window(&app, "panel");
+}
+
 fn toggle_window(app: &tauri::AppHandle, label: &str) {
     use tauri::Manager;
     if let Some(window) = app.get_webview_window(label) {
@@ -700,6 +706,7 @@ fn main() {
             get_settings,
             update_settings,
             open_settings,
+            open_panel,
             get_history
         ])
         .run(tauri::generate_context!())
