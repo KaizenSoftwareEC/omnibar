@@ -1,0 +1,138 @@
+# OmniBar — Todo lo que podemos hacer
+
+> Inventario de funcionalidades, configuración, apariencia y distribución de UI
+> relevadas de [KimiCodeBar-Windows](https://github.com/JYH1878/KimiCodeBar-Windows)
+> y [CodexBar](https://github.com/steipete/CodexBar), cruzadas contra el estado
+> actual de OmniBar (2026-12-12). Nada de esto está implementado todavía salvo
+> que se indique lo contrario: es la lista para decidir qué entra y en qué orden.
+
+**Decisión registrada:** como primera feature se eligió **Alertas completas**
+(pausada a pedido del autor hasta revisar este documento).
+
+## Cómo leerlo
+
+- **Estado:** ✅ ya está · 🟡 parcial · ➕ no está · ⚠️ decisión de producto previa
+- **Fuente:** `[Kimi]` KimiCodeBar-Windows · `[CodexBar]` CodexBar · `[Ambos]`
+- **Esfuerzo:** S (chico) · M (mediano) · L (grande)
+
+---
+
+## 1. Alertas y notificaciones `[Ambos]` — primera elegida
+
+- [ ] ➕ **Icono del tray en rojo** cuando un proveedor baja del umbral `[Kimi]` (S)
+- [ ] ➕ **Notificación del sistema (toast de Windows)** al bajar del umbral `[Kimi]` (M)
+- [ ] ➕ **Umbral por ventana** (sesión/semanal) y **por proveedor** (Global/Custom/Off) `[CodexBar]` (M)
+- [ ] ➕ **Aviso de reset próximo**: ventana 5h a <15 min de resetear `[Kimi]`; próximos resets en general `[CodexBar]` (S)
+- [ ] ➕ Eventos de sesión agotada / restaurada `[CodexBar]` (M)
+- [ ] ➕ Aviso de **credencial por vencer** (token OAuth próximo a expirar) `[CodexBar]` (S)
+- [ ] ➕ Toggle de sonido y de alerta en pantalla (overlay) `[CodexBar]` (M)
+- [ ] ➕ Umbral propio para saldos en dinero (ej. DeepSeek en CNY si se suma ese proveedor) `[Kimi]` (S)
+- [ ] 🟡 Hoy existe el ajuste `alert_threshold_percent` (default 20%): **no dispara nada todavía** — todo lo anterior se cablea sobre ese umbral.
+- [ ] ➕ Alertas predictivas de pace (cuando exista pace, ver §7) `[CodexBar]` (S)
+
+## 2. Actualizaciones y distribución `[Ambos]`
+
+- [ ] ➕ **Auto-update silencioso** desde GitHub Releases: chequeo al abrir, badge en el panel → página de release `[Kimi]` (M)
+- [ ] ➕ Canales stable/beta y toggles "chequear automáticamente" / "descargar e instalar automáticamente" `[CodexBar]` (M)
+- [ ] ➕ Botón "Check for updates" en Ajustes (footer) `[Ambos]` (S)
+- [ ] ➕ **Firma de binarios** (SignPath u otro): hoy los builds son unsigned y Smart App Control de Windows puede bloquearlos (ya documentado en releases.md) (M)
+- [ ] ➕ Publicar también **zip portable**, **Scoop** y **winget** además del NSIS `[Kimi]` (M)
+- [ ] ✅ El workflow `release.yml` ya publica el GitHub Release con notas autogeneradas (nunca corrido en remoto: falta pushear el repo, ver §10)
+
+## 3. Atajos de teclado y CLI `[Ambos]`
+
+- [ ] ➕ **Hotkey global grabable** (ej. `Ctrl+Shift+K`, off por defecto) para mostrar/ocultar el panel `[Kimi]` (M)
+- [ ] ➕ Atajos locales tipo `Ctrl+1..9` para ir a la página del proveedor, `Ctrl+R` refrescar (el menú contextual de navegador ya está suprimido) `[CodexBar]` (S)
+- [ ] ➕ **CLI `--status`**: `omnibar.exe --status` imprime JSON de snapshots, exit codes 0/1/2 `[Kimi]` (M)
+- [ ] ➕ "Cycle provider" (rotar proveedor visible) como segundo atajo global `[CodexBar]` (S)
+
+## 4. Cuentas y proveedores
+
+- [ ] ➕ **Multi-cuenta por proveedor**: hasta 10 cuentas, renombrar/reordenar/borrar (con confirmación), badges de método (Key/OAuth) `[Kimi]` (L)
+  - Hoy: exactamente 1 credencial por proveedor (`provider:default` en el vault). Requiere migración sin perder secretos guardados.
+- [ ] ➕ Claves API extra por cuenta (hasta 5) solo para atribuir uso local — solo tiene sentido si se aprueba el escaneo de logs (§7) `[Kimi]` (M)
+- [ ] ➕ **DeepSeek** (saldo CNY total/recargado) y **GLM Coding Plan** (5h/semanal, planes por créditos) como proveedores nuevos `[Kimi]` (M c/u)
+- [ ] ➕ Evaluar proveedores extra de CodexBar (116 registrados; los viables sin CLIs locales serían APIs de saldo/cuota oficiales, uno por uno) `[CodexBar]` (M c/u)
+- [ ] ➕ **Estado de proveedores** (polling de incidentes, puntito en UI) `[CodexBar]` (M)
+- [ ] ➕ Selección de **fuente por proveedor** (auto/web/cli/oauth/api) — `cli` y `web` chocan con la decisión S3 (ver §11); `oauth/api` ya es el camino actual `[CodexBar]` (M)
+- [ ] ➕ **Color de acento por proveedor** (hex + picker, reset a default de marca) `[CodexBar]` (S)
+
+## 5. Refresco (polling)
+
+- [ ] ➕ **Modo adaptativo**: 1 min si hubo actividad reciente / camino el intervalo si está idle (default en ambos) `[Ambos]` (M)
+- [ ] ➕ Frecuencias discretas Manual/1/2/5/15/30 min + "refrescar al abrir el panel" `[CodexBar]` (S)
+- [ ] ➕ **Low-power mode**: tope de auto-refresco a 30 min `[CodexBar]` (S)
+- [ ] 🟡 Hoy: intervalo fijo configurable (1–1440 min, default 5) — el adaptativo se monta encima (S)
+
+## 6. Panel, widget y distribución de UI
+
+- [ ] ➕ **Modo minimal** `[Kimi]`: panel muestra solo uso 5h/7d, oculta mensual/tendencia/membresía (S)
+- [ ] ➕ Vista **Quota/Tokens** segmentada en el Overview `[Kimi]` — la parte Tokens requiere la decisión de logs locales (⚠️ §11)
+- [ ] ➕ Página terminal **"+"** en el pager que abre Ajustes → agregar cuenta (deep-link que expande y enfoca el formulario) `[Kimi]` (S)
+- [ ] ➕ Pager con **drag + momentum** (hoy: rueda, drag y dots) `[Kimi]` (S)
+- [ ] ➕ Mascota animada en el panel (Kimi tiene un dumpling que mira/parpadea) — cosmético, opcional `[Kimi]` (M)
+- [ ] ➕ **Widget tipo Orb** (anillo con % de la ventana más ajustada) además de la barrita actual `[Kimi]` (M)
+- [ ] ➕ Widget: **opacidad** 30–100%, **ocultar en fullscreen**, **dock a bordes** al arrastrar, hover expande (350ms) / colapsa (180ms), métrica central elegible (ventana más ajustada / 5h / 7d) y cuenta fijada `[Kimi]` (M)
+- [ ] ➕ Formato de reset elegible: **countdown vs hora de reloj** `[CodexBar]` (S)
+- [ ] ➕ Barras "como restante / como usado", marcadores de umbral sobre las barras, toggles de mostrar créditos/saldos/gastos `[CodexBar]` (S)
+- [ ] ➕ Layout del Overview **Detailed/Compact** y máximo de proveedores visibles (hasta 6) `[CodexBar]` (S)
+- [ ] ➕ Layout multi-cuenta Segmented/Stacked — depende de §4 `[CodexBar]` (M)
+
+## 7. Historial, analytics y pace
+
+- [ ] ➕ **Pace/burndown** `[CodexBar]`: ritmo de consumo con signo ("en déficit/en reserva"), "se agota en…" / "dura hasta el reset", modelo de días laborables y objetivo diario para cuotas mensuales (M)
+  - Se puede calcular desde **nuestro propio historial** (ya guardamos muestras): no requiere logs locales.
+- [ ] ⚠️ **Stats locales de tokens** `[Kimi]`: hoy/ayer, 7 días, por modelo, tasa de salida 10 min, cache-hit — leyendo `sessions/**/wire.jsonl` y logs de Claude Code/Codex/OpenCode
+- [ ] ⚠️ **Dashboard Usage & Spend** `[CodexBar]`: rangos 7/30/90d/365d, gasto por modelo/proyecto/sesión, heatmap anual — escanea SQLite WAL de sesiones (25k sesiones / 256 MiB)
+  - ⚠️ Ambas chocan con la decisión S3 del proyecto ("sin CLIs instalados, sin escanear logs"): solo entran si esa decisión se revisa explícitamente.
+- [ ] ➕ Heatmap / ledger diario más largo (hoy retenemos 30 días) `[CodexBar]` (M)
+- [ ] 🟡 Ya existe: tendencia 24h dual con inspección por hover/flechas, huecos >30 min cortados, barras de delta 7 días, descarga de historial (CSV). "Exportar" JSON además de CSV sería un extra chico `[Kimi]` (S)
+
+## 8. Apariencia
+
+- ✅ **47 temas** (Gentle Shell + populares) con preview cards, fondos animados por escenas y picker de fuentes UI/mono con fuentes del sistema — **OmniBar ya supera a ambos repos** (Kimi: system/dark/light; CodexBar: sigue al sistema)
+- [ ] ➕ **Fondo de panel con imagen propia** (PNG/JPG/WebP ≤10MB) además de las escenas — único ítem de apariencia donde Kimi suma algo `[Kimi]` (M)
+- [ ] ➕ Presets de fondo de panel estilo Kimi (night/aurora/violet/ember/glass) como alternativa a las escenas `[Kimi]` (S)
+- [ ] ➕ **Densidad / escala de fuente** (chico/regular/grande) y toggle de dígitos mono `[CodexBar]` (M)
+- [ ] ➕ Icono del tray monocromo vs a color (con la variante de alerta de §1) `[CodexBar]` (S)
+- [ ] ➕ Color de barras por proveedor (tint) en la barrita `[CodexBar]` (S)
+
+## 9. Ajustes: estructura y extras de configuración
+
+- [ ] ➕ Paneles nuevos en Ajustes según features que entren: **Notificaciones**, **Avanzado** (servidor HTTP local, ocultar info personal, deshabilitar keychain), **About** (versión + updates) `[CodexBar]` (M)
+- [ ] ➕ **Diagnósticos**: exportar logs redactados, abrir carpeta de logs `[Kimi]` (S)
+- [ ] ➕ **Preferencias portables**: exportar/importar ajustes JSON (hoy `settings.json` vive en el config dir) `[CodexBar]` (S)
+- [ ] ➕ Buscador y ordenamiento de la lista de proveedores en Ajustes (alfabético / por reset semanal, filtro "solo habilitados", deshacer orden) `[CodexBar]` (M)
+- [ ] ➕ Reordenar proveedores con drag en Ajustes (el orden alfabético en panel se mantiene) `[CodexBar]` (S)
+- [ ] 🟡 Hoy: sidebar Proveedores/Apariencia/General estilo Gentle Shell (Kimi usa tarjetas colapsables en 1 columna; CodexBar, sidebar con panes — nuestro modelo ya está del lado CodexBar)
+- [ ] ➕ Detección de idioma del sistema al primer arranque (hoy default EN; pendiente histórico) (S)
+
+## 10. Repo open source (ya configurado, pendiente de validación)
+
+- ✅ Plantillas de issues/PR, `CODE_OF_CONDUCT`, `CONTRIBUTORS`, `CHANGELOG`, `AI_POLICY`, `TRADEMARKS`, `docs/` (quickstart/architecture/providers/releases), `AGENTS.md`, renovate, `.gitattributes`; CI ahora corre i18n/themes checks y `release.yml` publica el Release de verdad
+- [ ] ➕ **Crear el remote en GitHub y pushear** (nada se publicó todavía: CI y release nunca corrieron en remoto) (S)
+- [ ] ➕ Validar la primera corrida de CI en Windows y un tag de release completo
+- [ ] ➕ Completar el link de contacto en `.github/ISSUE_TEMPLATE/config.yml` cuando exista la URL pública (hoy está vacío a propósito: no inventar URLs)
+- [ ] ➕ Firma de binarios (§2) para que Smart App Control no bloquee a usuarios nuevos
+
+## 11. Decisiones de producto a tomar antes de implementar
+
+1. **Logs locales (S3)**: ¿se mantiene "sin escanear CLIs ni logs de sesión"? Bloquea stats de tokens, dashboard Usage & Spend y claves extra de atribución. Pace (§7) NO depende de esto.
+2. **Multi-cuenta**: ¿vale el refactor del vault (hoy 1 credencial/proveedor) y la migración de secretos existentes?
+3. **Auto-update**: ¿updater de Tauri con feed de GitHub + llave pública, o chequeo manual con badge (estilo Kimi) sin descargar solo?
+4. **Alcance de proveedores**: ¿se suman DeepSeek/GLM (planes con cuota oficial por API) o se sigue con los 4 actuales?
+5. **Plugins/hooks de CodexBar** (JS de usuario, ejecutables por evento): ¿entran alguna vez o quedan fuera de alcance v1? Recomendación: fuera por ahora.
+
+## 12. Orden sugerido (propuesta, a confirmar)
+
+| Fase | Contenido |
+|---|---|
+| 0 | Pushear repo, validar CI + primer release (§10) |
+| 1 | **Alertas completas** (§1) — elegida como primera |
+| 2 | Refresco adaptativo + minimal + resets countdown/reloj (§5, §6) |
+| 3 | Hotkey global + CLI `--status` + diagnósticos (§3, §9) |
+| 4 | Auto-update + distribución (winget/Scoop/portable) + firma (§2) |
+| 5 | Multi-cuenta + proveedores nuevos si se aprueban (§4) |
+| 6 | Pace/burndown desde historial propio (§7) |
+| 7 | Widget orb/opacidad/fullscreen + fondo con imagen propia + densidad (§6, §8) |
+| 8 | Solo si se revisa S3: stats locales y Usage & Spend (§7) |
