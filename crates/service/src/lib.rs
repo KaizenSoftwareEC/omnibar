@@ -22,5 +22,7 @@ pub use login::{
     start_claude_login, start_codex_login, start_kimi_login, KimiStartInfo,
 };
 pub use pipeline::{compute_snapshots, now_unix};
-pub use settings::{current_settings, settings_update, AppSettings, SettingsPatch};
-pub use state::{AppState, PendingAuth};
+pub use settings::{
+    current_settings, settings_update, AppSettings, ProviderAlertSetting, SettingsPatch,
+};
+pub use state::{credential_expiries, AppState, PendingAuth};

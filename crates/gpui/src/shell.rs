@@ -6,11 +6,12 @@ use crate::panel::{panel_entity, PanelView};
 use crate::settings::settings_entity;
 use crate::tokio_runtime;
 use crate::widget::{widget_entity, WidgetView};
+use core::alerts::{evaluate_credential, AlertState};
 use gpui::{
     point, px, size, AnyWindowHandle, App, AppContext, AsyncApp, Bounds, SharedString,
     TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
-use service::{compute_snapshots, current_settings, AppState};
+use service::{compute_snapshots, credential_expiries, current_settings, AppState};
 use std::sync::{Arc, Mutex};
 
 /// Shared shell state: the backend service plus live window handles.
@@ -21,6 +22,8 @@ pub(crate) struct Shell {
     /// Last published snapshots: surfaces opened later seed themselves
     /// from this instead of staring empty until a fresh network fetch.
     pub(crate) last_snapshots: Mutex<Vec<core::ProviderSnapshot>>,
+    /// Edge-triggered alert transition memory across refreshes (ROADMAP §1).
+    pub(crate) alerts: Mutex<AlertState>,
     pub(crate) panel: Mutex<Option<AnyWindowHandle>>,
     pub(crate) widget: Mutex<Option<AnyWindowHandle>>,
     pub(crate) settings: Mutex<Option<AnyWindowHandle>>,
@@ -34,6 +37,7 @@ impl Shell {
         Self {
             service,
             last_snapshots: Mutex::new(Vec::new()),
+            alerts: Mutex::new(AlertState::default()),
             panel: Mutex::new(None),
             widget: Mutex::new(None),
             settings: Mutex::new(None),
@@ -706,6 +710,10 @@ pub(crate) async fn fetch_and_publish(cx: &mut AsyncApp, shell: &Arc<Shell>) {
     if let Ok(mut slot) = shell.last_snapshots.lock() {
         *slot = snaps.clone();
     }
+    // Alert transitions (threshold/exhausted/restored/reset-soon/credential)
+    // evaluate against the freshly stored snapshots, before tray refresh
+    // picks up the new critical state.
+    evaluate_and_dispatch_alerts(shell, &snaps);
     if let Some(any) = shell.panel.lock().ok().and_then(|g| *g) {
         let s = snaps.clone();
         let l = lang.clone();
@@ -733,6 +741,54 @@ pub(crate) async fn fetch_and_publish(cx: &mut AsyncApp, shell: &Arc<Shell>) {
         }
     }
     crate::tray::refresh_tray();
+}
+
+/// Credential-expiry warning horizon: 7 days (ROADMAP §1 assumption).
+const CREDENTIAL_WARN_SECS: i64 = 7 * 86_400;
+
+/// Evaluate quota + credential alerts for one snapshot set and dispatch any
+/// transition events through the enabled channels. Runs on the main thread
+/// (fetch publish and the 60 s alert tick both end up here).
+pub(crate) fn evaluate_and_dispatch_alerts(shell: &Arc<Shell>, snaps: &[core::ProviderSnapshot]) {
+    let settings = current_settings(&shell.service);
+    let now = service::now_unix();
+    let mut events = Vec::new();
+    if let Ok(mut state) = shell.alerts.lock() {
+        events.extend(state.evaluate(snaps, &settings.alert_config(), now));
+        for (provider, exp) in credential_expiries(&shell.service) {
+            events.extend(evaluate_credential(
+                &mut state,
+                provider,
+                exp,
+                now,
+                CREDENTIAL_WARN_SECS,
+            ));
+        }
+    }
+    if !events.is_empty() {
+        tracing::debug!(count = events.len(), "dispatching alert events");
+        crate::notify::dispatch(&events, &settings, snaps, now);
+    }
+}
+
+/// Minute tick: reset-soon and credential warnings must fire on time even
+/// when the refresh interval is far longer than 15 minutes.
+pub(crate) fn alert_tick(shell: &Arc<Shell>) {
+    let snaps = shell
+        .last_snapshots
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    if !snaps.is_empty() {
+        evaluate_and_dispatch_alerts(shell, &snaps);
+    }
+}
+
+/// On-screen alert overlay entry point (channel implemented with the
+/// notifications Settings UI; until then the toast/sound channels carry
+/// the alert and this only logs).
+pub(crate) fn show_alert_overlay(title: &str, body: &str, _settings: &service::AppSettings) {
+    tracing::info!(%title, %body, "alert overlay");
 }
 
 pub(crate) fn refresh_now(cx: &mut App, shell: &Arc<Shell>) {

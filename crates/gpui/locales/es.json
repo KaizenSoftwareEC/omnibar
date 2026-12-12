@@ -136,5 +136,17 @@
     "widget": "Barra flotante",
     "settings": "Ajustes",
     "quit": "Salir"
+  },
+  "alerts": {
+    "breachTitle": "A {{provider}} le queda poco",
+    "breachBody": "Solo queda {{percent}}% en la ventana {{window}}.",
+    "exhaustedTitle": "{{provider}} se quedó sin cuota",
+    "exhaustedBody": "La ventana {{window}} ya no tiene cuota disponible.",
+    "restoredTitle": "{{provider}} se recuperó",
+    "restoredBody": "La ventana {{window}} volvió a {{percent}}% disponible.",
+    "resetSoonTitle": "La cuota de {{provider}} se renueva pronto",
+    "resetSoonBody": "La ventana {{window}} se renueva en unos {{minutes}} minutos.",
+    "credentialTitle": "Tu sesión de {{provider}} vence pronto",
+    "credentialBody": "La renovaremos automáticamente, pero es posible que debas iniciar sesión otra vez."
   }
 }

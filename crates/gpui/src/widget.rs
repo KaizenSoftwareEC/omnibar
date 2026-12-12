@@ -62,6 +62,7 @@ impl Render for WidgetView {
         let s = current_settings(&self.shell.service);
         window.set_rem_size(px(s.font_size));
         let t = crate::themes::theme_tokens(&s.theme);
+        let alert_cfg = s.alert_config();
         let configured = configured_panel_snapshots(&self.snapshots);
         let mut segments = div().flex().gap_2();
         let mut worst: Option<(String, String, f64)> = None;
@@ -90,7 +91,15 @@ impl Render for WidgetView {
                     worst_win = Some((snap.provider, w.id.clone()));
                 }
             }
-            let fill = if remaining < 20.0 {
+            let below_threshold = tightest.is_some_and(|w| {
+                alert_cfg
+                    .threshold_for(
+                        snap.provider,
+                        core::alerts::classify_window(&w.id, w.window_seconds),
+                    )
+                    .is_some_and(|t| remaining < t)
+            });
+            let fill = if below_threshold {
                 t.critical
             } else {
                 t.accent

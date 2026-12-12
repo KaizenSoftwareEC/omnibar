@@ -11,7 +11,7 @@ use crate::shell::{Shell, TrayAction};
 use core::configured_panel_snapshots;
 use gpui::App;
 use service::current_settings;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -21,22 +21,41 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 // thread; refreshes requested from other threads simply no-op here.
 thread_local! {
     static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+    /// Whether the red alert variant is currently shown (swap only on change).
+    static TRAY_CRITICAL: Cell<bool> = const { Cell::new(false) };
 }
 static SHELL: OnceLock<Arc<Shell>> = OnceLock::new();
 
-fn load_icon() -> Icon {
+fn load_icon(red: bool) -> Icon {
     const PNG: &[u8] = include_bytes!("../assets/icon.png");
     if let Ok(img) = image::load_from_memory(PNG) {
         let img = img.resize_exact(32, 32, image::imageops::FilterType::Lanczos3);
-        let rgba = img.to_rgba8();
+        let mut rgba = img.to_rgba8();
+        if red {
+            // Alert variant: remap the glyph to red by luminance, alpha kept.
+            for px in rgba.pixels_mut() {
+                let [r, g, b, a] = px.0;
+                let lum = (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) / 255.0;
+                px.0 = [
+                    (255.0 * lum) as u8,
+                    (36.0 * lum) as u8,
+                    (36.0 * lum) as u8,
+                    a,
+                ];
+            }
+        }
         let (width, height) = rgba.dimensions();
         if let Ok(icon) = Icon::from_rgba(rgba.into_raw(), width, height) {
             return icon;
         }
     }
     // Fallback: solid accent block (better than no tray at all).
-    Icon::from_rgba(vec![0x7f, 0xb4, 0xca, 0xff].repeat(32 * 32), 32, 32)
-        .expect("static-size tray icon")
+    let rgb = if red {
+        vec![0xd8, 0x3a, 0x2e, 0xff]
+    } else {
+        vec![0x7f, 0xb4, 0xca, 0xff]
+    };
+    Icon::from_rgba(rgb.repeat(32 * 32), 32, 32).expect("static-size tray icon")
 }
 
 fn tooltip(shell: &Shell) -> String {
@@ -97,8 +116,19 @@ pub fn refresh_tray() {
     let Some(shell) = SHELL.get() else {
         return;
     };
+    // Red tray variant while any provider is below its alert threshold (S1).
+    let critical = shell
+        .alerts
+        .lock()
+        .map(|s| s.any_breached())
+        .unwrap_or(false);
     TRAY.with(|slot| {
         if let Some(tray) = slot.borrow().as_ref() {
+            let was = TRAY_CRITICAL.with(|c| c.get());
+            if was != critical {
+                let _ = tray.set_icon(Some(load_icon(critical)));
+                TRAY_CRITICAL.with(|c| c.set(critical));
+            }
             let _ = tray.set_menu(Some(Box::new(build_menu(shell))));
             let _ = tray.set_tooltip(Some(tooltip(shell)));
         }
@@ -115,7 +145,7 @@ pub fn init(shell: Arc<Shell>, cx: &mut App) {
         .with_menu_on_left_click(false)
         .with_menu(Box::new(build_menu(&shell)))
         .with_tooltip(tooltip(&shell))
-        .with_icon(load_icon())
+        .with_icon(load_icon(false))
         .build()
     {
         Ok(tray) => {

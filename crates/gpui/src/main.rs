@@ -9,6 +9,7 @@ mod autostart;
 mod backdrop;
 mod charts;
 mod i18n;
+mod notify;
 mod panel;
 mod settings;
 mod shell;
@@ -121,6 +122,16 @@ fn main() {
                     .timer(std::time::Duration::from_secs(mins * 60))
                     .await;
                 fetch_and_publish(cx, &loop_shell).await;
+            })
+            .detach();
+            // Alert tick: reset-soon + credential-expiry warnings run every
+            // minute, independent of the (possibly much longer) refresh.
+            let tick_shell = shell.clone();
+            cx.spawn(async move |cx| loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(60))
+                    .await;
+                crate::shell::alert_tick(&tick_shell);
             })
             .detach();
             // Per-surface startup visibility (Settings toggles).

@@ -136,5 +136,17 @@
     "widget": "Widget bar",
     "settings": "Settings",
     "quit": "Quit"
+  },
+  "alerts": {
+    "breachTitle": "{{provider}} is running low",
+    "breachBody": "Only {{percent}}% left in the {{window}} window.",
+    "exhaustedTitle": "{{provider}} ran out of quota",
+    "exhaustedBody": "The {{window}} window has no quota left.",
+    "restoredTitle": "{{provider}} recovered",
+    "restoredBody": "The {{window}} window is back to {{percent}}% left.",
+    "resetSoonTitle": "{{provider}} quota refills soon",
+    "resetSoonBody": "The {{window}} window resets in about {{minutes}} minutes.",
+    "credentialTitle": "Your {{provider}} sign-in expires soon",
+    "credentialBody": "We will refresh it automatically, but you may need to sign in again."
   }
 }
