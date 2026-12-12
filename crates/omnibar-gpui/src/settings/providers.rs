@@ -158,7 +158,17 @@ impl SettingsView {
                 if let Some(code) = &self.kimi_code {
                     form = form
                         .child(div().text_sm().child(self.t("auth.kimiInstruction")))
-                        .child(div().text_lg().child(code.clone()));
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_family(SharedString::from(
+                                    crate::themes::resolve_font_family(
+                                        &current_settings(&self.state).mono_font,
+                                        true,
+                                    ),
+                                ))
+                                .child(code.clone()),
+                        );
                 }
             }
             match self.login_status.as_deref() {

@@ -12,6 +12,18 @@ use gpui::{
     Styled, Window,
 };
 
+fn gradient_color(stops: &[u32], t: f32) -> Rgba {
+    if stops.is_empty() {
+        return rgb(0x070a14);
+    }
+    if stops.len() == 1 {
+        return rgb(stops[0]);
+    }
+    let scaled = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let i = (scaled.floor() as usize).min(stops.len() - 2);
+    lerp_hex(stops[i], stops[i + 1], scaled - i as f32)
+}
+
 fn lerp_hex(a: u32, b: u32, t: f32) -> Rgba {
     let channel = |shift: u32| -> f32 {
         let av = ((a >> shift) & 0xff) as f32;
@@ -48,16 +60,7 @@ pub fn aurora(phase: f32, sky: &[u32], accent: u32, accent_2: u32) -> Canvas<f32
             let width = f32::from(bounds.size.width);
             let height = f32::from(bounds.size.height);
             let origin: Point<Pixels> = bounds.origin;
-            let sky_at = |t: f32| -> Rgba {
-                let top = sky.first().copied().unwrap_or(0x070a14);
-                let mid = sky.get(1).copied().unwrap_or(top);
-                let bot = sky.get(2).copied().unwrap_or(mid);
-                if t < 0.5 {
-                    lerp_hex(top, mid, t * 2.0)
-                } else {
-                    lerp_hex(mid, bot, (t - 0.5) * 2.0)
-                }
-            };
+            let sky_at = |t: f32| -> Rgba { gradient_color(&sky, t) };
             // Sky gradient bands.
             let bands = 24;
             for i in 0..bands {
@@ -95,6 +98,40 @@ pub fn aurora(phase: f32, sky: &[u32], accent: u32, accent_2: u32) -> Canvas<f32
                     );
                 }
                 x += step;
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Static animated-theme backdrop: vertical sky gradient plus the theme's
+/// optional `veil` dimmer. Used for every animated theme except Aurora
+/// (which paints its animated curtains via [`aurora`]).
+pub fn sky_gradient(sky: &[u32], veil: Option<f32>) -> Canvas<f32> {
+    let sky: Vec<u32> = sky.to_vec();
+    canvas(
+        move |_, _, _| 0f32,
+        move |bounds: Bounds<Pixels>, _, window: &mut Window, _| {
+            let width = f32::from(bounds.size.width);
+            let height = f32::from(bounds.size.height);
+            let origin: Point<Pixels> = bounds.origin;
+            let bands = 32;
+            for i in 0..bands {
+                let t = i as f32 / bands as f32;
+                strip(
+                    window,
+                    origin.x,
+                    origin.y + px(height * t),
+                    px(width),
+                    px(height / bands as f32 + 1.0),
+                    gradient_color(&sky, t),
+                );
+            }
+            if let Some(alpha) = veil.filter(|a| *a > 0.0) {
+                let mut c = rgb(0x000000);
+                c.a = alpha.clamp(0.0, 1.0);
+                strip(window, origin.x, origin.y, px(width), px(height), c);
             }
         },
     )

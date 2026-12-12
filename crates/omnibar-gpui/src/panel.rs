@@ -60,6 +60,17 @@ impl PanelView {
             .border_1()
             .border_color(rgb(if critical { t.critical } else { t.surface_edge }))
             .rounded_md()
+            .shadow(vec![gpui::BoxShadow {
+                color: {
+                    let mut c = rgb(0x000000);
+                    c.a = 0.35;
+                    c.into()
+                },
+                offset: gpui::point(px(0.), px(2.)),
+                blur_radius: px(8.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
             .id(SharedString::from(format!("card-{}", provider.vault_id())))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _e, _w, cx| {
@@ -438,6 +449,7 @@ impl Render for PanelView {
         let theme_info = crate::themes::theme(&current_settings(&self.shell.service).theme);
         let t = theme_info.tokens;
         let aurora_active = theme_info.scene.as_deref() == Some("aurora");
+        let scene_active = theme_info.scene.is_some();
         let panel = configured_panel_snapshots(&self.snapshots);
 
         if self.detail.is_some() && !panel.iter().any(|s| Some(s.provider) == self.detail) {
@@ -446,7 +458,7 @@ impl Render for PanelView {
         let detail_snap = self
             .detail
             .and_then(|pid| panel.iter().find(|s| s.provider == pid).cloned());
-        let mut content = div().flex().flex_col().gap_3().p_3();
+        let mut content = div().flex().flex_1().flex_col().gap_3().p_3();
         if let Some(snap) = &detail_snap {
             content = content.child(self.detail_view(snap, cx));
         } else if panel.is_empty() {
@@ -468,12 +480,16 @@ impl Render for PanelView {
             .flex()
             .flex_col()
             .relative()
-            .bg(if aurora_active {
+            .bg(if scene_active {
                 gpui::transparent_black()
             } else {
                 rgb(t.bg).into()
             })
             .text_color(rgb(t.text))
+            .font_family(SharedString::from(crate::themes::resolve_font_family(
+                &current_settings(&self.shell.service).font,
+                false,
+            )))
             .rounded(px(8.0))
             .overflow_hidden()
             .border_1()
@@ -485,6 +501,8 @@ impl Render for PanelView {
                 t.accent,
                 t.accent_2,
             ));
+        } else if scene_active {
+            root = root.child(crate::scene::sky_gradient(&theme_info.sky, theme_info.veil));
         }
         root.child(
             div()
@@ -519,6 +537,14 @@ impl Render for PanelView {
                 ),
         )
         .child(content)
+        .child(
+            div()
+                .px_3()
+                .pb_2()
+                .text_xs()
+                .text_color(rgb(t.text_dim))
+                .child(self.locales.t(&self.lang, "app.footer")),
+        )
     }
 }
 

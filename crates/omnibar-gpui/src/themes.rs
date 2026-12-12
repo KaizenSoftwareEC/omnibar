@@ -111,3 +111,21 @@ pub fn theme(id: &str) -> ThemeInfo {
 pub fn theme_tokens(id: &str) -> ThemeTokens {
     theme(id).tokens
 }
+
+/// Map a stored font setting (curated id or installed family name) to a
+/// GPUI font family. Curated ids come from the former font registry:
+/// `system` → Segoe UI, `consolas` → Consolas; anything else is treated
+/// as an installed family name (Settings enumerates real families).
+pub fn resolve_font_family(stored: &str, mono: bool) -> String {
+    match stored.trim() {
+        "" | "system" => {
+            if mono {
+                "Consolas".to_string()
+            } else {
+                "Segoe UI".to_string()
+            }
+        }
+        "consolas" => "Consolas".to_string(),
+        other => other.to_string(),
+    }
+}
