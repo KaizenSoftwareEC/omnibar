@@ -933,23 +933,12 @@ export default function App() {
     >
       <AnimatedBackground themeDef={animatedDef} colors={animatedColors} />
       <WindowTitleBar
+        variant="closeOnly"
         title={
           currentPage === "overview"
             ? `${t("app.title")} · ${t("nav.overview")}`
             : PROVIDER_NAMES[currentPage]
         }
-        onRefresh={() => void refresh()}
-        onToggleWidget={() => {
-          void (async () => {
-            try {
-              const { invoke } = await import("@tauri-apps/api/core");
-              await invoke("toggle_widget");
-            } catch {
-              /* tray menu also toggles the bar */
-            }
-          })();
-        }}
-        onSettings={() => void openSettings()}
       />
       <header className="app-head controls-row">
         <div className="controls">
@@ -970,6 +959,12 @@ export default function App() {
             options={THEMES.map((th) => ({ value: th.id, label: th.label }))}
             onChange={(v) => void updateSettings({ theme: v })}
           />
+          <Button onClick={() => void refresh()} disabled={loading}>
+            {loading ? t("app.refreshing") : t("app.refresh")}
+          </Button>
+          <Button variant="primary" aria-label={t("nav.settings")} title={t("nav.settings")} onClick={() => void openSettings()}>
+            ⚙
+          </Button>
         </div>
       </header>
 
