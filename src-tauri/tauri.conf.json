@@ -20,7 +20,6 @@
         "minWidth": 300,
         "visible": false,
         "resizable": false,
-        "draggable": false,
         "decorations": false,
         "skipTaskbar": true,
         "minimizable": false,
