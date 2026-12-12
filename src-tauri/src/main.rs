@@ -7,6 +7,12 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use omnibar_core::auth::{
+    claude_authorize_url, claude_code_payload, claude_refresh_payload, codex_authorize_url,
+    codex_code_payload, codex_refresh_payload, kimi_device_authorization_payload,
+    kimi_device_token_payload, kimi_refresh_payload, parse_stored_secret, parse_token_response,
+    pkce_challenge, TokenSet,
+};
 use omnibar_core::history::{parse_history_lines, prune_old, upsert_sample, UsageSample};
 use omnibar_core::providers::{
     parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
@@ -189,6 +195,17 @@ struct AppState {
     settings_path: Mutex<Option<PathBuf>>,
     history: Mutex<Vec<UsageSample>>,
     history_path: Mutex<Option<PathBuf>>,
+    /// In-flight browser login flows, keyed by provider.
+    pending_auth: Mutex<HashMap<ProviderId, PendingAuth>>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingAuth {
+    verifier: Option<String>,
+    state: Option<String>,
+    device_code: Option<String>,
+    /// pending | complete | failed:<reason>
+    status: String,
 }
 
 /// Record one sanitized sample per window from a successful refresh.
@@ -381,6 +398,228 @@ fn retry_after_secs(resp: &reqwest::Response) -> Option<u64> {
         .ok()
 }
 
+fn random_from(alphabet: &str, len: usize) -> String {
+    let alpha: Vec<char> = alphabet.chars().collect();
+    let mut seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E3779B97F4A7C15)
+        ^ ((std::process::id() as u64) << 32)
+        ^ 0xA0761D6478BD642F;
+    (0..len)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            alpha[(seed % alpha.len() as u64) as usize]
+        })
+        .collect()
+}
+
+fn open_url(url: &str) {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
+fn form_pairs(v: &Value) -> Vec<(String, String)> {
+    match v.as_object() {
+        Some(obj) => obj
+            .iter()
+            .map(|(k, val)| {
+                let text = val
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| val.to_string());
+                (k.clone(), text)
+            })
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+fn auth_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent("OmniBar/0.1.0")
+        .build()
+        .unwrap_or_default()
+}
+
+async fn post_form(
+    client: &reqwest::Client,
+    url: &str,
+    pairs: &[(String, String)],
+    headers: &[(&str, &str)],
+) -> Result<(u16, Value), String> {
+    let mut req = client
+        .post(url)
+        .header("Accept", "application/json")
+        .form(pairs);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = req.send().await.map_err(|_| "network error".to_string())?;
+    let status = resp.status().as_u16();
+    let body = resp.json::<Value>().await.unwrap_or(Value::Null);
+    Ok((status, body))
+}
+
+async fn post_json(
+    client: &reqwest::Client,
+    url: &str,
+    body: &Value,
+    headers: &[(&str, &str)],
+) -> Result<(u16, Value), String> {
+    let mut req = client
+        .post(url)
+        .header("Accept", "application/json")
+        .json(body);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = req.send().await.map_err(|_| "network error".to_string())?;
+    let status = resp.status().as_u16();
+    let value = resp.json::<Value>().await.unwrap_or(Value::Null);
+    Ok((status, value))
+}
+
+fn store_tokens(state: &AppState, provider: ProviderId, tokens: &TokenSet) -> Result<(), String> {
+    let secret = serde_json::to_string(tokens).map_err(|e| e.to_string())?;
+    state
+        .store
+        .set(provider, "default", &secret)
+        .map_err(|e| e.to_string())
+}
+
+/// Exchange a refresh token for a fresh TokenSet (Claude/Kimi/Codex endpoints).
+/// Providers that do not return a new refresh token keep the previous one.
+async fn refresh_provider(provider: ProviderId, refresh_token: &str) -> Result<TokenSet, String> {
+    let client = auth_http_client();
+    let (status, body) = match provider {
+        ProviderId::Claude => {
+            post_json(
+                &client,
+                "https://platform.claude.com/v1/oauth/token",
+                &claude_refresh_payload(refresh_token),
+                &[("anthropic-beta", "oauth-2025-04-20")],
+            )
+            .await?
+        }
+        ProviderId::Kimi => {
+            post_form(
+                &client,
+                "https://auth.kimi.com/api/oauth/token",
+                &form_pairs(&kimi_refresh_payload(refresh_token)),
+                &[],
+            )
+            .await?
+        }
+        ProviderId::Codex => {
+            post_form(
+                &client,
+                "https://auth.openai.com/oauth/token",
+                &form_pairs(&codex_refresh_payload(refresh_token)),
+                &[],
+            )
+            .await?
+        }
+        ProviderId::Antigravity => return Err("refresh not supported".into()),
+    };
+    if !(200..300).contains(&status) {
+        return Err(format!("token refresh HTTP {status}"));
+    }
+    let mut tokens = parse_token_response(&body)?;
+    if tokens.refresh_token.is_none() {
+        tokens.refresh_token = Some(refresh_token.to_string());
+    }
+    Ok(tokens)
+}
+
+fn snapshot_from_error(
+    state: &AppState,
+    provider: ProviderId,
+    err: FetchError,
+) -> ProviderSnapshot {
+    match err {
+        FetchError::AuthExpired => empty_snapshot(
+            provider,
+            SnapshotStatus::AuthExpired,
+            "detail.sessionExpired",
+        ),
+        FetchError::RateLimited(secs) => {
+            let mut snap = state
+                .cache
+                .lock()
+                .ok()
+                .and_then(|c| c.get(&provider).cloned())
+                .unwrap_or_else(|| {
+                    empty_snapshot(
+                        provider,
+                        SnapshotStatus::Unavailable,
+                        "detail.rateLimitedFallback",
+                    )
+                });
+            snap.status = SnapshotStatus::RateLimited {
+                retry_after_secs: secs,
+            };
+            snap.stale = true;
+            snap
+        }
+        FetchError::Unavailable(key, value) => {
+            let mut snap = state
+                .cache
+                .lock()
+                .ok()
+                .and_then(|c| c.get(&provider).cloned())
+                .unwrap_or_else(|| empty_snapshot(provider, SnapshotStatus::Unavailable, key));
+            snap.stale = true;
+            snap.detail = Some(key.to_string());
+            snap.detail_value = value;
+            snap
+        }
+    }
+}
+
+fn accept_snapshot(state: &AppState, snap: ProviderSnapshot) -> ProviderSnapshot {
+    if let Ok(mut cache) = state.cache.lock() {
+        cache.insert(snap.provider, snap.clone());
+    }
+    record_samples(state, &snap);
+    snap
+}
+
+/// One provider's snapshot: live fetch, one refresh-token retry on 401/403,
+/// then last-known-good stale data on transient failures.
+async fn resolve_snapshot(
+    state: &AppState,
+    client: &reqwest::Client,
+    provider: ProviderId,
+    stored: &omnibar_core::auth::StoredCredential,
+) -> ProviderSnapshot {
+    match fetch_live(client, provider, &stored.access_token).await {
+        Ok(snap) => accept_snapshot(state, snap),
+        Err(FetchError::AuthExpired) => {
+            if let Some(refresh) = stored.refresh_token.clone() {
+                if let Ok(tokens) = refresh_provider(provider, &refresh).await {
+                    let _ = store_tokens(state, provider, &tokens);
+                    return match fetch_live(client, provider, &tokens.access_token).await {
+                        Ok(snap) => accept_snapshot(state, snap),
+                        Err(e) => snapshot_from_error(state, provider, e),
+                    };
+                }
+            }
+            snapshot_from_error(state, provider, FetchError::AuthExpired)
+        }
+        Err(e) => snapshot_from_error(state, provider, e),
+    }
+}
+
 async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -396,7 +635,7 @@ async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
             .flatten()
             .filter(|s| !s.trim().is_empty());
 
-        let Some(token) = secret else {
+        let Some(secret) = secret else {
             out.push(empty_snapshot(
                 provider,
                 SnapshotStatus::AuthRequired,
@@ -405,53 +644,9 @@ async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
             continue;
         };
 
-        match fetch_live(&client, provider, &token).await {
-            Ok(snap) => {
-                if let Ok(mut cache) = state.cache.lock() {
-                    cache.insert(provider, snap.clone());
-                }
-                record_samples(state, &snap);
-                out.push(snap);
-            }
-            Err(FetchError::AuthExpired) => {
-                out.push(empty_snapshot(
-                    provider,
-                    SnapshotStatus::AuthExpired,
-                    "detail.sessionExpired",
-                ));
-            }
-            Err(FetchError::RateLimited(secs)) => {
-                let mut snap = state
-                    .cache
-                    .lock()
-                    .ok()
-                    .and_then(|c| c.get(&provider).cloned())
-                    .unwrap_or_else(|| {
-                        empty_snapshot(
-                            provider,
-                            SnapshotStatus::Unavailable,
-                            "detail.rateLimitedFallback",
-                        )
-                    });
-                snap.status = SnapshotStatus::RateLimited {
-                    retry_after_secs: secs,
-                };
-                snap.stale = true;
-                out.push(snap);
-            }
-            Err(FetchError::Unavailable(key, value)) => {
-                let mut snap = state
-                    .cache
-                    .lock()
-                    .ok()
-                    .and_then(|c| c.get(&provider).cloned())
-                    .unwrap_or_else(|| empty_snapshot(provider, SnapshotStatus::Unavailable, key));
-                snap.stale = true;
-                snap.detail = Some(key.to_string());
-                snap.detail_value = value;
-                out.push(snap);
-            }
-        }
+        let stored = parse_stored_secret(&secret);
+        let snap = resolve_snapshot(state, &client, provider, &stored).await;
+        out.push(snap);
     }
     sort_snapshots(&mut out); // alphabetical: Antigravity, Claude, Codex, Kimi (S1)
     out
@@ -578,6 +773,359 @@ fn open_panel(app: tauri::AppHandle) {
     show_window(&app, "panel");
 }
 
+fn set_pending_status(state: &AppState, provider: ProviderId, status: &str) {
+    if let Ok(mut map) = state.pending_auth.lock() {
+        match map.get_mut(&provider) {
+            Some(p) => p.status = status.to_string(),
+            None => {
+                map.insert(
+                    provider,
+                    PendingAuth {
+                        verifier: None,
+                        state: None,
+                        device_code: None,
+                        status: status.to_string(),
+                    },
+                );
+            }
+        }
+    }
+}
+
+const PKCE_ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+#[tauri::command]
+fn start_claude_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    let verifier = random_from(PKCE_ALPHABET, 64);
+    let state_token = random_from(PKCE_ALPHABET, 32);
+    let url = claude_authorize_url(&state_token, &pkce_challenge(&verifier));
+    if let Ok(mut map) = state.pending_auth.lock() {
+        map.insert(
+            ProviderId::Claude,
+            PendingAuth {
+                verifier: Some(verifier),
+                state: Some(state_token),
+                device_code: None,
+                status: "pending".into(),
+            },
+        );
+    }
+    open_url(&url);
+    Ok(url)
+}
+
+#[tauri::command]
+async fn complete_claude_login(
+    state: tauri::State<'_, Arc<AppState>>,
+    code: String,
+) -> Result<(), String> {
+    let pending = {
+        let map = state.pending_auth.lock().map_err(|e| e.to_string())?;
+        map.get(&ProviderId::Claude)
+            .cloned()
+            .ok_or_else(|| "no pending Claude login".to_string())?
+    };
+    let verifier = pending.verifier.ok_or("no pending Claude login")?;
+    let input = code.trim().to_string();
+    let (code_value, state_value) = if input.starts_with("http") {
+        let url = reqwest::Url::parse(&input).map_err(|e| e.to_string())?;
+        let mut c = None;
+        let mut s = None;
+        for (k, v) in url.query_pairs() {
+            if k == "code" {
+                c = Some(v.into_owned());
+            } else if k == "state" {
+                s = Some(v.into_owned());
+            }
+        }
+        (c.ok_or("no code in pasted URL")?, s)
+    } else if let Some((c, s)) = input.split_once('#') {
+        (c.to_string(), Some(s.to_string()))
+    } else {
+        (input, None)
+    };
+    if let (Some(expected), Some(got)) = (pending.state.as_deref(), state_value.as_deref()) {
+        if expected != got {
+            return Err("state mismatch".into());
+        }
+    }
+    let client = auth_http_client();
+    let (status, body) = post_json(
+        &client,
+        "https://platform.claude.com/v1/oauth/token",
+        &claude_code_payload(&code_value, &verifier),
+        &[("anthropic-beta", "oauth-2025-04-20")],
+    )
+    .await?;
+    if !(200..300).contains(&status) {
+        set_pending_status(&state, ProviderId::Claude, "failed:api");
+        return Err(format!("Claude token exchange HTTP {status}"));
+    }
+    let tokens = parse_token_response(&body)?;
+    store_tokens(&state, ProviderId::Claude, &tokens)?;
+    if let Ok(mut map) = state.pending_auth.lock() {
+        map.remove(&ProviderId::Claude);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn start_codex_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let verifier = random_from(PKCE_ALPHABET, 64);
+    let state_token = random_from(PKCE_ALPHABET, 32);
+    if let Ok(mut map) = state.pending_auth.lock() {
+        map.insert(
+            ProviderId::Codex,
+            PendingAuth {
+                verifier: Some(verifier.clone()),
+                state: Some(state_token.clone()),
+                device_code: None,
+                status: "pending".into(),
+            },
+        );
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:1455")
+        .await
+        .map_err(|e| format!("cannot bind loopback port 1455: {e}"))?;
+    let url = codex_authorize_url(&state_token, &pkce_challenge(&verifier));
+    open_url(&url);
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let accepted = tokio::time::timeout(Duration::from_secs(300), listener.accept()).await;
+        let run = async {
+            let (mut stream, _) = accepted
+                .map_err(|_| "timeout".to_string())?
+                .map_err(|e| e.to_string())?;
+            let mut buf = vec![0u8; 8192];
+            let n = stream.read(&mut buf).await.map_err(|e| e.to_string())?;
+            let request = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = "OmniBar login received. You can close this tab.";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.flush().await;
+            // Extract code/state from the callback request target.
+            let target = request.split_whitespace().nth(1).unwrap_or("");
+            let query = target.split('?').nth(1).unwrap_or("");
+            let mut code: Option<String> = None;
+            let mut state_got: Option<String> = None;
+            for pair in query.split('&') {
+                if let Some((k, v)) = pair.split_once('=') {
+                    if k == "code" {
+                        code = Some(v.to_string());
+                    } else if k == "state" {
+                        state_got = Some(v.to_string());
+                    }
+                }
+            }
+            let code = code.ok_or_else(|| "no code in callback".to_string())?;
+            let pending = {
+                let map = st.pending_auth.lock().map_err(|e| e.to_string())?;
+                map.get(&ProviderId::Codex)
+                    .cloned()
+                    .ok_or_else(|| "no pending login".to_string())?
+            };
+            if let (Some(expected), Some(got)) = (pending.state.as_deref(), state_got.as_deref()) {
+                if expected != got {
+                    return Err("state mismatch".to_string());
+                }
+            }
+            let verifier = pending.verifier.ok_or_else(|| "no verifier".to_string())?;
+            let client = auth_http_client();
+            let (status, body) = post_form(
+                &client,
+                "https://auth.openai.com/oauth/token",
+                &form_pairs(&codex_code_payload(&code, &verifier)),
+                &[],
+            )
+            .await?;
+            if !(200..300).contains(&status) {
+                return Err(format!("Codex token exchange HTTP {status}"));
+            }
+            let tokens = parse_token_response(&body)?;
+            store_tokens(&st, ProviderId::Codex, &tokens)?;
+            Ok::<(), String>(())
+        };
+        match run.await {
+            Ok(()) => set_pending_status(&st, ProviderId::Codex, "complete"),
+            Err(reason) => set_pending_status(
+                &st,
+                ProviderId::Codex,
+                &format!("failed:{}", reason.chars().take(80).collect::<String>()),
+            ),
+        }
+    });
+    Ok(url)
+}
+
+#[derive(Debug, Serialize)]
+struct KimiStartInfo {
+    user_code: String,
+    verification_url: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct KimiDeviceResp {
+    #[serde(default)]
+    user_code: String,
+    #[serde(default)]
+    device_code: String,
+    #[serde(default)]
+    verification_uri: Option<String>,
+    #[serde(default)]
+    verification_uri_complete: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    expires_in: Option<u64>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    interval: Option<u64>,
+}
+
+fn is_trusted_kimi_uri(uri: &str) -> bool {
+    if uri.is_empty() {
+        return true;
+    }
+    match reqwest::Url::parse(uri) {
+        Ok(u) => {
+            u.scheme() == "https"
+                && u.host_str()
+                    .map(|h| h == "kimi.com" || h.ends_with(".kimi.com"))
+                    .unwrap_or(false)
+        }
+        Err(_) => false,
+    }
+}
+
+fn kimi_identity_headers() -> Vec<(&'static str, String)> {
+    vec![
+        ("X-Msh-Platform", "kimi_code_cli".to_string()),
+        ("X-Msh-Version", env!("CARGO_PKG_VERSION").to_string()),
+        ("X-Msh-Device-Name", "OmniBar".to_string()),
+        ("X-Msh-Device-Model", "OmniBar Desktop".to_string()),
+    ]
+}
+
+#[tauri::command]
+async fn start_kimi_login(state: tauri::State<'_, Arc<AppState>>) -> Result<KimiStartInfo, String> {
+    let client = auth_http_client();
+    let owned_headers = kimi_identity_headers();
+    let headers: Vec<(&str, &str)> = owned_headers
+        .iter()
+        .map(|(k, v)| (*k, v.as_str()))
+        .collect();
+    let (status, body) = post_form(
+        &client,
+        "https://auth.kimi.com/api/oauth/device_authorization",
+        &form_pairs(&kimi_device_authorization_payload()),
+        &headers,
+    )
+    .await?;
+    if !(200..300).contains(&status) {
+        return Err(format!("Kimi device authorization HTTP {status}"));
+    }
+    let resp: KimiDeviceResp = serde_json::from_value(body).map_err(|e| e.to_string())?;
+    if resp.user_code.is_empty() || resp.device_code.is_empty() {
+        return Err("invalid device authorization response".into());
+    }
+    let verification_uri = resp.verification_uri.clone().unwrap_or_default();
+    let verification_uri_complete = resp.verification_uri_complete.clone().unwrap_or_default();
+    if !is_trusted_kimi_uri(&verification_uri) || !is_trusted_kimi_uri(&verification_uri_complete) {
+        return Err("untrusted verification URL".into());
+    }
+    let url_to_open = if !verification_uri_complete.is_empty() {
+        verification_uri_complete.clone()
+    } else {
+        verification_uri.clone()
+    };
+    if let Ok(mut map) = state.pending_auth.lock() {
+        map.insert(
+            ProviderId::Kimi,
+            PendingAuth {
+                verifier: None,
+                state: None,
+                device_code: Some(resp.device_code),
+                status: "pending".into(),
+            },
+        );
+    }
+    if !url_to_open.is_empty() {
+        open_url(&url_to_open);
+    }
+    Ok(KimiStartInfo {
+        user_code: resp.user_code,
+        verification_url: url_to_open,
+    })
+}
+
+#[tauri::command]
+async fn poll_kimi_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    let device_code = {
+        let map = state.pending_auth.lock().map_err(|e| e.to_string())?;
+        map.get(&ProviderId::Kimi)
+            .and_then(|p| p.device_code.clone())
+            .ok_or_else(|| "no pending Kimi login".to_string())?
+    };
+    let client = auth_http_client();
+    let owned_headers = kimi_identity_headers();
+    let headers: Vec<(&str, &str)> = owned_headers
+        .iter()
+        .map(|(k, v)| (*k, v.as_str()))
+        .collect();
+    let (status, body) = post_form(
+        &client,
+        "https://auth.kimi.com/api/oauth/token",
+        &form_pairs(&kimi_device_token_payload(&device_code)),
+        &headers,
+    )
+    .await?;
+    if (200..300).contains(&status) {
+        let tokens = parse_token_response(&body)?;
+        store_tokens(&state, ProviderId::Kimi, &tokens)?;
+        if let Ok(mut map) = state.pending_auth.lock() {
+            map.remove(&ProviderId::Kimi);
+        }
+        return Ok("complete".into());
+    }
+    let error = body.get("error").and_then(|v| v.as_str()).unwrap_or("");
+    let outcome = match error {
+        "authorization_pending" | "slow_down" => "pending".to_string(),
+        "expired_token" => "failed:expired".to_string(),
+        "access_denied" => "failed:denied".to_string(),
+        _ => "failed:api".to_string(),
+    };
+    if outcome.starts_with("failed") {
+        set_pending_status(&state, ProviderId::Kimi, &outcome);
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+fn auth_login_status(
+    state: tauri::State<'_, Arc<AppState>>,
+    provider: String,
+) -> Result<String, String> {
+    let provider = parse_provider(&provider)?;
+    let map = state.pending_auth.lock().map_err(|e| e.to_string())?;
+    Ok(map
+        .get(&provider)
+        .map(|p| p.status.clone())
+        .unwrap_or_else(|| "none".to_string()))
+}
+
+#[tauri::command]
+fn cancel_login(state: tauri::State<'_, Arc<AppState>>, provider: String) -> Result<(), String> {
+    let provider = parse_provider(&provider)?;
+    if let Ok(mut map) = state.pending_auth.lock() {
+        map.remove(&provider);
+    }
+    Ok(())
+}
+
 fn toggle_window(app: &tauri::AppHandle, label: &str) {
     use tauri::Manager;
     if let Some(window) = app.get_webview_window(label) {
@@ -598,6 +1146,7 @@ fn main() {
         settings_path: Mutex::new(None),
         history: Mutex::new(Vec::new()),
         history_path: Mutex::new(None),
+        pending_auth: Mutex::new(HashMap::new()),
     });
 
     tauri::Builder::default()
@@ -707,7 +1256,14 @@ fn main() {
             update_settings,
             open_settings,
             open_panel,
-            get_history
+            get_history,
+            start_claude_login,
+            complete_claude_login,
+            start_codex_login,
+            start_kimi_login,
+            poll_kimi_login,
+            auth_login_status,
+            cancel_login
         ])
         .run(tauri::generate_context!())
         .expect("error while running OmniBar");

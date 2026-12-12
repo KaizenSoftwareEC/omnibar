@@ -8,7 +8,7 @@
 //! those builders are isolated here for one-place correction.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -19,13 +19,40 @@ pub const KIMI_CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
 /// Codex CLI public OAuth client id.
 pub const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenSet {
     pub access_token: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_in_secs: Option<u64>,
+}
+
+/// A stored vault secret, normalized: pasted raw tokens/API keys become an
+/// access-only credential; login flows store TokenSet JSON (with refresh).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredCredential {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+}
+
+pub fn parse_stored_secret(secret: &str) -> StoredCredential {
+    let trimmed = secret.trim();
+    if trimmed.starts_with('{') {
+        if let Ok(tokens) = serde_json::from_str::<TokenSet>(trimmed) {
+            if !tokens.access_token.is_empty() {
+                let refresh = tokens.refresh_token.filter(|r| !r.is_empty());
+                return StoredCredential {
+                    access_token: tokens.access_token,
+                    refresh_token: refresh,
+                };
+            }
+        }
+    }
+    StoredCredential {
+        access_token: trimmed.to_string(),
+        refresh_token: None,
+    }
 }
 
 pub fn parse_token_response(v: &Value) -> Result<TokenSet, String> {
@@ -94,6 +121,17 @@ pub fn claude_authorize_url(state: &str, code_challenge: &str) -> String {
     )
 }
 
+/// Authorization-code exchange payload for the manual paste-the-code flow.
+pub fn claude_code_payload(code: &str, code_verifier: &str) -> Value {
+    json!({
+        "grant_type": "authorization_code",
+        "code": code,
+        "client_id": CLAUDE_CLIENT_ID,
+        "redirect_uri": "https://platform.claude.com/oauth/code/callback",
+        "code_verifier": code_verifier,
+    })
+}
+
 /// POST https://platform.claude.com/v1/oauth/token (verified shape).
 pub fn claude_refresh_payload(refresh_token: &str) -> Value {
     json!({
@@ -122,6 +160,24 @@ pub fn codex_authorize_url(state: &str, code_challenge: &str) -> String {
             ("codex_cli_simplified_flow", "true"),
         ])
     )
+}
+
+pub fn codex_code_payload(code: &str, code_verifier: &str) -> Value {
+    json!({
+        "grant_type": "authorization_code",
+        "code": code,
+        "client_id": CODEX_CLIENT_ID,
+        "redirect_uri": "http://localhost:1455/auth/callback",
+        "code_verifier": code_verifier,
+    })
+}
+
+pub fn codex_refresh_payload(refresh_token: &str) -> Value {
+    json!({
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": CODEX_CLIENT_ID,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -182,6 +238,21 @@ mod tests {
         let poll = kimi_device_token_payload("DC");
         assert_eq!(poll["device_code"], "DC");
         assert!(poll["grant_type"].as_str().unwrap().contains("device_code"));
+    }
+
+    #[test]
+    fn stored_secret_parses_raw_and_json() {
+        let raw = parse_stored_secret("  sk-raw  ");
+        assert_eq!(raw.access_token, "sk-raw");
+        assert_eq!(raw.refresh_token, None);
+        let json = parse_stored_secret(
+            r#"{"access_token":"a","refresh_token":"r","expires_in_secs":3600}"#,
+        );
+        assert_eq!(json.access_token, "a");
+        assert_eq!(json.refresh_token.as_deref(), Some("r"));
+        // Broken JSON falls back to raw (will fail auth cleanly, never panic).
+        let broken = parse_stored_secret("{oops");
+        assert_eq!(broken.access_token, "{oops");
     }
 
     #[test]
