@@ -1815,16 +1815,15 @@ fn main() {
                     } = event
                     {
                         let app = tray.app_handle();
-                        let (visible, focused) = app
+                        // Plain toggle: a tray click shows the panel when hidden
+                        // and hides it when visible. (Gating hide on is_focused
+                        // made it unreachable: clicking through the notification
+                        // overflow flyout always blurs the panel first.)
+                        let visible = app
                             .get_webview_window("panel")
-                            .map(|w| {
-                                (
-                                    w.is_visible().unwrap_or(false),
-                                    w.is_focused().unwrap_or(false),
-                                )
-                            })
-                            .unwrap_or((false, false));
-                        if visible && focused {
+                            .map(|w| w.is_visible().unwrap_or(false))
+                            .unwrap_or(false);
+                        if visible {
                             use tauri::Manager as _;
                             if let Some(w) = app.get_webview_window("panel") {
                                 let _ = w.hide();
