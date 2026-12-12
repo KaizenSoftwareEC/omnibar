@@ -5,8 +5,9 @@ import type { ProviderId } from "../../api";
  * Sources are pinned standard icon libraries (see NOTICE.md):
  * - Claude: Simple Icons (claude slug — the product starburst, not the
  *   Anthropic company "A" mark), brand clay #D97757
- * - Codex: official product app icon via LobeHub icons (white squircle,
- *   violet→blue gradient blossom with >_ prompt) — not the OpenAI knot
+ * - Codex: official product glyph via LobeHub icons (violet→blue gradient
+ *   blossom with white >_ prompt; white squircle tile removed, glyph only)
+ *   — not the OpenAI knot
  * - Kimi: official logomark from the Kimi brand assets via LobeHub icons
  *   (transparent K glyph + signature blue droplet; no black tile)
  * - Antigravity: official color app icon via LobeHub icons (masked Google
