@@ -7,22 +7,12 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use omnibar_core::auth::{
-    antigravity_authorize_url, claude_authorize_url, claude_code_payload, codex_authorize_url,
-    codex_code_payload, kimi_device_authorization_payload, kimi_device_token_payload,
-    parse_token_response, pkce_challenge, ANTIGRAVITY_CLIENT_ID,
-};
 use omnibar_core::history::UsageSample;
-use omnibar_core::{ProviderId, ProviderSnapshot, SecretStore};
-use serde::{Deserialize, Serialize};
+use omnibar_core::{ProviderSnapshot, SecretStore};
 use std::sync::Arc;
 use std::time::Duration;
 
-use omnibar_service::{
-    antigravity_client_credentials, antigravity_code_payload_env, auth_http_client,
-    compute_snapshots, current_settings, form_pairs, open_url, parse_provider, persist_settings,
-    post_form, post_json, random_from, store_tokens, AppSettings, AppState, PendingAuth,
-};
+use omnibar_service::{compute_snapshots, current_settings, parse_provider, AppSettings, AppState};
 /// Localized tray strings. The renderer owns the full dictionaries in
 /// src/locales/*.json; the tray only needs these four labels + tooltip.
 fn tray_labels(
@@ -98,41 +88,20 @@ fn update_settings(
     widget_on_startup: Option<bool>,
     panel_on_startup: Option<bool>,
 ) -> Result<AppSettings, String> {
-    let mut updated = current_settings(&state);
-    let old_language = updated.language.clone();
-    if let Some(language) = language {
-        if !matches!(language.as_str(), "en" | "es") {
-            return Err(format!("unsupported language: {language}"));
-        }
-        updated.language = language;
-    }
-    if let Some(theme) = theme {
-        updated.theme = theme;
-    }
-    if let Some(font) = font {
-        updated.font = font;
-    }
-    if let Some(mono_font) = mono_font {
-        updated.mono_font = mono_font;
-    }
-    if let Some(refresh_interval_minutes) = refresh_interval_minutes {
-        updated.refresh_interval_minutes = refresh_interval_minutes;
-    }
-    if let Some(alert_threshold_percent) = alert_threshold_percent {
-        updated.alert_threshold_percent = alert_threshold_percent;
-    }
-    if let Some(widget_on_startup) = widget_on_startup {
-        updated.widget_on_startup = widget_on_startup;
-    }
-    if let Some(panel_on_startup) = panel_on_startup {
-        updated.panel_on_startup = panel_on_startup;
-    }
-    let updated = updated.normalized();
-
-    if let Ok(mut guard) = state.settings.lock() {
-        *guard = updated.clone();
-    }
-    persist_settings(&state, &updated)?;
+    let old_language = current_settings(&state).language;
+    let updated = omnibar_service::settings_update(
+        &state,
+        omnibar_service::SettingsPatch {
+            language,
+            theme,
+            font,
+            mono_font,
+            refresh_interval_minutes,
+            alert_threshold_percent,
+            widget_on_startup,
+            panel_on_startup,
+        },
+    )?;
     {
         use tauri::Emitter as _;
         let _ = app.emit("settings-updated", &updated);
@@ -351,108 +320,7 @@ fn show_panel_positioned(
 /// family) and sorted — like Gentle Shell's system font picker.
 #[tauri::command]
 fn list_fonts() -> Vec<String> {
-    #[cfg(windows)]
-    {
-        windows_list_fonts()
-    }
-    #[cfg(not(windows))]
-    {
-        unix_list_fonts()
-    }
-}
-
-#[cfg(windows)]
-fn font_family_from_value_name(raw: &str) -> Option<String> {
-    let mut name = raw.trim().to_string();
-    for suffix in [" (TrueType)", " (OpenType)"] {
-        if let Some(stripped) = name.strip_suffix(suffix) {
-            name = stripped.to_string();
-        }
-    }
-    loop {
-        let mut changed = false;
-        for style in [
-            " Negrita Cursiva",
-            " Negrita",
-            " Cursiva",
-            " Bold Italic",
-            " Bold",
-            " Italic",
-            " Oblique",
-            " Semibold",
-            " Extralight",
-            " Ultralight",
-            " Light",
-            " Medium",
-            " Regular",
-            " Thin",
-            " Heavy",
-            " Condensed",
-            " Narrow",
-            " Roman",
-            " Book",
-        ] {
-            if let Some(stripped) = name.strip_suffix(style) {
-                if !stripped.is_empty() {
-                    name = stripped.to_string();
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
-    }
-}
-
-#[cfg(windows)]
-fn windows_list_fonts() -> Vec<String> {
-    let mut families = std::collections::BTreeSet::new();
-    for hive in [
-        r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
-        r"HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
-    ] {
-        if let Ok(out) = std::process::Command::new("reg.exe")
-            .args(["query", hive])
-            .output()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            for line in text.lines() {
-                let Some(idx) = line.find("REG_SZ") else {
-                    continue;
-                };
-                if let Some(family) = font_family_from_value_name(line[..idx].trim()) {
-                    families.insert(family);
-                }
-            }
-        }
-    }
-    families.into_iter().collect()
-}
-
-#[cfg(not(windows))]
-fn unix_list_fonts() -> Vec<String> {
-    let mut families = std::collections::BTreeSet::new();
-    if let Ok(out) = std::process::Command::new("fc-list")
-        .args([":", "family"])
-        .output()
-    {
-        let text = String::from_utf8_lossy(&out.stdout);
-        for line in text.lines() {
-            if let Some(family) = line.split(',').next() {
-                let family = family.trim();
-                if !family.is_empty() {
-                    families.insert(family.to_string());
-                }
-            }
-        }
-    }
-    families.into_iter().collect()
+    omnibar_service::list_fonts()
 }
 
 fn toggle_widget_window(app: &tauri::AppHandle) {
@@ -493,45 +361,34 @@ fn open_panel(app: tauri::AppHandle) {
     show_window(&app, "panel");
 }
 
-fn set_pending_status(state: &AppState, provider: ProviderId, status: &str) {
-    if let Ok(mut map) = state.pending_auth.lock() {
-        match map.get_mut(&provider) {
-            Some(p) => p.status = status.to_string(),
-            None => {
-                map.insert(
-                    provider,
-                    PendingAuth {
-                        verifier: None,
-                        state: None,
-                        device_code: None,
-                        status: status.to_string(),
-                    },
-                );
+// --- Login command adapters: flows live in omnibar-service (T9). These
+// handlers preserve the exact frontend command surface and add the
+// Tauri-only side effect (snapshots-updated emit on login completion).
+
+/// After a background login flow completes, push fresh snapshots once.
+fn watch_login(app: tauri::AppHandle, state: Arc<AppState>, provider: &'static str) {
+    tauri::async_runtime::spawn(async move {
+        use tauri::Emitter as _;
+        // Loopback flows budget 5 min; Kimi device polling 15 min.
+        for _ in 0..930 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let status = omnibar_service::auth_login_status(&state, provider.to_string())
+                .unwrap_or_default();
+            if status == "complete" {
+                let snaps = compute_snapshots(&state).await;
+                let _ = app.emit("snapshots-updated", &snaps);
+                break;
+            }
+            if status.starts_with("failed") || status == "none" {
+                break;
             }
         }
-    }
+    });
 }
-
-const PKCE_ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 #[tauri::command]
 fn start_claude_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
-    let verifier = random_from(PKCE_ALPHABET, 64);
-    let state_token = random_from(PKCE_ALPHABET, 32);
-    let url = claude_authorize_url(&state_token, &pkce_challenge(&verifier));
-    if let Ok(mut map) = state.pending_auth.lock() {
-        map.insert(
-            ProviderId::Claude,
-            PendingAuth {
-                verifier: Some(verifier),
-                state: Some(state_token),
-                device_code: None,
-                status: "pending".into(),
-            },
-        );
-    }
-    open_url(&url);
-    Ok(url)
+    omnibar_service::start_claude_login(&state)
 }
 
 #[tauri::command]
@@ -540,158 +397,11 @@ async fn complete_claude_login(
     state: tauri::State<'_, Arc<AppState>>,
     code: String,
 ) -> Result<(), String> {
-    let pending = {
-        let map = state.pending_auth.lock().map_err(|e| e.to_string())?;
-        map.get(&ProviderId::Claude)
-            .cloned()
-            .ok_or_else(|| "no pending Claude login".to_string())?
-    };
-    let verifier = pending.verifier.ok_or("no pending Claude login")?;
-    let input = code.trim().to_string();
-    let (code_value, state_value) = if input.starts_with("http") {
-        let url = reqwest::Url::parse(&input).map_err(|e| e.to_string())?;
-        let mut c = None;
-        let mut s = None;
-        for (k, v) in url.query_pairs() {
-            if k == "code" {
-                c = Some(v.into_owned());
-            } else if k == "state" {
-                s = Some(v.into_owned());
-            }
-        }
-        (c.ok_or("no code in pasted URL")?, s)
-    } else if let Some((c, s)) = input.split_once('#') {
-        (c.to_string(), Some(s.to_string()))
-    } else {
-        (input, None)
-    };
-    if let (Some(expected), Some(got)) = (pending.state.as_deref(), state_value.as_deref()) {
-        if expected != got {
-            return Err("state mismatch".into());
-        }
-    }
-    let client = auth_http_client();
-    let (status, body) = post_json(
-        &client,
-        "https://platform.claude.com/v1/oauth/token",
-        &claude_code_payload(&code_value, &verifier),
-        &[("anthropic-beta", "oauth-2025-04-20")],
-    )
-    .await?;
-    if !(200..300).contains(&status) {
-        set_pending_status(&state, ProviderId::Claude, "failed:api");
-        return Err(format!("Claude token exchange HTTP {status}"));
-    }
-    let tokens = parse_token_response(&body)?;
-    store_tokens(&state, ProviderId::Claude, &tokens)?;
-    if let Ok(mut map) = state.pending_auth.lock() {
-        map.remove(&ProviderId::Claude);
-    }
-    {
-        use tauri::Emitter as _;
-        let snaps = compute_snapshots(&state).await;
-        let _ = app.emit("snapshots-updated", &snaps);
-    }
+    omnibar_service::complete_claude_login(&state, code).await?;
+    use tauri::Emitter as _;
+    let snaps = compute_snapshots(&state).await;
+    let _ = app.emit("snapshots-updated", &snaps);
     Ok(())
-}
-
-/// Shared loopback OAuth callback: binds 127.0.0.1:<port>, waits up to 5 min
-/// for the provider redirect, then exchanges the code for tokens.
-async fn begin_loopback_login(
-    app: &tauri::AppHandle,
-    state: &Arc<AppState>,
-    provider: ProviderId,
-    port: u16,
-    verifier: String,
-    expected_state: String,
-    url: String,
-) -> Result<String, String> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
-        .await
-        .map_err(|e| format!("cannot bind loopback port {port}: {e}"))?;
-    open_url(&url);
-    let st = state.clone();
-    let app_c = app.clone();
-    tauri::async_runtime::spawn(async move {
-        use tauri::Emitter as _;
-        let accepted = tokio::time::timeout(Duration::from_secs(300), listener.accept()).await;
-        let run = async {
-            let (mut stream, _) = accepted
-                .map_err(|_| "timeout".to_string())?
-                .map_err(|e| e.to_string())?;
-            let mut buf = vec![0u8; 8192];
-            let n = stream.read(&mut buf).await.map_err(|e| e.to_string())?;
-            let request = String::from_utf8_lossy(&buf[..n]).to_string();
-            let body = "OmniBar login received. You can close this tab.";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            let _ = stream.write_all(response.as_bytes()).await;
-            let _ = stream.flush().await;
-            let target = request.split_whitespace().nth(1).unwrap_or("");
-            let query = target.split('?').nth(1).unwrap_or("");
-            let mut code: Option<String> = None;
-            let mut state_got: Option<String> = None;
-            for pair in query.split('&') {
-                if let Some((k, v)) = pair.split_once('=') {
-                    if k == "code" {
-                        code = Some(v.to_string());
-                    } else if k == "state" {
-                        state_got = Some(v.to_string());
-                    }
-                }
-            }
-            let code = code.ok_or_else(|| "no code in callback".to_string())?;
-            if let Some(got) = state_got.as_deref() {
-                if got != expected_state {
-                    return Err("state mismatch".to_string());
-                }
-            }
-            let client = auth_http_client();
-            let (status, body) = match provider {
-                ProviderId::Antigravity => {
-                    post_form(
-                        &client,
-                        "https://oauth2.googleapis.com/token",
-                        &form_pairs(&antigravity_code_payload_env(&code, &verifier)),
-                        &[],
-                    )
-                    .await?
-                }
-                _ => {
-                    post_form(
-                        &client,
-                        "https://auth.openai.com/oauth/token",
-                        &form_pairs(&codex_code_payload(&code, &verifier)),
-                        &[],
-                    )
-                    .await?
-                }
-            };
-            if !(200..300).contains(&status) {
-                return Err(format!("token exchange HTTP {status}"));
-            }
-            let tokens = parse_token_response(&body)?;
-            store_tokens(&st, provider, &tokens)?;
-            Ok::<(), String>(())
-        };
-        match run.await {
-            Ok(()) => {
-                set_pending_status(&st, provider, "complete");
-                let snaps = compute_snapshots(&st).await;
-                let _ = app_c.emit("snapshots-updated", &snaps);
-            }
-            Err(reason) => set_pending_status(
-                &st,
-                provider,
-                &format!("failed:{}", reason.chars().take(80).collect::<String>()),
-            ),
-        }
-    });
-    Ok(url)
 }
 
 #[tauri::command]
@@ -699,246 +409,32 @@ async fn start_codex_login(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<String, String> {
-    let verifier = random_from(PKCE_ALPHABET, 64);
-    let state_token = random_from(PKCE_ALPHABET, 32);
-    if let Ok(mut map) = state.pending_auth.lock() {
-        map.insert(
-            ProviderId::Codex,
-            PendingAuth {
-                verifier: Some(verifier.clone()),
-                state: Some(state_token.clone()),
-                device_code: None,
-                status: "pending".into(),
-            },
-        );
-    }
-    let url = codex_authorize_url(&state_token, &pkce_challenge(&verifier));
-    begin_loopback_login(
-        &app,
-        &state,
-        ProviderId::Codex,
-        1455,
-        verifier,
-        state_token,
-        url,
-    )
-    .await
+    let st = state.inner().clone();
+    let url = omnibar_service::start_codex_login(&st).await?;
+    watch_login(app, st, "codex");
+    Ok(url)
 }
 
-/// Antigravity login: Google loopback flow on the official client's port.
-/// Uses the public installed-app OAuth client (env-overridable, see
-/// antigravity_client_credentials). No agy/Antigravity install required.
 #[tauri::command]
 async fn start_antigravity_login(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<String, String> {
-    let verifier = random_from(PKCE_ALPHABET, 64);
-    let state_token = random_from(PKCE_ALPHABET, 32);
-    if let Ok(mut map) = state.pending_auth.lock() {
-        map.insert(
-            ProviderId::Antigravity,
-            PendingAuth {
-                verifier: Some(verifier.clone()),
-                state: Some(state_token.clone()),
-                device_code: None,
-                status: "pending".into(),
-            },
-        );
-    }
-    let mut url = antigravity_authorize_url(&state_token, &pkce_challenge(&verifier));
-    let (client_id, _) = antigravity_client_credentials();
-    if client_id != ANTIGRAVITY_CLIENT_ID {
-        url = url.replacen(ANTIGRAVITY_CLIENT_ID, &client_id, 1);
-    }
-    begin_loopback_login(
-        &app,
-        &state,
-        ProviderId::Antigravity,
-        51121,
-        verifier,
-        state_token,
-        url,
-    )
-    .await
-}
-
-#[derive(Debug, Serialize)]
-struct KimiStartInfo {
-    user_code: String,
-    verification_url: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct KimiDeviceResp {
-    #[serde(default)]
-    user_code: String,
-    #[serde(default)]
-    device_code: String,
-    #[serde(default)]
-    verification_uri: Option<String>,
-    #[serde(default)]
-    verification_uri_complete: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    expires_in: Option<u64>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    interval: Option<u64>,
-}
-
-fn is_trusted_kimi_uri(uri: &str) -> bool {
-    if uri.is_empty() {
-        return true;
-    }
-    match reqwest::Url::parse(uri) {
-        Ok(u) => {
-            u.scheme() == "https"
-                && u.host_str()
-                    .map(|h| h == "kimi.com" || h.ends_with(".kimi.com"))
-                    .unwrap_or(false)
-        }
-        Err(_) => false,
-    }
-}
-
-fn kimi_identity_headers() -> Vec<(&'static str, String)> {
-    vec![
-        ("X-Msh-Platform", "kimi_code_cli".to_string()),
-        ("X-Msh-Version", env!("CARGO_PKG_VERSION").to_string()),
-        ("X-Msh-Device-Name", "OmniBar".to_string()),
-        ("X-Msh-Device-Model", "OmniBar Desktop".to_string()),
-    ]
+    let st = state.inner().clone();
+    let url = omnibar_service::start_antigravity_login(&st).await?;
+    watch_login(app, st, "antigravity");
+    Ok(url)
 }
 
 #[tauri::command]
 async fn start_kimi_login(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
-) -> Result<KimiStartInfo, String> {
-    let client = auth_http_client();
-    let owned_headers = kimi_identity_headers();
-    let headers: Vec<(&str, &str)> = owned_headers
-        .iter()
-        .map(|(k, v)| (*k, v.as_str()))
-        .collect();
-    let (status, body) = post_form(
-        &client,
-        "https://auth.kimi.com/api/oauth/device_authorization",
-        &form_pairs(&kimi_device_authorization_payload()),
-        &headers,
-    )
-    .await?;
-    if !(200..300).contains(&status) {
-        return Err(format!("Kimi device authorization HTTP {status}"));
-    }
-    let resp: KimiDeviceResp = serde_json::from_value(body).map_err(|e| e.to_string())?;
-    if resp.user_code.is_empty() || resp.device_code.is_empty() {
-        return Err("invalid device authorization response".into());
-    }
-    let verification_uri = resp.verification_uri.clone().unwrap_or_default();
-    let verification_uri_complete = resp.verification_uri_complete.clone().unwrap_or_default();
-    if !is_trusted_kimi_uri(&verification_uri) || !is_trusted_kimi_uri(&verification_uri_complete) {
-        return Err("untrusted verification URL".into());
-    }
-    let url_to_open = if !verification_uri_complete.is_empty() {
-        verification_uri_complete.clone()
-    } else {
-        verification_uri.clone()
-    };
-    if let Ok(mut map) = state.pending_auth.lock() {
-        map.insert(
-            ProviderId::Kimi,
-            PendingAuth {
-                verifier: None,
-                state: None,
-                device_code: Some(resp.device_code),
-                status: "pending".into(),
-            },
-        );
-    }
-    // Background polling (independent of any window staying open): survives
-    // the user closing Settings after approving in the browser.
-    {
-        let device_code = state
-            .pending_auth
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&ProviderId::Kimi).and_then(|p| p.device_code.clone()));
-        if let Some(device_code) = device_code {
-            let st = state.inner().clone();
-            let app_c = app.clone();
-            let mut interval_secs = resp.interval.filter(|v| *v > 0).unwrap_or(5);
-            tauri::async_runtime::spawn(async move {
-                use tauri::Emitter as _;
-                let deadline = tokio::time::Instant::now() + Duration::from_secs(15 * 60);
-                loop {
-                    if tokio::time::Instant::now() >= deadline {
-                        set_pending_status(&st, ProviderId::Kimi, "failed:expired");
-                        break;
-                    }
-                    let owned_headers = kimi_identity_headers();
-                    let headers: Vec<(&str, &str)> = owned_headers
-                        .iter()
-                        .map(|(k, v)| (*k, v.as_str()))
-                        .collect();
-                    let client = auth_http_client();
-                    match post_form(
-                        &client,
-                        "https://auth.kimi.com/api/oauth/token",
-                        &form_pairs(&kimi_device_token_payload(&device_code)),
-                        &headers,
-                    )
-                    .await
-                    {
-                        Ok((status, body)) if (200..300).contains(&status) => {
-                            match parse_token_response(&body) {
-                                Ok(tokens) => {
-                                    let _ = store_tokens(&st, ProviderId::Kimi, &tokens);
-                                    set_pending_status(&st, ProviderId::Kimi, "complete");
-                                    let snaps = compute_snapshots(&st).await;
-                                    let _ = app_c.emit("snapshots-updated", &snaps);
-                                }
-                                Err(_) => set_pending_status(&st, ProviderId::Kimi, "failed:api"),
-                            }
-                            break;
-                        }
-                        Ok((_, body)) => {
-                            let error = body.get("error").and_then(|v| v.as_str()).unwrap_or("");
-                            match error {
-                                "authorization_pending" => {}
-                                "slow_down" => interval_secs += 5,
-                                "expired_token" => {
-                                    set_pending_status(&st, ProviderId::Kimi, "failed:expired");
-                                    break;
-                                }
-                                "access_denied" => {
-                                    set_pending_status(&st, ProviderId::Kimi, "failed:denied");
-                                    break;
-                                }
-                                _ => {
-                                    set_pending_status(&st, ProviderId::Kimi, "failed:api");
-                                    break;
-                                }
-                            }
-                        }
-                        Err(_) => {
-                            set_pending_status(&st, ProviderId::Kimi, "failed:network");
-                            break;
-                        }
-                    }
-                    tokio::time::sleep(Duration::from_secs(interval_secs)).await;
-                }
-            });
-        }
-    }
-    if !url_to_open.is_empty() {
-        open_url(&url_to_open);
-    }
-    Ok(KimiStartInfo {
-        user_code: resp.user_code,
-        verification_url: url_to_open,
-    })
+) -> Result<omnibar_service::KimiStartInfo, String> {
+    let st = state.inner().clone();
+    let info = omnibar_service::start_kimi_login(&st).await?;
+    watch_login(app, st, "kimi");
+    Ok(info)
 }
 
 #[tauri::command]
@@ -946,21 +442,12 @@ fn auth_login_status(
     state: tauri::State<'_, Arc<AppState>>,
     provider: String,
 ) -> Result<String, String> {
-    let provider = parse_provider(&provider)?;
-    let map = state.pending_auth.lock().map_err(|e| e.to_string())?;
-    Ok(map
-        .get(&provider)
-        .map(|p| p.status.clone())
-        .unwrap_or_else(|| "none".to_string()))
+    omnibar_service::auth_login_status(&state, provider)
 }
 
 #[tauri::command]
 fn cancel_login(state: tauri::State<'_, Arc<AppState>>, provider: String) -> Result<(), String> {
-    let provider = parse_provider(&provider)?;
-    if let Ok(mut map) = state.pending_auth.lock() {
-        map.remove(&provider);
-    }
-    Ok(())
+    omnibar_service::cancel_login(&state, provider)
 }
 
 fn main() {

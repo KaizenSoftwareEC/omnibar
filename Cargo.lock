@@ -4790,6 +4790,7 @@ dependencies = [
  "gpui_platform",
  "omnibar-core",
  "omnibar-service",
+ "serde_json",
  "tokio",
 ]
 
