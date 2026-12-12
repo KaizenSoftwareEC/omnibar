@@ -29,9 +29,13 @@ If a refresh fails, the panel keeps showing the last known values marked
 The panel and widget are styled entirely with CSS custom properties, so skins
 are runtime-switchable extremes, not recompiles. Bundled themes are Gentle
 Shell's seven core themes (**Gentle** (default), **Clay**, **Clay Light**,
-**Gentleman Cute**, **Gentleman Sexy**, **Studio**, **Studio Light**) plus
-its 20 animated example themes (Aurora, Koi Pond, Neon Rain, Sakura Dusk…)
-imported from `gentle-shell-gpui/crates/app/themes` — the example themes
+**Gentleman Cute**, **Gentleman Sexy**, **Studio**, **Studio Light**), its
+20 animated example themes (Aurora, Koi Pond, Neon Rain, Sakura Dusk…), and
+its 20 popular terminal schemes (Dracula, Nord, Tokyo Night, Catppuccin
+Mocha/Latte, Gruvbox, One Dark, Solarized, Rosé Pine, Kanagawa, Everforest,
+Monokai, Ayu, Night Owl, GitHub Dark/Light, Material, Synthwave '84, OLED
+Black) — 47 themes grouped by category in Settings. All imported from
+`gentle-shell-gpui` — the example themes
 carry live animated canvas backgrounds (the original scene files, vendored
 in `src/scenes/files/`, run on a small Canvas2D port of Gentle Shell's
 scene kit) behind a calming veil. Settings also offers interface and
