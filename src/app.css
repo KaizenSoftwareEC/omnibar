@@ -42,7 +42,38 @@ body {
 .secret-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
 .secret-row label { min-width: 96px; }
 
-.app-foot { margin-top: auto; font-size: 11.5px; color: var(--text-dim); }
+/* Panel pager navigation: Overview page + one page per provider (dots/wheel/drag/arrows). */
+.overview-row {
+  display: flex; gap: 12px; align-items: center;
+  padding: 10px 6px; border-bottom: 1px solid var(--surface-edge);
+  cursor: pointer;
+}
+.overview-row:last-child { border-bottom: 0; }
+.overview-row:hover { background: var(--bar-track); }
+.overview-row.critical h2,
+.overview-row.critical .ov-meter { color: var(--critical); }
+.ov-main { min-width: 132px; }
+.ov-main h2 { margin: 0; font-size: 15px; font-family: var(--font-display); }
+.ov-balances { margin: 2px 0 0; color: var(--text-dim); font-size: 11.5px; }
+.ov-meter { flex: 1; display: grid; gap: 4px; min-width: 120px; }
+.mini-row { display: flex; gap: 8px; align-items: center; font-size: 11px; color: var(--text-dim); }
+.mini-label { min-width: 74px; }
+.mini-bar {
+  flex: 1; height: var(--bar-h); border-radius: var(--bar-shape);
+  background: var(--bar-track); overflow: hidden;
+}
+.mini-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+.mini-fill.critical { background: var(--critical); }
+
+.back-btn { align-self: flex-start; }
+.pager { display: flex; justify-content: center; gap: 6px; margin-top: auto; padding-top: 4px; }
+.pager .ui-btn.pager-dot {
+  width: 11px; height: 11px; padding: 0; border-radius: 999px;
+  background: var(--bar-track); border-color: var(--surface-edge);
+}
+.pager .ui-btn.pager-dot.active { background: var(--accent); border-color: var(--accent); }
+
+.app-foot { font-size: 11.5px; color: var(--text-dim); }
 
 .widget {
   display: flex; gap: 10px; align-items: center; padding: 8px 14px;

@@ -41,12 +41,24 @@
     "credits": "Créditos",
     "boosterWallet": "Billetera Booster"
   },
+  "nav": {
+    "overview": "Resumen",
+    "settings": "Configuración",
+    "back": "Volver",
+    "page": "Página {{current}} de {{total}}"
+  },
   "settings": {
     "title": "Conectar cuentas",
     "description": "Pega una clave API o token OAuth por proveedor. Se guarda solo en el Credential Manager de Windows y lo usa únicamente el backend de OmniBar: no necesitas instalar los CLI oficiales.",
     "placeholderSaved": "•••• guardado — pega para reemplazar",
     "placeholderEmpty": "pega el token / clave API",
     "save": "Guardar",
+    "remove": "Eliminar",
+    "removed": "{{provider}} eliminado del Credential Manager.",
+    "close": "Cerrar",
+    "autostart": "Iniciar con Windows",
+    "autostartOn": "Activado",
+    "autostartOff": "Desactivado",
     "saved": "{{provider}} guardado en el Credential Manager.",
     "saveFailed": "No se pudo guardar {{provider}}.",
     "desktopOnly": "Guardar claves funciona en la aplicación de escritorio (Credential Manager de Windows).",

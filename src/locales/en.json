@@ -41,12 +41,24 @@
     "credits": "Credits",
     "boosterWallet": "Booster wallet"
   },
+  "nav": {
+    "overview": "Overview",
+    "settings": "Settings",
+    "back": "Back",
+    "page": "Page {{current}} of {{total}}"
+  },
   "settings": {
     "title": "Connect accounts",
     "description": "Paste an API key / OAuth token per provider. Stored only in the Windows Credential Manager, used only by the OmniBar backend — the official CLIs do not need to be installed.",
     "placeholderSaved": "•••• saved — paste to replace",
     "placeholderEmpty": "paste token / API key",
     "save": "Save",
+    "remove": "Remove",
+    "removed": "{{provider}} removed from Credential Manager.",
+    "close": "Close",
+    "autostart": "Start with Windows",
+    "autostartOn": "Enabled",
+    "autostartOff": "Disabled",
     "saved": "{{provider}} saved to Credential Manager.",
     "saveFailed": "Could not save {{provider}}.",
     "desktopOnly": "Saving keys works in the desktop app (Windows Credential Manager).",

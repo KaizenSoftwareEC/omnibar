@@ -38,6 +38,13 @@ theme tokens. Adding a theme = one `[data-theme="…"]` token block in
 `src/themes.css` + one entry in `src/themes/registry.ts`;
 `npm run themes:check` enforces the token contract.
 
+- Phone-style pager navigation (like KimiCodeBar): first page is an
+  **Overview** of all providers (alphabetical, mini quota bars, low-quota
+  rows turn red, click a row to jump to its page), then one detail page per
+  provider. Switch pages with the dots, mouse wheel, horizontal drag, or
+  arrow keys. **Settings** (accounts, language, theme, refresh interval,
+  alert threshold, auto-start) live in their own window — tray menu →
+  *Settings* or the gear button in the panel.
 - Tray panel, plus an optional always-on-top floating **widget** (tray menu → *Toggle floating widget*) showing the tightest quota.
 - Low-quota windows turn critical-red below a remaining threshold (default 20%).
 - Auto-start with Windows (tray menu), refreshes every 5 minutes and on demand.

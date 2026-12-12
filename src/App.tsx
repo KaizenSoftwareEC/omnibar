@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
@@ -20,11 +20,19 @@ import { Card } from "./components/ui/Card";
 import { Chip } from "./components/ui/Chip";
 import { Input } from "./components/ui/Input";
 import { Select } from "./components/ui/Select";
-import { QuotaBar } from "./components/QuotaBar";
+import { QuotaBar, windowLabel } from "./components/QuotaBar";
 import "./themes.css";
 import "./app.css";
 
 type ThemeSetting = ThemeId | string;
+
+/** Panel pages, phone-style (reference navigation): Overview first, then one
+ * page per provider, always alphabetical. */
+export const PROVIDER_ORDER = (Object.keys(PROVIDER_NAMES) as ProviderId[]).sort((a, b) =>
+  PROVIDER_NAMES[a].localeCompare(PROVIDER_NAMES[b]),
+);
+export type PanelPage = "overview" | ProviderId;
+export const PANEL_PAGES: PanelPage[] = ["overview", ...PROVIDER_ORDER];
 
 function StatusChip({ t, snap }: { t: TFunction; snap: ProviderSnapshot }) {
   const s = snap.status;
@@ -67,6 +75,200 @@ function ProviderCard({ t, snap, nowSec, threshold }: { t: TFunction; snap: Prov
   );
 }
 
+/** One clickable summary row on the Overview page (first panel page). */
+function OverviewRow({
+  t,
+  snap,
+  threshold,
+  onOpen,
+}: {
+  t: TFunction;
+  snap: ProviderSnapshot;
+  threshold: number;
+  onOpen: () => void;
+}) {
+  const worst = snap.windows.reduce<number | null>(
+    (acc, w) => Math.min(acc ?? 100, 100 - w.used_percent),
+    null,
+  );
+  const critical = snap.status.kind === "ok" && worst !== null && worst < threshold;
+  const balances = snap.balances
+    .map((b) => `${t(b.label, { defaultValue: b.label })}: ${b.amount.toFixed(2)} ${b.currency}`)
+    .join(" · ");
+  return (
+    <div
+      className={`overview-row${critical ? " critical" : ""}`}
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+    >
+      <div className="ov-main">
+        <h2>{PROVIDER_NAMES[snap.provider]}</h2>
+        {snap.plan && <p className="plan">{snap.plan}</p>}
+        {balances && <p className="ov-balances">{balances}</p>}
+      </div>
+      <div className="ov-meter">
+        {snap.windows.map((w) => {
+          const left = 100 - w.used_percent;
+          return (
+            <div key={w.id} className="mini-row">
+              <span className="mini-label">{windowLabel(t, w)}</span>
+              <div className="mini-bar">
+                <div
+                  className={`mini-fill${left < threshold ? " critical" : ""}`}
+                  style={{ width: `${Math.min(100, Math.max(0, w.used_percent))}%` }}
+                />
+              </div>
+              <span>{Math.round(left)}%</span>
+            </div>
+          );
+        })}
+      </div>
+      <StatusChip t={t} snap={snap} />
+    </div>
+  );
+}
+
+function AutostartRow({ t }: { t: TFunction }) {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!isTauri) {
+      setEnabled(false);
+      return;
+    }
+    let cancelled = false;
+    void import("@tauri-apps/plugin-autostart")
+      .then((m) => m.isEnabled())
+      .then((v) => {
+        if (!cancelled) setEnabled(v);
+      })
+      .catch(() => {
+        if (!cancelled) setEnabled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const toggle = async () => {
+    if (!isTauri || enabled === null) return;
+    try {
+      const m = await import("@tauri-apps/plugin-autostart");
+      if (enabled) await m.disable();
+      else await m.enable();
+      setEnabled(!enabled);
+    } catch {
+      /* keep previous state */
+    }
+  };
+  return (
+    <div className="secret-row">
+      <label>{t("settings.autostart")}</label>
+      <Button variant={enabled ? "primary" : "ghost"} onClick={() => void toggle()} disabled={enabled === null}>
+        {enabled ? t("settings.autostartOn") : t("settings.autostartOff")}
+      </Button>
+    </div>
+  );
+}
+
+interface SettingsContentProps {
+  t: TFunction;
+  snaps: ProviderSnapshot[];
+  secrets: Partial<Record<ProviderId, string>>;
+  onSecretChange: (p: ProviderId, v: string) => void;
+  onSaveSecret: (p: ProviderId) => void;
+  onRemoveSecret: (p: ProviderId) => void;
+  settings: AppSettings;
+  onUpdate: (partial: Partial<AppSettings>) => void;
+  intervalInput: string;
+  thresholdInput: string;
+  onInterval: (v: string) => void;
+  onThreshold: (v: string) => void;
+  onApplyConfig: () => void;
+  saveMsg: string;
+}
+
+/** Shared by the standalone Settings window and the in-panel fallback view. */
+function SettingsContent(props: SettingsContentProps) {
+  const { t } = props;
+  return (
+    <Card className="settings">
+      <h2>{t("settings.title")}</h2>
+      <p className="detail">{t("settings.description")}</p>
+      {sortAlphabetical(props.snaps).map((s) => (
+        <div key={s.provider} className="secret-row">
+          <label htmlFor={`secret-${s.provider}`}>{PROVIDER_NAMES[s.provider]}</label>
+          <Input
+            id={`secret-${s.provider}`}
+            type="password"
+            autoComplete="off"
+            placeholder={s.status.kind === "ok" ? t("settings.placeholderSaved") : t("settings.placeholderEmpty")}
+            value={props.secrets[s.provider] ?? ""}
+            onChange={(e) => props.onSecretChange(s.provider, e.target.value)}
+          />
+          <Button onClick={() => props.onSaveSecret(s.provider)}>{t("settings.save")}</Button>
+          <Button variant="ghost" onClick={() => props.onRemoveSecret(s.provider)}>
+            {t("settings.remove")}
+          </Button>
+        </div>
+      ))}
+      <h2 className="settings-sub">{t("settings.configuration")}</h2>
+      <div className="secret-row">
+        <label>{t("app.language")}</label>
+        <Select
+          ariaLabel={t("app.language")}
+          value={isSupportedLanguage(props.settings.language) ? props.settings.language : "en"}
+          options={[
+            { value: "en", label: "English" },
+            { value: "es", label: "Español" },
+          ]}
+          onChange={(v) => props.onUpdate({ language: v })}
+        />
+      </div>
+      <div className="secret-row">
+        <label>{t("app.theme")}</label>
+        <Select
+          ariaLabel={t("app.theme")}
+          value={isThemeId(props.settings.theme) ? props.settings.theme : "glass"}
+          options={THEMES.map((th) => ({ value: th.id, label: th.label }))}
+          onChange={(v) => props.onUpdate({ theme: v })}
+        />
+      </div>
+      <div className="secret-row">
+        <label htmlFor="cfg-interval">{t("settings.refreshInterval")}</label>
+        <Input
+          id="cfg-interval"
+          type="text"
+          inputMode="numeric"
+          value={props.intervalInput}
+          onChange={(e) => props.onInterval(e.target.value)}
+        />
+      </div>
+      <div className="secret-row">
+        <label htmlFor="cfg-threshold">{t("settings.alertThreshold")}</label>
+        <Input
+          id="cfg-threshold"
+          type="text"
+          inputMode="numeric"
+          value={props.thresholdInput}
+          onChange={(e) => props.onThreshold(e.target.value)}
+        />
+      </div>
+      <AutostartRow t={t} />
+      <div className="secret-row">
+        <span />
+        <Button onClick={() => props.onApplyConfig()}>{t("settings.apply")}</Button>
+      </div>
+      {props.saveMsg && <p className="detail">{props.saveMsg}</p>}
+    </Card>
+  );
+}
+
 function browserSettings(): AppSettings {
   const theme = localStorage.getItem("omnibar-theme");
   return {
@@ -87,6 +289,10 @@ export default function App() {
   const [saveMsg, setSaveMsg] = useState("");
   const [intervalInput, setIntervalInput] = useState(String(settings.refresh_interval_minutes));
   const [thresholdInput, setThresholdInput] = useState(String(settings.alert_threshold_percent));
+  const [pageIndex, setPageIndex] = useState(0);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const wheelLockRef = useRef(0);
+  const dragStartXRef = useRef<number | null>(null);
   const nowSec = Math.floor(Date.now() / 1000);
   const threshold = settings.alert_threshold_percent;
 
@@ -126,6 +332,36 @@ export default function App() {
     }
   }, []);
 
+  const goToPage = useCallback((index: number) => {
+    setPageIndex(Math.min(Math.max(0, index), PANEL_PAGES.length - 1));
+  }, []);
+
+  const openSettings = useCallback(async () => {
+    if (isTauri) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("open_settings");
+        return;
+      } catch {
+        /* fall through to the in-panel settings view */
+      }
+    }
+    setSettingsOpen(true);
+  }, []);
+
+  const closeSettingsWindow = useCallback(async () => {
+    if (isTauri) {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        await getCurrentWindow().close();
+        return;
+      } catch {
+        /* ignore */
+      }
+    }
+    setSettingsOpen(false);
+  }, []);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
@@ -161,6 +397,19 @@ export default function App() {
     };
   }, []);
 
+  // Arrow-key paging (skipped while typing in a field).
+  useEffect(() => {
+    if (settingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowRight") goToPage(pageIndex + 1);
+      else if (e.key === "ArrowLeft") goToPage(pageIndex - 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [goToPage, pageIndex, settingsOpen]);
+
   const saveSecret = async (provider: ProviderId) => {
     const secret = (secrets[provider] ?? "").trim();
     if (!secret) return;
@@ -173,6 +422,22 @@ export default function App() {
       await invoke("save_secret", { provider, secret });
       setSecrets((s) => ({ ...s, [provider]: "" }));
       setSaveMsg(t("settings.saved", { provider: PROVIDER_NAMES[provider] }));
+      void refresh();
+    } catch {
+      setSaveMsg(t("settings.saveFailed", { provider: PROVIDER_NAMES[provider] }));
+    }
+  };
+
+  const removeSecret = async (provider: ProviderId) => {
+    if (!isTauri) {
+      setSaveMsg(t("settings.desktopOnly"));
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("delete_secret", { provider });
+      setSecrets((s) => ({ ...s, [provider]: "" }));
+      setSaveMsg(t("settings.removed", { provider: PROVIDER_NAMES[provider] }));
       void refresh();
     } catch {
       setSaveMsg(t("settings.saveFailed", { provider: PROVIDER_NAMES[provider] }));
@@ -193,8 +458,28 @@ export default function App() {
     setSaveMsg(t("settings.configSaved"));
   };
 
-  const widgetMode = new URLSearchParams(location.search).get("window") === "widget";
+  const windowParam = new URLSearchParams(location.search).get("window");
+  const widgetMode = windowParam === "widget";
   const cards = useMemo(() => snaps, [snaps]);
+  const currentPage: PanelPage = PANEL_PAGES[pageIndex] ?? "overview";
+  const providerSnap =
+    currentPage === "overview" ? undefined : snaps.find((s) => s.provider === currentPage);
+  const settingsProps: SettingsContentProps = {
+    t,
+    snaps,
+    secrets,
+    onSecretChange: (p, v) => setSecrets((prev) => ({ ...prev, [p]: v })),
+    onSaveSecret: (p) => void saveSecret(p),
+    onRemoveSecret: (p) => void removeSecret(p),
+    settings,
+    onUpdate: (partial) => void updateSettings(partial),
+    intervalInput,
+    thresholdInput,
+    onInterval: setIntervalInput,
+    onThreshold: setThresholdInput,
+    onApplyConfig: () => void saveConfiguration(),
+    saveMsg,
+  };
 
   if (widgetMode) {
     const worst = cards
@@ -214,10 +499,64 @@ export default function App() {
     );
   }
 
+  if (windowParam === "settings") {
+    // Standalone Settings window (tray menu / gear button), like references.
+    return (
+      <main className="app">
+        <header className="app-head">
+          <h1>{t("settings.title")}</h1>
+          <Button onClick={() => void closeSettingsWindow()}>{t("settings.close")}</Button>
+        </header>
+        <SettingsContent {...settingsProps} />
+      </main>
+    );
+  }
+
+  if (settingsOpen) {
+    // Browser-demo fallback when there is no separate Tauri settings window.
+    return (
+      <main className="app">
+        <header className="app-head">
+          <Button onClick={() => setSettingsOpen(false)}>‹ {t("nav.back")}</Button>
+          <h1>{t("settings.title")}</h1>
+        </header>
+        <SettingsContent {...settingsProps} />
+      </main>
+    );
+  }
+
   return (
-    <main className="app">
+    <main
+      className="app"
+      onWheel={(e) => {
+        if ((e.target as HTMLElement).closest(".ui-select")) return;
+        const now = Date.now();
+        if (now - wheelLockRef.current < 350 || Math.abs(e.deltaY) < 10) return;
+        wheelLockRef.current = now;
+        goToPage(pageIndex + (e.deltaY > 0 ? 1 : -1));
+      }}
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest("input,button,.ui-select")) return;
+        dragStartXRef.current = e.clientX;
+      }}
+      onPointerUp={(e) => {
+        const x = dragStartXRef.current;
+        dragStartXRef.current = null;
+        if (x === null) return;
+        const dx = e.clientX - x;
+        if (dx < -50) goToPage(pageIndex + 1);
+        else if (dx > 50) goToPage(pageIndex - 1);
+      }}
+      onPointerCancel={() => {
+        dragStartXRef.current = null;
+      }}
+    >
       <header className="app-head">
-        <h1>{t("app.title")}</h1>
+        <h1>
+          {currentPage === "overview"
+            ? `${t("app.title")} · ${t("nav.overview")}`
+            : PROVIDER_NAMES[currentPage]}
+        </h1>
         <div className="controls">
           <span>{t("app.language")}</span>
           <Select
@@ -239,62 +578,55 @@ export default function App() {
           <Button onClick={() => void refresh()} disabled={loading}>
             {loading ? t("app.refreshing") : t("app.refresh")}
           </Button>
+          <Button variant="primary" aria-label={t("nav.settings")} title={t("nav.settings")} onClick={() => void openSettings()}>
+            ⚙
+          </Button>
         </div>
       </header>
 
       {demo && <p className="demo-banner">{t("demo.banner")}</p>}
 
-      <div className="cards">
-        {cards.map((s) => (
-          <ProviderCard key={s.provider} t={t} snap={s} nowSec={nowSec} threshold={threshold} />
-        ))}
-        {cards.length === 0 && <p className="detail">{t("app.loading")}</p>}
-      </div>
-
-      <Card className="settings">
-        <h2>{t("settings.title")}</h2>
-        <p className="detail">{t("settings.description")}</p>
-        {sortAlphabetical(snaps).map((s) => (
-          <div key={s.provider} className="secret-row">
-            <label htmlFor={`secret-${s.provider}`}>{PROVIDER_NAMES[s.provider]}</label>
-            <Input
-              id={`secret-${s.provider}`}
-              type="password"
-              autoComplete="off"
-              placeholder={s.status.kind === "ok" ? t("settings.placeholderSaved") : t("settings.placeholderEmpty")}
-              value={secrets[s.provider] ?? ""}
-              onChange={(e) => setSecrets((prev) => ({ ...prev, [s.provider]: e.target.value }))}
+      {currentPage === "overview" ? (
+        <Card className="overview">
+          {sortAlphabetical(snaps).map((s) => (
+            <OverviewRow
+              key={s.provider}
+              t={t}
+              snap={s}
+              threshold={threshold}
+              onOpen={() => goToPage(PANEL_PAGES.indexOf(s.provider))}
             />
-            <Button onClick={() => void saveSecret(s.provider)}>{t("settings.save")}</Button>
-          </div>
+          ))}
+          {cards.length === 0 && <p className="detail">{t("app.loading")}</p>}
+        </Card>
+      ) : (
+        <>
+          <Button className="back-btn" onClick={() => goToPage(0)}>
+            ‹ {t("nav.overview")}
+          </Button>
+          {providerSnap ? (
+            <ProviderCard t={t} snap={providerSnap} nowSec={nowSec} threshold={threshold} />
+          ) : (
+            <p className="detail">{t("app.loading")}</p>
+          )}
+        </>
+      )}
+
+      <div
+        className="pager"
+        role="tablist"
+        aria-label={t("nav.page", { current: pageIndex + 1, total: PANEL_PAGES.length })}
+      >
+        {PANEL_PAGES.map((p, i) => (
+          <Button
+            key={p}
+            className={`pager-dot${i === pageIndex ? " active" : ""}`}
+            aria-label={p === "overview" ? t("nav.overview") : PROVIDER_NAMES[p]}
+            aria-selected={i === pageIndex}
+            onClick={() => goToPage(i)}
+          />
         ))}
-        <h2 className="settings-sub">{t("settings.configuration")}</h2>
-        <div className="secret-row">
-          <label htmlFor="cfg-interval">{t("settings.refreshInterval")}</label>
-          <Input
-            id="cfg-interval"
-            type="text"
-            inputMode="numeric"
-            value={intervalInput}
-            onChange={(e) => setIntervalInput(e.target.value)}
-          />
-        </div>
-        <div className="secret-row">
-          <label htmlFor="cfg-threshold">{t("settings.alertThreshold")}</label>
-          <Input
-            id="cfg-threshold"
-            type="text"
-            inputMode="numeric"
-            value={thresholdInput}
-            onChange={(e) => setThresholdInput(e.target.value)}
-          />
-        </div>
-        <div className="secret-row">
-          <span />
-          <Button onClick={() => void saveConfiguration()}>{t("settings.apply")}</Button>
-        </div>
-        {saveMsg && <p className="detail">{saveMsg}</p>}
-      </Card>
+      </div>
 
       <footer className="app-foot">{t("app.footer")}</footer>
     </main>
