@@ -119,7 +119,7 @@
 
 1. **Logs locales (S3)**: ¿se mantiene "sin escanear CLIs ni logs de sesión"? Bloquea stats de tokens, dashboard Usage & Spend y claves extra de atribución. Pace (§7) NO depende de esto.
 2. **Multi-cuenta**: ¿vale el refactor del vault (hoy 1 credencial/proveedor) y la migración de secretos existentes?
-3. **Auto-update**: ¿updater de Tauri con feed de GitHub + llave pública, o chequeo manual con badge (estilo Kimi) sin descargar solo?
+3. **Auto-update**: ¿actualizador propio con feed de GitHub + llave pública, o chequeo manual con badge (estilo Kimi) sin descargar solo?
 4. **Alcance de proveedores**: ¿se suman DeepSeek/GLM (planes con cuota oficial por API) o se sigue con los 4 actuales?
 5. **Plugins/hooks de CodexBar** (JS de usuario, ejecutables por evento): ¿entran alguna vez o quedan fuera de alcance v1? Recomendación: fuera por ahora.
 

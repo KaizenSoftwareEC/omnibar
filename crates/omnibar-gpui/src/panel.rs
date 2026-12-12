@@ -187,8 +187,7 @@ impl PanelView {
         );
         pane = pane.child(self.card(snap, cx));
 
-        // 24h trend: short (5h/session) + long (7d/week) windows, as the
-        // React chart picks them.
+        // 24h trend: short (5h/session) + long (7d/week) windows.
         let is_long = |w: &omnibar_core::QuotaWindow| {
             (w.window_seconds.unwrap_or(0) >= 604_800)
                 || format!("{} {}", w.id, w.label)

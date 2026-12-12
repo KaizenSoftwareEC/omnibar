@@ -3,7 +3,7 @@ name = "omnibar-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Provider-agnostic quota/balance model, parsers and auth vault traits for OmniBar. No Tauri dependency: testable headless."
+description = "Provider-agnostic quota/balance model, parsers and auth vault traits for OmniBar. No UI dependencies: testable headless."
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

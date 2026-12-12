@@ -57,16 +57,17 @@ fn main() {
         .run(|cx: &mut App| {
             // One instance only (a second launch exits; the tray owns the UI).
             claim_single_instance();
-            // Shared backend service: same settings/history/vault as the
-            // Tauri shell. The app lives tray-only until a surface opens.
+            // Shared backend service: settings/history live in the OS
+            // app-config dir, credentials in the OS vault. The app lives
+            // tray-only until a surface opens.
             let state = Arc::new(AppState::new());
             if let Some(dir) = config_dir() {
                 state.load_from_config_dir(&dir);
             }
             let shell = Arc::new(Shell::new(state));
             tray::init(shell.clone(), cx);
-            // Periodic refresh (interval re-read each cycle, as the Tauri
-            // shell): warms the cache, updates open surfaces + tray.
+            // Periodic refresh (interval re-read each cycle so changes
+            // apply live): warms the cache, updates open surfaces + tray.
             let loop_shell = shell.clone();
             cx.spawn(async move |cx| loop {
                 let mins = current_settings(&loop_shell.service)
@@ -78,7 +79,7 @@ fn main() {
                 fetch_and_publish(cx, &loop_shell).await;
             })
             .detach();
-            // Per-surface startup visibility (Settings toggles, as Tauri).
+            // Per-surface startup visibility (Settings toggles).
             let startup = current_settings(&shell.service);
             if startup.widget_on_startup {
                 open_widget(cx, &shell);

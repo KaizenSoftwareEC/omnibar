@@ -1,4 +1,4 @@
-//! History charts for the GPUI shell (T12): 24h trend lines and the
+//! History charts for the GPUI shell: 24h trend lines and the
 //! widget sparkline, painted as canvas paths.
 //!
 //! Semantics mirror the React components: the trend picks the short

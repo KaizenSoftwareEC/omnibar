@@ -7,7 +7,7 @@ or any other provider whose name or mark appears in the app.
 Provider names (Claude, Codex, Kimi, Antigravity) and their logos are
 trademarks of their respective owners. They are used only nominatively — to
 identify the service each connector talks to — and the icons bundled in
-`src/assets/providers/` are credited in [NOTICE.md](NOTICE.md).
+`crates/omnibar-gpui/assets/` are credited in [NOTICE.md](NOTICE.md).
 
 Rules for redistributions and forks:
 

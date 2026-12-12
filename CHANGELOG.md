@@ -5,7 +5,7 @@ All notable changes to OmniBar are documented here. The format follows
 aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Development history before this changelog existed lives in
-[`odd/tasks/omnibar.md`](odd/tasks/omnibar.md) (L1–L59 and counting).
+[`odd/tasks/omnibar.md`](odd/tasks/omnibar.md).
 
 ## [Unreleased]
 
@@ -31,7 +31,7 @@ Development history before this changelog existed lives in
 
 ### Changed
 
-- Migration completed: the Tauri 2 + React shell was replaced by the GPUI
-  shell over a shared `omnibar-service` backend (same settings, history and
-  credential-vault files). Distribution is now a portable zip built by
-  `scripts/build-windows.ps1` (Inno Setup script in `packaging/`).
+- Native GPUI shell over the shared `omnibar-service` backend (settings,
+  history and credential-vault files in the OS app-config dir).
+  Distribution is a portable zip built by `scripts/build-windows.ps1`
+  (Inno Setup script in `packaging/`).

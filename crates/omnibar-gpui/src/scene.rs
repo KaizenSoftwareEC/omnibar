@@ -1,6 +1,6 @@
-//! Animated painted scenes for the GPUI shell (T11 slice).
+//! Animated painted scenes for the GPUI shell.
 //!
-//! Ported from the Gentle Shell Canvas2D scenes (`src/scenes/`) to GPUI
+//! Ported from the Gentle Shell Canvas2D scenes to GPUI
 //! canvas quads. `aurora` is the first ported scene: sky gradient bands
 //! plus two sine curtains in the theme accent colors, animated by a
 //! phase the owning view advances ~30×/s while the scene is active.

@@ -1,8 +1,8 @@
-//! GPUI widget bar (S6/T10): fixed 288×72 surface with per-provider mini
+//! GPUI widget bar: fixed 288×72 surface with per-provider mini
 //! segments (brand code + tightest-window bar) and the worst-provider
 //! line. Draggable by the surface itself (clicks after a >6px drag are
 //! suppressed); a plain click opens the panel. Sparkline/chart detail is
-//! T12; the bar itself is the at-a-glance surface from the Tauri app.
+//! T12; the bar itself is the at-a-glance surface.
 
 use crate::i18n::Locales;
 use crate::shell::Shell;

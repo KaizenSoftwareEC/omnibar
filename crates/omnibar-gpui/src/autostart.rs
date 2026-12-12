@@ -1,4 +1,4 @@
-//! Start-with-Windows toggle for the GPUI shell (T10).
+//! Start-with-Windows toggle for the GPUI shell.
 //!
 //! Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\OmniBar`
 //! = the current exe path, quoted. Linux (dev fallback): an XDG autostart

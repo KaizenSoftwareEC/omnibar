@@ -1,6 +1,6 @@
 //! OmniBar core: sanitized provider snapshots only. Secrets never appear in
 //! these types; they live behind [`SecretStore`] in the backend and are never
-//! returned to the frontend renderer.
+//! returned to the UI.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -106,8 +106,8 @@ pub struct ProviderSnapshot {
     /// True when this is last-known-good data shown after a failed refresh.
     pub stale: bool,
     /// i18n key (e.g. "detail.loginClaude") OR sanitized fallback text when the
-    /// key is not in the frontend dictionary. Never secrets or raw bodies.
-    /// The renderer translates known keys; see src/locales/*.json.
+    /// key is not in the locale dictionary. Never secrets or raw bodies.
+    /// The UI translates known keys; see crates/omnibar-gpui/locales/*.json.
     pub detail: Option<String>,
     /// Optional numeric interpolation value for `detail` (HTTP code, counts…).
     pub detail_value: Option<i64>,
@@ -127,8 +127,7 @@ pub fn sort_snapshots(snaps: &mut [ProviderSnapshot]) {
 /// Snapshots a panel surface may show: only providers the user configured
 /// (`auth_required` dropped — a provider whose credential expired stays so
 /// its session-expired state is visible), alphabetical by display name.
-/// Canonical rule shared by every shell (GPUI panel/widget; the Tauri
-/// renderer mirrors it).
+/// Canonical rule for every panel surface (panel and widget).
 pub fn configured_panel_snapshots(snaps: &[ProviderSnapshot]) -> Vec<ProviderSnapshot> {
     let mut configured: Vec<ProviderSnapshot> = snaps
         .iter()
@@ -162,7 +161,7 @@ impl ProviderSnapshot {
 
 // ---------------------------------------------------------------------------
 // Secret vault abstraction (backend only; implementations must never expose
-// secrets to the renderer or logs).
+// secrets to the UI or logs).
 // ---------------------------------------------------------------------------
 
 #[derive(Debug)]

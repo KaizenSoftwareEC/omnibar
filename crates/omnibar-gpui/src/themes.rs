@@ -1,17 +1,17 @@
-//! Theme token registry for the GPUI shell (T11).
+//! Theme token registry for the GPUI shell.
 //!
-//! Generated from the source of truth — `src/themes.css` token blocks
-//! (colors resolved to solids: gradients take their first stop,
-//! `color-mix(... transparent)` blends over the theme bg) plus
-//! `src/themes/registry.ts` scene metadata — into `assets/themes.json` at
-//! authoring time. Runtime lookup is a parse-once map; unknown ids fall
-//! back to Gentle. Regenerate the JSON when themes.css changes.
+//! Generated from the Gentle Shell theme catalog (CSS token blocks
+//! resolved to solids: gradients take their first stop, `color-mix(...
+//! transparent)` blends over the theme bg; plus scene/sky/veil metadata)
+//! into `assets/themes.json`. Runtime lookup is a parse-once map;
+//! unknown ids fall back to Gentle. Regenerate the JSON when the upstream
+//! catalog changes.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, Default)]
-#[allow(dead_code)] // ok/warn tokens are chart data (T12), kept in the registry now
+#[allow(dead_code)] // ok/warn tokens are chart data, kept in the registry now
 pub struct ThemeTokens {
     pub bg: u32,
     pub surface: u32,

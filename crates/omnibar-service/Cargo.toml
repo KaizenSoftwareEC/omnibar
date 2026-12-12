@@ -3,7 +3,7 @@ name = "omnibar-service"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "OmniBar platform-agnostic backend: settings, OS-vault secrets, provider fetch/resolve pipeline, history. Shared by the Tauri and GPUI shells."
+description = "OmniBar backend service: settings, OS-vault secrets, provider fetch/resolve pipeline, history and own-login flows."
 
 [dependencies]
 omnibar-core = { path = "../omnibar-core" }

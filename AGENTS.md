@@ -26,9 +26,9 @@ OAuth/device login flows. `crates/omnibar-gpui` is the only shell: tray
 (panel spawn flush at the detected taskbar corner), frameless panel with
 per-provider detail pages (24h trend, 7-day bars, CSV export), fixed widget
 bar, and the sidebar Settings window — all views read the service's
-sanitized `ProviderSnapshot`s in-process; there is no renderer/IPC anymore.
-Themes are a generated token registry (`src/themes.json`, from the former
-CSS blocks) parsed once at runtime; the Aurora scene is ported to GPUI
+sanitized `ProviderSnapshot`s in-process; there is no renderer/IPC layer.
+Themes are a generated token registry (`assets/themes.json`, from the
+Gentle Shell catalog) parsed once at runtime; the Aurora scene is ported to GPUI
 canvas in `src/scene.rs`, other animated themes paint their static sky
 gradient for now.
 
@@ -57,9 +57,9 @@ gradient for now.
 - Settings/persistence: backend `settings.json` (app config dir
   `%APPDATA%\dev.omnibar.app\`), samples in `history.jsonl` (30-day
   retention, 1-min dedupe) — owned by `omnibar-service`, shared verbatim
-  with the retired Tauri shell's files.
-- Themes: `crates/omnibar-gpui/src/themes.json` (generated from the former
-  `themes.css` blocks + `registry.ts` scene/sky metadata) + `themes.rs`;
+  stable across versions.
+- Themes: `crates/omnibar-gpui/assets/themes.json` (generated from the Gentle
+  Shell catalog: token blocks + scene/sky metadata) + `themes.rs`;
   scenes in `src/scene.rs` (Aurora ported; rest static-sky fallback).
 - Icons: tray icon `assets/icon.png`; provider marks `assets/*.png`
   (rasterized from the standard SVGs, sources in NOTICE.md).

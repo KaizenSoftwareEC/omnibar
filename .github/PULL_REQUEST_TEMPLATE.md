@@ -12,16 +12,15 @@
 ## Checks (must pass locally — see CONTRIBUTING.md)
 
 - [ ] `cargo test -p omnibar-core` (if Rust/core changed)
-- [ ] `npm run i18n:check` (if any user-facing string changed — key added to **both** locales)
-- [ ] `npm run themes:check` (if theme tokens/registry changed)
-- [ ] `npm run build` (TypeScript + Vite)
+- [ ] `node scripts/check-locales.mjs` (if any user-facing string changed — key added to **both** locales)
+- [ ] `cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc` (if the GPUI shell changed)
 - [ ] `cargo fmt --all -- --check` and `cargo clippy -p omnibar-core --all-targets -- -D warnings` (if Rust changed)
 - [ ] Manual smoke test in the desktop app when UI/windows behavior changed
 
 ## Security checklist
 
-- [ ] No secrets, tokens, cookies, or raw provider responses are logged, printed, or returned to the frontend
-- [ ] No native-styled controls (`<select>`, spinners, unstyled buttons) — centralized `src/components/ui/` components only
+- [ ] No secrets, tokens, cookies, or raw provider responses are logged, printed, or exposed to the UI
+- [ ] No hardcoded colors or user-facing strings in views — `ThemeTokens` and locale keys only
 - [ ] Theme colors via `var(--…)` tokens only (no hardcoded colors in components)
 - [ ] Conventional Commit title, no AI-attribution trailers
 

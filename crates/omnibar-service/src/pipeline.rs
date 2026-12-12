@@ -36,7 +36,7 @@ pub(crate) fn empty_snapshot(
     }
 }
 
-/// Returns an i18n key (renderer translates it via src/locales/*.json).
+/// Returns an i18n key (the UI translates it via the locale dictionaries).
 pub(crate) fn login_hint(provider: ProviderId) -> &'static str {
     match provider {
         ProviderId::Claude => "detail.loginClaude",

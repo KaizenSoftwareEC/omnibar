@@ -35,7 +35,7 @@ cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc
   `node scripts/check-locales.mjs` green. No hardcoded user-facing strings
   in views or tray code.
 - Theming goes through the token registry
-  (`crates/omnibar-gpui/src/themes.json` + `themes.rs`): views consume
+  (`crates/omnibar-gpui/assets/themes.json` + `themes.rs`): views consume
   `ThemeTokens`, never raw hex — except preview swatches, which read the
   registry themselves. New theme = token entry in `themes.json` (all
   fields) (+ category lists in `settings.rs` if animated/popular).

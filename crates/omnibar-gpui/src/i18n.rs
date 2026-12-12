@@ -1,5 +1,5 @@
-//! ES/EN copy for the GPUI shell, loaded from the same dictionaries the
-//! React renderer uses (`crates/omnibar-gpui/locales/{en,es}.json`, embedded at build
+//! ES/EN copy for the GPUI shell, loaded from the shared dictionaries
+//! all surfaces use (`crates/omnibar-gpui/locales/{en,es}.json`, embedded at build
 //! time). Keys are flattened with dots (`settings.tabAccounts`); missing
 //! keys fall back to English, then to the key itself (never a panic).
 

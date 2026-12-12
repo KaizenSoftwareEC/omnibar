@@ -14,7 +14,7 @@ in the panel and widget; connect them in Settings → Proveedores.
 ## How data is fetched
 
 - All requests are made by the Rust backend to each provider's official API
-  with the stored credential (never from the renderer).
+  with the stored credential (never from the UI).
 - Antigravity uses the `daily-cloudcode-pa.googleapis.com` host — the
   unprefixed host returns dummy fractions.
 - On 401/403 the backend refreshes the OAuth token once (rotated refresh
@@ -37,7 +37,7 @@ in the panel and widget; connect them in Settings → Proveedores.
 ## Adding a provider (contributors)
 
 1. Add the parser + fixtures in `crates/omnibar-core` (pure, no network).
-2. Wire the fetch/refresh path in `crates/omnibar-service/src/lib.rs`.
-3. Add brand icon/colors in `src/components/providers/branding.ts` and credit
-   the mark in NOTICE.md (see TRADEMARKS.md).
-4. Keep alphabetical order and `npm run i18n:check` green.
+2. Wire the fetch/refresh path in `crates/omnibar-service/src/pipeline.rs`.
+3. Add the brand mark PNG to `crates/omnibar-gpui/assets/` (rasterized from
+   the standard SVG) and credit the mark in NOTICE.md (see TRADEMARKS.md).
+4. Keep alphabetical order and `node scripts/check-locales.mjs` green.

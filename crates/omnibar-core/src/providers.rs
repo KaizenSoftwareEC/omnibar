@@ -128,7 +128,7 @@ fn base(provider: ProviderId, now: i64) -> ProviderSnapshot {
 }
 
 fn label_for_window_seconds(secs: u64) -> String {
-    // Canonical durations use i18n keys; the renderer translates `window.*`.
+    // Canonical durations use i18n keys; the UI translates `window.*`.
     match secs {
         18000 => "window.5h".into(),
         604800 => "window.7d".into(),

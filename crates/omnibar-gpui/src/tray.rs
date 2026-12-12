@@ -1,8 +1,8 @@
-//! System tray for the GPUI shell (T10), via the `tray-icon` crate (the
-//! same backend Tauri uses; GPUI core has no tray of its own).
+//! System tray for the GPUI shell, via the `tray-icon` crate
+//! (Shell_NotifyIcon on Windows; GPUI core has no tray of its own).
 //!
 //! Tray/menu events arrive on tray-icon's global channels; a poll thread
-//! forwards them to the GPUI main loop via `AsyncApp`. The tray icon and
+//! forwards them over an mpsc channel drained by a GPUI task. The tray icon and
 //! a handle to the shell live in statics so any surface (Settings
 //! language change, autostart toggle, periodic refresh) can rebuild the
 //! menu / tooltip with [`refresh_tray`].

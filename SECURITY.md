@@ -9,11 +9,11 @@ responses. Include reproduction steps with synthetic/redacted data only.
 
 ## Model
 
-- The Rust backend owns secrets and network calls; the React renderer only
-  receives sanitized snapshots (percentages, plans, balances, reset times).
-- Secrets are write-only from the UI: `save_secret` stores into the OS
-  credential vault; there is intentionally no command that reads a secret
-  back into the frontend.
+- The Rust service owns secrets and network calls; the GPUI views only
+  receive sanitized snapshots (percentages, plans, balances, reset times).
+- Secrets are write-only from the UI: paste-key/login flows store into
+  the OS credential vault; there is intentionally no API that reads a
+  secret back into the UI.
 - Provider parsers are defensive: missing/renamed fields fail closed to
   last-known-good or an `UNAVAILABLE` status instead of fabricating numbers,
   and error details never include tokens or response bodies.

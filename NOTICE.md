@@ -6,8 +6,8 @@ OmniBar displays the official provider logomarks for identification only
 (nominative fair use in a quota dashboard). Trademarks belong to their
 respective owners; no endorsement is implied.
 
-SVG artwork in `src/assets/providers/` is vendored from standard icon
-libraries, pinned in `src/components/providers/branding.ts`:
+Provider marks are rasterized in `crates/omnibar-gpui/assets/` from
+artwork vendored from standard icon libraries:
 
 | Provider    | Mark source                                                              | Brand color |
 | ----------- | ------------------------------------------------------------------------ | ----------- |

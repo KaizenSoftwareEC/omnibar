@@ -1,4 +1,4 @@
-//! Minimal single-line text field for the GPUI shell (T9 slice).
+//! Minimal single-line text field for the GPUI shell.
 //!
 //! GPUI core ships no input widget, so this is a small hand-rolled field:
 //! focus tracking, character/backspace handling, Ctrl/Cmd+V paste and an

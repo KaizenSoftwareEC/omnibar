@@ -2,9 +2,8 @@
 
 OmniBar is a Windows system-tray app showing AI subscription quotas and
 balances. One native GPUI process, three GPUI surfaces, one Rust backend
-service that owns every secret and every network call. (It replaced the
-former Tauri 2 + React shell in the T7–T13 migration; settings/history/
-vault files are shared verbatim with that shell.)
+service that owns every secret and every network call. Settings, history
+and vault files live in the OS app-config dir and the OS credential vault.
 
 ## Layers
 

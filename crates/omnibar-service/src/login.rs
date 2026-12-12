@@ -443,5 +443,3 @@ pub fn cancel_login(state: &AppState, provider: String) -> Result<(), String> {
     }
     Ok(())
 }
-
-// --- Installed font families (moved from the Tauri shell in T9).

@@ -12,12 +12,12 @@ use std::path::PathBuf;
 pub struct AppSettings {
     /// "en" | "es"
     pub language: String,
-    /// Theme ids from src/themes/registry.ts (the Gentle Shell themes)
+    /// Theme id from the token registry (`assets/themes.json`)
     pub theme: String,
-    /// UI font option id (src/fonts/registry.ts UI_FONT_OPTIONS)
+    /// UI font option id or installed family name
     #[serde(default)]
     pub font: String,
-    /// Mono font option id (src/fonts/registry.ts MONO_FONT_OPTIONS)
+    /// Mono font option id or installed family name
     #[serde(default)]
     pub mono_font: String,
     pub refresh_interval_minutes: u64,
@@ -201,6 +201,3 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     persist_settings(state, &updated)?;
     Ok(updated)
 }
-
-// --- Login flows (moved from the Tauri shell in T9; shells only adapt
-// commands/events around these). Secrets stay write-only in the vault.

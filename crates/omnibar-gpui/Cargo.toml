@@ -3,7 +3,7 @@ name = "omnibar-gpui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "OmniBar GPUI shell: native Rust panel over omnibar-core (S6 migration; the Tauri shell stays until feature parity)."
+description = "OmniBar GPUI shell: native tray panel, widget bar and settings over omnibar-service."
 
 [dependencies]
 omnibar-core = { path = "../omnibar-core" }

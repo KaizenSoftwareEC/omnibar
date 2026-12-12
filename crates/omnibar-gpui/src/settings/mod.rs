@@ -1,4 +1,4 @@
-//! GPUI Settings window (S6/T9): sidebar sections Proveedores /
+//! GPUI Settings window: sidebar sections Proveedores /
 //! Apariencia / General over the shared `omnibar-service`.
 //!
 //! - Providers: only configured providers listed; adding one picks a

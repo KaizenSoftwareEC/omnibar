@@ -50,7 +50,7 @@ the others.
   Catppuccin, Gruvbox, One Dark, Solarized, Rosé Pine, Kanagawa, Everforest,
   Monokai, Ayu, Night Owl, GitHub Dark/Light, Material, Synthwave '84, OLED
   Black), grouped by category in Settings with truthful preview cards.
-  Tokens live in `crates/omnibar-gpui/src/themes.json` (generated from the
+  Tokens live in `crates/omnibar-gpui/assets/themes.json` (generated from the
   former CSS token blocks); switching is runtime, no recompile. The
   **Aurora** animated scene is ported to GPUI canvas and animates behind
   the panel; the other animated themes currently paint their static sky
