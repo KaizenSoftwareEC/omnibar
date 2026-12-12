@@ -1,0 +1,11 @@
+[package]
+name = "omnibar-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OmniBar GPUI shell: native Rust panel over omnibar-core (S6 migration; the Tauri shell stays until feature parity)."
+
+[dependencies]
+omnibar-core = { path = "../omnibar-core" }
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11"] }

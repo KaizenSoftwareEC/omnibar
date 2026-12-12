@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/omnibar-core", "src-tauri"]
+members = ["crates/omnibar-core", "crates/omnibar-gpui", "src-tauri"]
 
 [workspace.package]
 edition = "2021"

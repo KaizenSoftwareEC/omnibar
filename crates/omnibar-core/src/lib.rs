@@ -124,6 +124,21 @@ pub fn sort_snapshots(snaps: &mut [ProviderSnapshot]) {
     snaps.sort_by_key(|s| s.sort_key());
 }
 
+/// Snapshots a panel surface may show: only providers the user configured
+/// (`auth_required` dropped — a provider whose credential expired stays so
+/// its session-expired state is visible), alphabetical by display name.
+/// Canonical rule shared by every shell (GPUI panel/widget; the Tauri
+/// renderer mirrors it).
+pub fn configured_panel_snapshots(snaps: &[ProviderSnapshot]) -> Vec<ProviderSnapshot> {
+    let mut configured: Vec<ProviderSnapshot> = snaps
+        .iter()
+        .filter(|s| !matches!(s.status, SnapshotStatus::AuthRequired))
+        .cloned()
+        .collect();
+    sort_snapshots(&mut configured);
+    configured
+}
+
 /// Below this remaining percent a window is considered critical (default 20%, S2).
 pub const CRITICAL_REMAINING_PERCENT: f64 = 20.0;
 

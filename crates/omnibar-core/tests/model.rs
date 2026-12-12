@@ -1,6 +1,6 @@
 use omnibar_core::{
-    sort_snapshots, MemorySecretStore, ProviderId, ProviderSnapshot, QuotaWindow, SecretStore,
-    SnapshotStatus,
+    configured_panel_snapshots, sort_snapshots, MemorySecretStore, ProviderId, ProviderSnapshot,
+    QuotaWindow, SecretStore, SnapshotStatus,
 };
 
 #[test]
@@ -73,4 +73,44 @@ fn memory_secret_store_round_trips_and_deletes() {
     );
     store.delete(ProviderId::Claude, "default").unwrap();
     assert!(store.get(ProviderId::Claude, "default").unwrap().is_none());
+}
+
+fn snap(provider: ProviderId, status: SnapshotStatus) -> ProviderSnapshot {
+    ProviderSnapshot {
+        provider,
+        plan: None,
+        windows: vec![],
+        balances: vec![],
+        status,
+        fetched_at_unix: 0,
+        stale: false,
+        detail: None,
+        detail_value: None,
+    }
+}
+
+#[test]
+fn configured_panel_snapshots_drops_auth_required_and_sorts() {
+    let snaps = vec![
+        snap(ProviderId::Kimi, SnapshotStatus::Ok),
+        snap(ProviderId::Claude, SnapshotStatus::AuthRequired),
+        snap(ProviderId::Antigravity, SnapshotStatus::Ok),
+        snap(ProviderId::Codex, SnapshotStatus::AuthExpired),
+    ];
+    let panel = configured_panel_snapshots(&snaps);
+    let ids: Vec<ProviderId> = panel.iter().map(|s| s.provider).collect();
+    assert_eq!(
+        ids,
+        vec![ProviderId::Antigravity, ProviderId::Codex, ProviderId::Kimi]
+    );
+}
+
+#[test]
+fn configured_panel_snapshots_empty_when_none_configured() {
+    let snaps = vec![
+        snap(ProviderId::Claude, SnapshotStatus::AuthRequired),
+        snap(ProviderId::Kimi, SnapshotStatus::AuthRequired),
+    ];
+    assert!(configured_panel_snapshots(&snaps).is_empty());
+    assert!(configured_panel_snapshots(&[]).is_empty());
 }
