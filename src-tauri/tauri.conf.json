@@ -19,7 +19,7 @@
         "height": 640,
         "minWidth": 300,
         "visible": false,
-        "resizable": true,
+        "resizable": false,
         "draggable": false,
         "decorations": false,
         "skipTaskbar": true,
@@ -37,7 +37,7 @@
         "height": 680,
         "minWidth": 480,
         "visible": false,
-        "resizable": true,
+        "resizable": false,
         "decorations": false,
         "shadow": false,
         "transparent": true
