@@ -24,6 +24,7 @@ body {
 @media (min-width: 720px) { .cards { grid-template-columns: 1fr 1fr; } }
 
 .card-head { display: flex; justify-content: space-between; align-items: center; }
+.provider-title, .ov-name, .secret-provider { display: inline-flex; align-items: center; gap: 8px; }
 .card-head h2 { margin: 0; font-size: 16px; font-family: var(--font-display); }
 .plan { margin: 4px 0 10px; color: var(--text-dim); font-size: 12.5px; }
 .detail { color: var(--text-dim); font-size: 12.5px; }

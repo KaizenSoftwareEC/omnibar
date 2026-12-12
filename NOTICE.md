@@ -1,0 +1,25 @@
+# Notices
+
+## Provider marks
+
+OmniBar displays the official provider logomarks for identification only
+(nominative fair use in a quota dashboard). Trademarks belong to their
+respective owners; no endorsement is implied.
+
+SVG artwork in `src/assets/providers/` is vendored from standard icon
+libraries, pinned in `src/components/providers/branding.ts`:
+
+| Provider    | Mark source                                                              | Brand color |
+| ----------- | ------------------------------------------------------------------------ | ----------- |
+| Anthropic   | Simple Icons (`anthropic` slug, CC0), recolored to brand clay           | `#D97757`   |
+| OpenAI      | Official blossom mark via theSVG collection (MIT mirror of brand assets) | `#10A37F`   |
+| Kimi        | Official logomark via theSVG collection (Kimi brand assets)              | `#027AFF`   |
+| Antigravity | Official color app icon via theSVG collection (Google brand assets)      | `#3186FF`   |
+
+Simple Icons artwork is CC0-1.0. theSVG collection artwork is distributed
+under MIT by that project; the underlying trademarks remain property of
+Anthropic, OpenAI, Moonshot AI and Google respectively.
+
+## Code license
+
+OmniBar's own code is MIT — see [LICENSE](LICENSE).

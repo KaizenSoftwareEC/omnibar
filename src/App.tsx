@@ -25,6 +25,7 @@ import { Select } from "./components/ui/Select";
 import { QuotaBar, fmtReset, windowLabel } from "./components/QuotaBar";
 import { UsageTrendChart } from "./components/UsageTrendChart";
 import { DailyUsageBars } from "./components/DailyUsageBars";
+import { ProviderIcon } from "./components/ProviderIcon";
 import "./themes.css";
 import "./app.css";
 
@@ -58,7 +59,10 @@ function ProviderCard({ t, snap, nowSec, threshold }: { t: TFunction; snap: Prov
   return (
     <Card data-provider={snap.provider}>
       <header className="card-head">
-        <h2>{PROVIDER_NAMES[snap.provider]}</h2>
+        <span className="provider-title">
+          <ProviderIcon provider={snap.provider} size={20} />
+          <h2>{PROVIDER_NAMES[snap.provider]}</h2>
+        </span>
         <StatusChip t={t} snap={snap} />
       </header>
       {snap.plan && <p className="plan">{snap.plan}</p>}
@@ -113,7 +117,10 @@ function OverviewRow({
       }}
     >
       <div className="ov-main">
-        <h2>{PROVIDER_NAMES[snap.provider]}</h2>
+        <span className="ov-name">
+          <ProviderIcon provider={snap.provider} size={16} />
+          <h2>{PROVIDER_NAMES[snap.provider]}</h2>
+        </span>
         {snap.plan && <p className="plan">{snap.plan}</p>}
         {balances && <p className="ov-balances">{balances}</p>}
       </div>
@@ -206,7 +213,10 @@ function SettingsContent(props: SettingsContentProps) {
       <p className="detail">{t("settings.description")}</p>
       {sortAlphabetical(props.snaps).map((s) => (
         <div key={s.provider} className="secret-row">
-          <label htmlFor={`secret-${s.provider}`}>{PROVIDER_NAMES[s.provider]}</label>
+          <label htmlFor={`secret-${s.provider}`} className="secret-provider">
+            <ProviderIcon provider={s.provider} size={15} />
+            {PROVIDER_NAMES[s.provider]}
+          </label>
           <Input
             id={`secret-${s.provider}`}
             type="password"
@@ -549,7 +559,7 @@ export default function App() {
               const crit = snap.status.kind === "ok" && left < threshold;
               return (
                 <span key={snap.provider} className={`widget-seg${crit ? " critical" : ""}`} title={PROVIDER_NAMES[snap.provider]}>
-                  <span className="seg-initial">{PROVIDER_NAMES[snap.provider].slice(0, 2).toUpperCase()}</span>
+                  <ProviderIcon provider={snap.provider} size={14} />
                   <span className="mini-bar widget-mini">
                     <span className={`mini-fill${crit ? " critical" : ""}`} style={{ width: `${tightest ? Math.min(100, Math.max(0, tightest.used_percent)) : 0}%` }} />
                   </span>
