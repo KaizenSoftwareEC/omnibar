@@ -15,11 +15,6 @@ body {
 }
 .controls { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 
-.demo-banner {
-  margin: 0; padding: 8px 12px; font-size: 12px; letter-spacing: 0.08em;
-  border: 1px dashed var(--warn); color: var(--warn); border-radius: var(--radius);
-}
-
 .cards { display: grid; gap: 12px; grid-template-columns: 1fr; }
 @media (min-width: 720px) { .cards { grid-template-columns: 1fr 1fr; } }
 

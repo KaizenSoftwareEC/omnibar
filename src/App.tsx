@@ -211,26 +211,29 @@ function SettingsContent(props: SettingsContentProps) {
     <Card className="settings">
       <h2>{t("settings.title")}</h2>
       <p className="detail">{t("settings.description")}</p>
-      {sortAlphabetical(props.snaps).map((s) => (
-        <div key={s.provider} className="secret-row">
-          <label htmlFor={`secret-${s.provider}`} className="secret-provider">
-            <ProviderIcon provider={s.provider} size={15} />
-            {PROVIDER_NAMES[s.provider]}
-          </label>
-          <Input
-            id={`secret-${s.provider}`}
-            type="password"
-            autoComplete="off"
-            placeholder={s.status.kind === "ok" ? t("settings.placeholderSaved") : t("settings.placeholderEmpty")}
-            value={props.secrets[s.provider] ?? ""}
-            onChange={(e) => props.onSecretChange(s.provider, e.target.value)}
-          />
-          <Button onClick={() => props.onSaveSecret(s.provider)}>{t("settings.save")}</Button>
-          <Button variant="ghost" onClick={() => props.onRemoveSecret(s.provider)}>
-            {t("settings.remove")}
-          </Button>
-        </div>
-      ))}
+      {PROVIDER_ORDER.map((provider) => {
+        const s = props.snaps.find((x) => x.provider === provider);
+        return (
+          <div key={provider} className="secret-row">
+            <label htmlFor={`secret-${provider}`} className="secret-provider">
+              <ProviderIcon provider={provider} size={15} />
+              {PROVIDER_NAMES[provider]}
+            </label>
+            <Input
+              id={`secret-${provider}`}
+              type="password"
+              autoComplete="off"
+              placeholder={s?.status.kind === "ok" ? t("settings.placeholderSaved") : t("settings.placeholderEmpty")}
+              value={props.secrets[provider] ?? ""}
+              onChange={(e) => props.onSecretChange(provider, e.target.value)}
+            />
+            <Button onClick={() => props.onSaveSecret(provider)}>{t("settings.save")}</Button>
+            <Button variant="ghost" onClick={() => props.onRemoveSecret(provider)}>
+              {t("settings.remove")}
+            </Button>
+          </div>
+        );
+      })}
       <h2 className="settings-sub">{t("settings.configuration")}</h2>
       <div className="secret-row">
         <label>{t("app.language")}</label>
@@ -298,7 +301,6 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeSetting>(settings.theme);
   const [snaps, setSnaps] = useState<ProviderSnapshot[]>([]);
   const [history, setHistory] = useState<UsageSample[]>([]);
-  const [demo, setDemo] = useState(false);
   const [loading, setLoading] = useState(false);
   const [secrets, setSecrets] = useState<Partial<Record<ProviderId, string>>>({});
   const [saveMsg, setSaveMsg] = useState("");
@@ -339,9 +341,8 @@ export default function App() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const { snaps: s, demo: d } = await fetchSnapshots();
+      const { snaps: s } = await fetchSnapshots();
       setSnaps(s);
-      setDemo(d);
       setHistory(await fetchHistory());
     } finally {
       setLoading(false);
@@ -399,7 +400,6 @@ export default function App() {
       .then(({ listen }) =>
         listen<ProviderSnapshot[]>("snapshots-updated", (e) => {
           setSnaps(sortAlphabetical(e.payload));
-          setDemo(false);
         }),
       )
       .then((fn) => {
@@ -605,7 +605,7 @@ export default function App() {
   }
 
   if (settingsOpen) {
-    // Browser-demo fallback when there is no separate Tauri settings window.
+    // In-panel fallback when there is no separate Tauri settings window.
     return (
       <main className="app">
         <header className="app-head">
@@ -676,8 +676,6 @@ export default function App() {
         </div>
       </header>
 
-      {demo && <p className="demo-banner">{t("demo.banner")}</p>}
-
       {currentPage === "overview" ? (
         <Card className="overview">
           {sortAlphabetical(snaps).map((s) => (
@@ -689,7 +687,7 @@ export default function App() {
               onOpen={() => goToPage(PANEL_PAGES.indexOf(s.provider))}
             />
           ))}
-          {cards.length === 0 && <p className="detail">{t("app.loading")}</p>}
+          {cards.length === 0 && <p className="detail">{loading ? t("app.loading") : t("app.empty")}</p>}
         </Card>
       ) : (
         <>
@@ -703,7 +701,7 @@ export default function App() {
               <DailyUsageBars t={t} locale={i18n.language} snap={providerSnap} samples={history} nowSec={nowSec} />
             </>
           ) : (
-            <p className="detail">{t("app.loading")}</p>
+            <p className="detail">{loading ? t("app.loading") : t("app.empty")}</p>
           )}
         </>
       )}

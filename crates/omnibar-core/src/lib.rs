@@ -166,7 +166,7 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, provider: ProviderId, account: &str) -> Result<(), VaultError>;
 }
 
-/// In-memory store for tests and the offline demo. NOT for production secrets:
+/// In-memory store for tests. NOT for production secrets:
 /// the Windows app uses the OS credential manager (keyring crate) instead.
 #[derive(Default)]
 pub struct MemorySecretStore {
@@ -199,94 +199,4 @@ impl SecretStore for MemorySecretStore {
         map.remove(&(provider, account.to_string()));
         Ok(())
     }
-}
-
-// ---------------------------------------------------------------------------
-// Synthetic demo data (offline mode; clearly not live account data).
-// ---------------------------------------------------------------------------
-
-fn window(id: &str, label: &str, used: f64, now: i64, secs: u64) -> QuotaWindow {
-    QuotaWindow {
-        id: id.into(),
-        label: label.into(),
-        used_percent: used.clamp(0.0, 100.0),
-        resets_at_unix: Some(now + secs as i64),
-        window_seconds: Some(secs),
-    }
-}
-
-pub fn demo_snapshots(now_unix: i64) -> Vec<ProviderSnapshot> {
-    let mut snaps = vec![
-        ProviderSnapshot {
-            provider: ProviderId::Antigravity,
-            plan: Some("Google AI Pro (demo)".into()),
-            windows: vec![
-                window("gemini-5h", "Gemini · 5h", 34.0, now_unix, 3 * 3600),
-                window("gemini-7d", "Gemini · 7d", 58.0, now_unix, 4 * 86400),
-                window("claude-gpt-5h", "Claude/GPT · 5h", 71.0, now_unix, 3600),
-            ],
-            balances: vec![],
-            status: SnapshotStatus::Ok,
-            fetched_at_unix: now_unix,
-            stale: false,
-            detail: None,
-            detail_value: None,
-        },
-        ProviderSnapshot {
-            provider: ProviderId::Claude,
-            plan: Some("Claude Max (demo)".into()),
-            windows: vec![
-                window("5h", "5 hour", 42.0, now_unix, 2 * 3600),
-                window("7d", "7 day", 63.0, now_unix, 3 * 86400),
-            ],
-            balances: vec![Balance {
-                label: "balance.extraUsageLeft".into(),
-                amount: 12.50,
-                currency: "USD".into(),
-            }],
-            status: SnapshotStatus::Ok,
-            fetched_at_unix: now_unix,
-            stale: false,
-            detail: None,
-            detail_value: None,
-        },
-        ProviderSnapshot {
-            provider: ProviderId::Codex,
-            plan: Some("ChatGPT Plus (demo)".into()),
-            windows: vec![
-                window("5h", "5 hour", 18.0, now_unix, 4 * 3600),
-                window("7d", "7 day", 27.0, now_unix, 5 * 86400),
-            ],
-            balances: vec![Balance {
-                label: "balance.credits".into(),
-                amount: 3.00,
-                currency: "USD".into(),
-            }],
-            status: SnapshotStatus::Ok,
-            fetched_at_unix: now_unix,
-            stale: false,
-            detail: None,
-            detail_value: None,
-        },
-        ProviderSnapshot {
-            provider: ProviderId::Kimi,
-            plan: Some("Kimi Code (demo)".into()),
-            windows: vec![
-                window("5h", "5 hour", 85.0, now_unix, 1800),
-                window("7d", "7 day", 46.0, now_unix, 2 * 86400),
-            ],
-            balances: vec![Balance {
-                label: "balance.boosterWallet".into(),
-                amount: 25.00,
-                currency: "CNY".into(),
-            }],
-            status: SnapshotStatus::Ok,
-            fetched_at_unix: now_unix,
-            stale: false,
-            detail: None,
-            detail_value: None,
-        },
-    ];
-    sort_snapshots(&mut snaps);
-    snaps
 }

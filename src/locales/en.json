@@ -6,10 +6,8 @@
     "theme": "Theme",
     "language": "Language",
     "loading": "Loading quotas…",
+    "empty": "No data yet. OmniBar shows live data only in the desktop app, after connecting accounts.",
     "footer": "Local-first · secrets stay in Windows Credential Manager · no telemetry"
-  },
-  "demo": {
-    "banner": "SYNTHETIC DEMO · OFFLINE — no accounts connected"
   },
   "widget": {
     "noData": "no data",
@@ -47,7 +45,7 @@
     "dailyTitle": "Usage change — last 7 days",
     "todayChange": "Today: +{{value}} pp",
     "export": "Export CSV",
-    "notEnough": "Not enough history yet — OmniBar records a sample on every refresh. (Browser demo uses synthetic history.)"
+    "notEnough": "Not enough history yet — OmniBar records a sample on every refresh."
   },
   "nav": {
     "overview": "Overview",

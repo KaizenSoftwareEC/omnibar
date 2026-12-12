@@ -6,10 +6,8 @@
     "theme": "Tema",
     "language": "Idioma",
     "loading": "Cargando cuotas…",
+    "empty": "Sin datos todavía. OmniBar muestra datos reales solo en la aplicación de escritorio o tras conectar cuentas.",
     "footer": "Local primero · los secretos quedan en el Credential Manager de Windows · sin telemetría"
-  },
-  "demo": {
-    "banner": "DEMO SINTÉTICA · SIN CONEXIÓN — ninguna cuenta conectada"
   },
   "widget": {
     "noData": "sin datos",
@@ -47,7 +45,7 @@
     "dailyTitle": "Cambio de uso — últimos 7 días",
     "todayChange": "Hoy: +{{value}} pp",
     "export": "Exportar CSV",
-    "notEnough": "Historial insuficiente todavía: OmniBar guarda una muestra en cada actualización. (El demo del navegador usa historial sintético.)"
+    "notEnough": "Historial insuficiente todavía: OmniBar guarda una muestra en cada actualización."
   },
   "nav": {
     "overview": "Resumen",

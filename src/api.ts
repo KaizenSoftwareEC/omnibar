@@ -75,98 +75,9 @@ export function sortAlphabetical(snaps: ProviderSnapshot[]): ProviderSnapshot[] 
   );
 }
 
-function win(id: string, label: string, used: number, now: number, secs: number): QuotaWindow {
-  return { id, label, used_percent: used, resets_at_unix: now + secs };
-}
-
-/** Synthetic offline data. Mirrors crates/omnibar-core/src/lib.rs demo_snapshots. */
-export function demoSnapshots(now = Math.floor(Date.now() / 1000)): ProviderSnapshot[] {
-  return sortAlphabetical([
-    {
-      provider: "antigravity",
-      plan: "Google AI Pro (demo)",
-      windows: [
-        win("gemini-5h", "Gemini · window.5h", 34, now, 3 * 3600),
-        win("gemini-7d", "Gemini · window.7d", 58, now, 4 * 86400),
-        win("claude-gpt-5h", "Claude/GPT · window.5h", 71, now, 3600),
-      ],
-      balances: [],
-      status: { kind: "ok" },
-      fetched_at_unix: now,
-      stale: false,
-      detail: null,
-      detail_value: null,
-    },
-    {
-      provider: "claude",
-      plan: "Claude Max (demo)",
-      windows: [win("5h", "window.5h", 42, now, 2 * 3600), win("7d", "window.7d", 63, now, 3 * 86400)],
-      balances: [{ label: "balance.extraUsageLeft", amount: 12.5, currency: "USD" }],
-      status: { kind: "ok" },
-      fetched_at_unix: now,
-      stale: false,
-      detail: null,
-      detail_value: null,
-    },
-    {
-      provider: "codex",
-      plan: "ChatGPT Plus (demo)",
-      windows: [win("5h", "window.5h", 18, now, 4 * 3600), win("7d", "window.7d", 27, now, 5 * 86400)],
-      balances: [{ label: "balance.credits", amount: 3, currency: "USD" }],
-      status: { kind: "ok" },
-      fetched_at_unix: now,
-      stale: false,
-      detail: null,
-      detail_value: null,
-    },
-    {
-      provider: "kimi",
-      plan: "Kimi Code (demo)",
-      windows: [win("5h", "window.5h", 85, now, 1800), win("7d", "window.7d", 46, now, 2 * 86400)],
-      balances: [{ label: "balance.boosterWallet", amount: 25, currency: "CNY" }],
-      status: { kind: "ok" },
-      fetched_at_unix: now,
-      stale: false,
-      detail: null,
-      detail_value: null,
-    },
-  ]);
-}
-
-/** Deterministic synthetic 7-day history for the browser demo. */
-export function demoHistory(now = Math.floor(Date.now() / 1000)): UsageSample[] {
-  const out: UsageSample[] = [];
-  let seed = 42;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (const snap of demoSnapshots(now)) {
-    for (const w of snap.windows) {
-      const span = 7 * 86400;
-      const drift = 18 + rand() * 35;
-      for (let ts = now - span; ts <= now; ts += 3 * 3600) {
-        const progress = (ts - (now - span)) / span;
-        const used = Math.min(
-          98,
-          Math.max(0, w.used_percent - drift * (1 - progress) + Math.sin(ts / 200000) * 3 + rand() * 2),
-        );
-        out.push({
-          provider: snap.provider,
-          window_id: w.id,
-          window_label: w.label,
-          used_percent: Math.round(used * 10) / 10,
-          sampled_at_unix: ts,
-        });
-      }
-    }
-  }
-  return out;
-}
-
-/** Desktop: samples recorded by the backend. Browser: synthetic demo history. */
+/** Samples recorded by the desktop backend; empty outside the desktop app. */
 export async function fetchHistory(): Promise<UsageSample[]> {
-  if (!isTauri) return demoHistory();
+  if (!isTauri) return [];
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     return await invoke<UsageSample[]>("get_history");
@@ -208,7 +119,7 @@ export function computeDailyDeltas(
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-/** Desktop app: persisted settings from the Rust backend (null in browser demo). */
+/** Desktop app: persisted settings from the Rust backend (null outside it). */
 export async function fetchSettings(): Promise<AppSettings | null> {
   if (!isTauri) return null;
   try {
@@ -230,14 +141,14 @@ export async function updateSettingsRemote(partial: Partial<AppSettings>): Promi
   });
 }
 
-/** Fetch sanitized snapshots from the Rust backend; offline demo outside Tauri. */
-export async function fetchSnapshots(): Promise<{ snaps: ProviderSnapshot[]; demo: boolean }> {
-  if (!isTauri) return { snaps: demoSnapshots(), demo: true };
+/** Fetch sanitized snapshots from the Rust backend. Real data only — never synthetic. */
+export async function fetchSnapshots(): Promise<{ snaps: ProviderSnapshot[] }> {
+  if (!isTauri) return { snaps: [] };
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const snaps = await invoke<ProviderSnapshot[]>("get_snapshots");
-    return { snaps: sortAlphabetical(snaps), demo: false };
+    return { snaps: sortAlphabetical(snaps) };
   } catch {
-    return { snaps: demoSnapshots(), demo: true };
+    return { snaps: [] };
   }
 }

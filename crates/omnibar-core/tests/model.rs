@@ -1,15 +1,13 @@
 use omnibar_core::{
-    demo_snapshots, sort_snapshots, MemorySecretStore, ProviderId, ProviderSnapshot, SecretStore,
+    sort_snapshots, MemorySecretStore, ProviderId, ProviderSnapshot, QuotaWindow, SecretStore,
     SnapshotStatus,
 };
 
 #[test]
-fn demo_snapshots_are_alphabetical_antigravity_claude_codex_kimi() {
-    let snaps = demo_snapshots(1_700_000_000);
-    let ids: Vec<ProviderId> = snaps.iter().map(|s| s.provider).collect();
+fn all_ordered_is_alphabetical_antigravity_claude_codex_kimi() {
     assert_eq!(
-        ids,
-        vec![
+        ProviderId::all_ordered(),
+        [
             ProviderId::Antigravity,
             ProviderId::Claude,
             ProviderId::Codex,
@@ -52,13 +50,16 @@ fn sort_snapshots_orders_by_display_name() {
 
 #[test]
 fn remaining_percent_clamps_used_percent() {
-    let snaps = demo_snapshots(1_700_000_000);
-    for snap in &snaps {
-        for w in &snap.windows {
-            let r = w.remaining_percent();
-            assert!((0.0..=100.0).contains(&r), "remaining {r} out of range");
-        }
-    }
+    let mk = |used: f64| QuotaWindow {
+        id: "w".into(),
+        label: "w".into(),
+        used_percent: used,
+        resets_at_unix: None,
+        window_seconds: None,
+    };
+    assert_eq!(mk(30.0).remaining_percent(), 70.0);
+    assert_eq!(mk(120.0).remaining_percent(), 0.0);
+    assert_eq!(mk(0.0).remaining_percent(), 100.0);
 }
 
 #[test]
