@@ -947,10 +947,11 @@ fn show_panel_positioned(
     let monitor = anchor
         .as_ref()
         .and_then(|(pos, size)| {
-            window.monitor_from_point(
-                pos.x + size.width as f64 / 2.0,
-                pos.y + size.height as f64 / 2.0,
-            )
+            window
+                .monitor_from_point(
+                    pos.x + size.width as f64 / 2.0,
+                    pos.y + size.height as f64 / 2.0,
+                )
                 .ok()
                 .flatten()
         })
@@ -973,23 +974,10 @@ fn show_panel_positioned(
         });
     let (pw, ph) = visible_size(&window);
     let _ = outer;
-    let (mut x, mut y) = if let Some((pos, size)) = anchor {
-        // Anchor is the tray ICON RECT (not the click point): align the
-        // panel's tray-side edge with the icon's own edge, flush to the
-        // taskbar, then clamp fully inside the work area below.
-        let tray_right = pos.x as i32 + size.width as i32;
-        let tray_bottom = pos.y as i32 + size.height as i32;
-        match monitor
-            .as_ref()
-            .map(taskbar_side)
-            .unwrap_or(TaskbarSide::Bottom)
-        {
-            TaskbarSide::Left => (area_pos.x, tray_bottom - ph),
-            TaskbarSide::Right => (area_pos.x + area_size.width as i32 - pw, tray_bottom - ph),
-            TaskbarSide::Top => (tray_right - pw, area_pos.y),
-            TaskbarSide::Bottom => (tray_right - pw, area_pos.y + area_size.height as i32 - ph),
-        }
-    } else if let Some(m) = monitor.as_ref() {
+    // Spawn is ALWAYS the taskbar corner of the tray icon's monitor —
+    // never derived from the click point or the overflow flyout rect,
+    // which left the panel inset from the screen edge.
+    let (mut x, mut y) = if let Some(m) = monitor.as_ref() {
         taskbar_corner_spawn(m, pw, ph)
     } else {
         (
