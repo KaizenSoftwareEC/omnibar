@@ -22,6 +22,12 @@ Development history before this changelog existed lives in
   system font families.
 - English/Spanish UI (shared locale dictionaries), per-surface startup toggles (widget/panel),
   low-quota alert threshold, refresh interval setting.
+- Complete low-quota alerts (ROADMAP §1): red tray icon while a provider is
+  below threshold, Windows toast + optional sound + on-screen overlay,
+  per-window (5h/weekly) and per-provider (Global/Custom/Off) thresholds,
+  next-reset warnings, exhausted/restored events, and credential-expiry
+  warnings (7 days, stamped at token store time). Edge-triggered: alerts
+  fire on transitions only, and stale/non-OK snapshots never alert.
 - Usage history sampling with 24h trend, last-7-days deltas, and history
   download (CSV).
 - Frameless themed windows (transparent background, themed 8px radius):

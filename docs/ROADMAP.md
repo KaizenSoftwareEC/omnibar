@@ -9,6 +9,13 @@
 **Decisión registrada:** como primera feature se eligió **Alertas completas**
 (pausada a pedido del autor hasta revisar este documento).
 
+> **Estado (2026-12-12):** §1 implementada (motor puro en `core`, persistencia
+> en `service`, canales Windows + overlay + UI en `gpui`); ver
+> `odd/tasks/alerts.md` y el CHANGELOG. El toast WinRT es best-effort: en
+> builds unpackaged sin acceso directo en el menú Inicio puede no mostrarse,
+> y el overlay en pantalla cubre ese caso. Pace predictivo y umbral de saldos
+> quedaron fuera por decisión del autor.
+
 ## Cómo leerlo
 
 - **Estado:** ✅ ya está · 🟡 parcial · ➕ no está · ⚠️ decisión de producto previa
@@ -17,18 +24,18 @@
 
 ---
 
-## 1. Alertas y notificaciones `[Ambos]` — primera elegida
+## 1. Alertas y notificaciones `[Ambos]` — primera elegida ✅ implementada (2026-12-12)
 
-- [ ] ➕ **Icono del tray en rojo** cuando un proveedor baja del umbral `[Kimi]` (S)
-- [ ] ➕ **Notificación del sistema (toast de Windows)** al bajar del umbral `[Kimi]` (M)
-- [ ] ➕ **Umbral por ventana** (sesión/semanal) y **por proveedor** (Global/Custom/Off) `[CodexBar]` (M)
-- [ ] ➕ **Aviso de reset próximo**: ventana 5h a <15 min de resetear `[Kimi]`; próximos resets en general `[CodexBar]` (S)
-- [ ] ➕ Eventos de sesión agotada / restaurada `[CodexBar]` (M)
-- [ ] ➕ Aviso de **credencial por vencer** (token OAuth próximo a expirar) `[CodexBar]` (S)
-- [ ] ➕ Toggle de sonido y de alerta en pantalla (overlay) `[CodexBar]` (M)
-- [ ] ➕ Umbral propio para saldos en dinero (ej. DeepSeek en CNY si se suma ese proveedor) `[Kimi]` (S)
-- [ ] 🟡 Hoy existe el ajuste `alert_threshold_percent` (default 20%): **no dispara nada todavía** — todo lo anterior se cablea sobre ese umbral.
-- [ ] ➕ Alertas predictivas de pace (cuando exista pace, ver §7) `[CodexBar]` (S)
+- [x] ✅ **Icono del tray en rojo** cuando un proveedor baja del umbral `[Kimi]` (S)
+- [x] ✅ **Notificación del sistema (toast de Windows)** al bajar del umbral `[Kimi]` (M) — best-effort en unpackaged, ver nota arriba
+- [x] ✅ **Umbral por ventana** (sesión/semanal) y **por proveedor** (Global/Custom/Off) `[CodexBar]` (M)
+- [x] ✅ **Aviso de reset próximo**: ventana 5h a <15 min de resetear `[Kimi]`; próximos resets en general `[CodexBar]` (S) — tick de 60 s independiente del intervalo de refresco
+- [x] ✅ Eventos de sesión agotada / restaurada `[CodexBar]` (M)
+- [x] ✅ Aviso de **credencial por vencer** (token OAuth próximo a expirar) `[CodexBar]` (S) — ventana de 7 días, una vez por expiración; requiere `expires_at_unix` estampado al guardar (las claves pegadas no tienen vencimiento)
+- [x] ✅ Toggle de sonido y de alerta en pantalla (overlay) `[CodexBar]` (M)
+- [ ] ➕ Umbral propio para saldos en dinero (ej. DeepSeek en CNY si se suma ese proveedor) `[Kimi]` (S) — fuera de §1 por decisión del autor (sin DeepSeek todavía)
+- [x] ✅ El ajuste `alert_threshold_percent` (default 20%) ahora **sí dispara**: motor edge-triggered en `core` (sin re-disparos por el mismo estado; snapshots stale o no-Ok nunca alertan)
+- [ ] ➕ Alertas predictivas de pace (cuando exista pace, ver §7) `[CodexBar]` (S) — fuera de §1 por decisión del autor (pace no existe todavía)
 
 ## 2. Actualizaciones y distribución `[Ambos]`
 
