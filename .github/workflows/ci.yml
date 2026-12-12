@@ -11,11 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Node
+      - name: Setup Node (locale parity script only)
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: npm
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -23,20 +22,11 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: rustfmt, clippy
 
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Frontend build (type-check + Vite)
-        run: npm run build
-
-      - name: Core tests (parsers, model, auth helpers)
+      - name: Core tests (parsers, model, auth helpers, history)
         run: cargo test -p omnibar-core
 
       - name: Locale parity (en/es keys)
-        run: npm run i18n:check
-
-      - name: Theme token contract
-        run: npm run themes:check
+        run: node scripts/check-locales.mjs
 
       - name: Format check
         run: cargo fmt --all -- --check
@@ -45,5 +35,5 @@ jobs:
       - name: Clippy (core)
         run: cargo clippy -p omnibar-core --all-targets -- -D warnings
 
-      - name: Check Tauri backend for Windows MSVC
-        run: cargo check -p omnibar --target x86_64-pc-windows-msvc
+      - name: Build GPUI shell for Windows MSVC
+        run: cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc

@@ -2,58 +2,74 @@
 
 ## Prerequisites
 
-- **Node.js 20+** and **Rust 1.77+** (`rustup`)
+- **Rust** with the MSVC toolchain (`rustup`)
 - **Windows** for the full desktop shell: Visual Studio Build Tools
-  (MSVC + Windows SDK) and the **WebView2 runtime** (preinstalled on
-  Windows 11; Evergreen bootloader on older systems)
-- Linux/macOS: frontend-only development works (`npm run dev`); the Tauri
-  shell targets Windows (cross-compile below for testing the exe)
+  (MSVC C++ build tools + Windows SDK — the SDK also provides `fxc.exe`
+  for GPUI's D3D11 shaders)
+- **Node.js 20+** only for the locale parity check script
+- Linux/macOS: core/service tests run headless; the GPUI shell targets
+  Windows (cross-compile below for testing the exe)
 
 ## Run in development
 
 ```powershell
-npm install
-cargo tauri dev        # desktop app with HMR frontend
+cargo run -p omnibar-gpui   # desktop app (Windows/MSVC)
 ```
 
-Browser-only: `npm run dev` then open the Vite URL. Outside the desktop app
-there is no demo data — panels show the honest empty state.
+The app lives in the system tray; click the tray icon or use the startup
+toggles in Settings → General to show the panel/widget. With nothing
+configured the panel shows the honest empty state.
 
 ## Checks (CI runs these; see CONTRIBUTING.md)
 
 ```powershell
 cargo test -p omnibar-core
-npm run i18n:check
-npm run themes:check
-npm run build
+node scripts/check-locales.mjs
 cargo fmt --all -- --check
 cargo clippy -p omnibar-core --all-targets -- -D warnings
+cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc
 ```
 
-## Build the Windows installer (.exe)
+## Build the portable package (.zip)
 
 ```powershell
-npm run build                                     # frontend → dist/
-cargo tauri build --target x86_64-pc-windows-msvc  # NSIS installer + portable exe
+.\scripts\build-windows.ps1
 ```
 
-Artifacts land in `target/x86_64-pc-windows-msvc/release/` (portable
-`omnibar.exe`) and `…/release/bundle/nsis/` (installer).
+Produces `target\package\OmniBar-GPUI\OmniBar-GPUI.exe` (portable,
+unzip-and-run) and `target\package\OmniBar-GPUI-windows.zip`. For an
+installer, compile `packaging\omnibar.iss` with Inno Setup (`ISCC.exe`)
+after running the script.
 
-### Cross-compile from Linux/WSL (Docker xwin)
+## Cross-compile from Linux/WSL (Docker xwin)
 
-The maintainer builds with a prepared Docker image (rust + clang/lld/
-llvm-rc + cargo-xwin):
+GPUI's D3D11 renderer embeds HLSL shaders compiled by **`fxc.exe`**
+(SM4.1 DXBC). DXC output is DXIL and **incompatible** — do not use it.
+Compile the 16 shaders once on Windows with the SDK's fxc:
+
+```powershell
+# on Windows, once:
+foreach ($m in "quad","opaque_quad","shadow","path_tile","underline","monochrome_sprite","subpixel_sprite","polychrome_sprite") {
+  & fxc.exe /nologo /T vs_4_1 /E "${m}_vertex"   /Fo "out\${m}_vs.cso" /O3 shaders.hlsl
+  & fxc.exe /nologo /T ps_4_1 /E "${m}_fragment" /Fo "out\${m}_ps.cso" /O3 shaders.hlsl
+}
+```
+
+(`shaders.hlsl` ships in the `gpui_renderer_d3d11` crate cache:
+`~/.cargo/registry/src/*/gpui_renderer_d3d11-*/src/shaders.hlsl`.)
+
+Then cross-compile with those `.cso` files:
 
 ```bash
-npm run build
-docker run --rm -v "$PWD:/work" -w /work omnibar-xwin:latest \
-  cargo xwin build --release --target x86_64-pc-windows-msvc
+docker run --rm -e GPUI_SHADERS_DIR=/work/target/gpui-shaders-fxc \
+  -v "$PWD:/work" -w /work omnibar-xwin:latest \
+  cargo xwin build --release -p omnibar-gpui --target x86_64-pc-windows-msvc
 ```
 
-Then copy `target/x86_64-pc-windows-msvc/release/omnibar.exe` to Windows
-(`stop the running app first — a running exe cannot be overwritten`).
+Copy `target/x86_64-pc-windows-msvc/release/omnibar-gpui.exe` to Windows
+(stop the running app first — a running exe cannot be overwritten). On a
+real Windows/MSVC machine none of this is needed: the GPUI build script
+runs `fxc.exe` itself, which is how CI builds it.
 
 > **Note:** builds are unsigned. Windows Smart App Control may block an
-> unsigned binary from some paths; the NSIS installer from CI releases is
-> the supported distribution route. See docs/releases.md.
+> unsigned binary from some paths. See docs/releases.md.

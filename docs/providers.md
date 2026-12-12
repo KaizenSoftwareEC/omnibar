@@ -37,7 +37,7 @@ in the panel and widget; connect them in Settings → Proveedores.
 ## Adding a provider (contributors)
 
 1. Add the parser + fixtures in `crates/omnibar-core` (pure, no network).
-2. Wire the fetch/refresh path in `src-tauri/src/main.rs`.
+2. Wire the fetch/refresh path in `crates/omnibar-service/src/lib.rs`.
 3. Add brand icon/colors in `src/components/providers/branding.ts` and credit
    the mark in NOTICE.md (see TRADEMARKS.md).
 4. Keep alphabetical order and `npm run i18n:check` green.

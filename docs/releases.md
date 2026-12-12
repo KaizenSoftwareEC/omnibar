@@ -2,19 +2,18 @@
 
 ## Cutting a release
 
-1. Bump the version in all three places (they must agree):
-   - `package.json` → `version`
-   - `src-tauri/tauri.conf.json` → `version`
-   - `src-tauri/src/main.rs` → the `OmniBar/x.y.z` user-agent string in
-     `auth_http_client()`
+1. Bump the version in **one** place: `Cargo.toml` →
+   `[workspace.package] version` (all crates inherit it; the
+   `OmniBar/x.y.z` user-agent in `omnibar-service` follows automatically).
 2. Move the `[Unreleased]` section of [CHANGELOG.md](../CHANGELOG.md) under
    the new version heading with today's date.
 3. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`
-4. `.github/workflows/release.yml` builds on `windows-latest` and publishes
-   a GitHub Release with:
-   - the NSIS installer (`…-setup.exe`) from the Tauri bundle
-   - the portable `omnibar.exe`
-   Release notes are generated from merged PRs (`--generate-notes`).
+4. `.github/workflows/release.yml` builds on `windows-latest` (MSVC + fxc
+   present) and publishes a GitHub Release with the portable zip
+   `OmniBar-<tag>-windows.zip`. Release notes are generated from merged
+   PRs (`--generate-notes`).
+   For a local installer instead: `.\scripts\build-windows.ps1`, then
+   compile `packaging\omnibar.iss` with Inno Setup (`ISCC.exe`).
 
 ## Signing (known gap)
 
@@ -26,9 +25,10 @@ Do not work around it by disabling user security features in instructions.
 
 ## Pre-release checklist
 
-- [ ] `cargo test -p omnibar-core`, `npm run i18n:check`,
-      `npm run themes:check`, `npm run build` green locally (CI also runs them)
-- [ ] `cargo tauri build` succeeds and the installer installs/uninstalls cleanly
+- [ ] `cargo test -p omnibar-core`, `node scripts/check-locales.mjs`,
+      `cargo fmt --all -- --check` green locally (CI also runs them)
+- [ ] `cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc`
+      succeeds (or `.\scripts\build-windows.ps1`)
 - [ ] Tray, panel, widget, and Settings smoke-tested on Windows
-- [ ] Fresh exe actually contains the new frontend (rebuild after frontend
-      changes — a stale exe is the classic "fix doesn't work" cause)
+- [ ] Fresh exe actually contains the new UI (rebuild after UI changes —
+      a stale exe is the classic "fix doesn't work" cause)

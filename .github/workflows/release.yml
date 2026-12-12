@@ -12,33 +12,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2"
+      - name: Build GPUI shell (release)
+        run: cargo build --release -p omnibar-gpui --target x86_64-pc-windows-msvc
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - name: Stage portable package
+        shell: pwsh
+        run: |
+          $stage = "target\package\OmniBar-GPUI"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "target\x86_64-pc-windows-msvc\release\omnibar-gpui.exe" "$stage\OmniBar-GPUI.exe" -Force
+          Copy-Item packaging\README.txt "$stage\README.txt" -Force
+          Copy-Item LICENSE "$stage\LICENSE.txt" -Force
+          Compress-Archive -Path $stage -DestinationPath "OmniBar-${{ github.ref_name }}-windows.zip" -Force
 
-      - name: Build NSIS installer
-        run: cargo tauri build --target x86_64-pc-windows-msvc
-
-      - name: Upload installer artifacts
+      - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
           name: omnibar-windows
-          path: |
-            target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-            target/x86_64-pc-windows-msvc/release/omnibar.exe
+          path: OmniBar-${{ github.ref_name }}-windows.zip
 
       - name: Publish GitHub Release
         shell: bash
@@ -48,5 +44,4 @@ jobs:
           gh release create "${{ github.ref_name }}" \
             --title "OmniBar ${{ github.ref_name }}" \
             --generate-notes \
-            target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe \
-            target/x86_64-pc-windows-msvc/release/omnibar.exe
+            "OmniBar-${{ github.ref_name }}-windows.zip"
