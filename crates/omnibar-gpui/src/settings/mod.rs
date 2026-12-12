@@ -378,7 +378,8 @@ impl SettingsView {
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let t = crate::themes::theme_tokens(&current_settings(&self.state).theme);
+        let theme_info = crate::themes::theme(&current_settings(&self.state).theme);
+        let t = theme_info.tokens;
         let needle = self.search.read(cx).text.trim().to_lowercase();
         let mut col = div()
             .w(px(190.0))
@@ -387,7 +388,13 @@ impl SettingsView {
             .flex_col()
             .gap_1()
             .p_3()
-            .bg(rgb(t.surface))
+            .bg({
+                let mut c = rgb(t.surface);
+                if theme_info.scene.is_some() {
+                    c.a = 0.85;
+                }
+                c
+            })
             .border_r_1()
             .border_color(rgb(SURFACE_EDGE))
             .child(div().child(self.search.clone()))
@@ -436,7 +443,8 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = crate::themes::theme_tokens(&current_settings(&self.state).theme);
+        let theme_info = crate::themes::theme(&current_settings(&self.state).theme);
+        let t = theme_info.tokens;
         let title_key = match self.section {
             Section::Providers => "settings.tabAccounts",
             Section::Appearance => "settings.tabAppearance",
@@ -464,13 +472,27 @@ impl Render for SettingsView {
                     .child(message.clone()),
             );
         }
-        div()
+        let mut root = div()
             .size_full()
             .flex()
-            .bg(rgb(t.bg))
-            .text_color(rgb(t.text))
-            .child(self.sidebar(cx))
-            .child(content)
+            .relative()
+            .bg(if theme_info.scene.is_some() {
+                gpui::transparent_black()
+            } else {
+                rgb(t.bg).into()
+            })
+            .text_color(rgb(t.text));
+        if theme_info.scene.is_some() {
+            root = root.child(crate::backdrop::backdrop_canvas(
+                "settings",
+                theme_info.clone(),
+                SharedString::from(crate::themes::resolve_font_family(
+                    &current_settings(&self.state).mono_font,
+                    true,
+                )),
+            ));
+        }
+        root.child(self.sidebar(cx)).child(content)
     }
 }
 
@@ -480,6 +502,23 @@ pub(crate) fn settings_entity(
 ) -> gpui::Entity<SettingsView> {
     let view = cx.new(|cx| SettingsView::new(shell.service.clone(), cx));
     let task_state = shell.service.clone();
-    view.update(cx, |_, cx| SettingsView::spawn_refresh(task_state, cx));
+    let anim_state = shell.service.clone();
+    view.update(cx, |_, cx| {
+        SettingsView::spawn_refresh(task_state, cx);
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(33))
+                .await;
+            let _ = this.update(cx, |_view, cx| {
+                if crate::themes::theme(&current_settings(&anim_state).theme)
+                    .scene
+                    .is_some()
+                {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    });
     view
 }

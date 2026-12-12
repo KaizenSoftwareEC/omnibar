@@ -6,10 +6,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod backdrop;
 mod charts;
 mod i18n;
 mod panel;
-mod scene;
 mod settings;
 mod shell;
 mod text_input;

@@ -62,7 +62,9 @@ impl WidgetView {
 
 impl Render for WidgetView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = crate::themes::theme_tokens(&current_settings(&self.shell.service).theme);
+        let theme_info = crate::themes::theme(&current_settings(&self.shell.service).theme);
+        let t = theme_info.tokens;
+        let scene_active = theme_info.scene.is_some();
         let configured = configured_panel_snapshots(&self.snapshots);
         let mut segments = div().flex().gap_2();
         let mut worst: Option<(String, String, f64)> = None;
@@ -167,18 +169,37 @@ impl Render for WidgetView {
             None => Vec::new(),
         };
 
-        div()
+        let mut root = div()
             .id(SharedString::from("widget-root"))
             .size_full()
             .flex()
             .flex_col()
+            .relative()
             .gap_1()
             .px_2()
             .py_1()
             .rounded(px(8.0))
             .overflow_hidden()
-            .bg(rgb(t.bg))
-            .border_1()
+            .bg(if scene_active {
+                gpui::transparent_black()
+            } else {
+                rgb(t.bg).into()
+            })
+            .font_family(SharedString::from(crate::themes::resolve_font_family(
+                &current_settings(&self.shell.service).font,
+                false,
+            )));
+        if scene_active {
+            root = root.child(crate::backdrop::backdrop_canvas(
+                "widget",
+                theme_info.clone(),
+                SharedString::from(crate::themes::resolve_font_family(
+                    &current_settings(&self.shell.service).mono_font,
+                    true,
+                )),
+            ));
+        }
+        root.border_1()
             .border_color(rgb(t.surface_edge))
             .text_color(rgb(t.text))
             .cursor_pointer()

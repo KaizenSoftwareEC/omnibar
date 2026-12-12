@@ -41,7 +41,6 @@ pub(crate) struct PanelView {
     shell: Arc<Shell>,
     pub(crate) lang: String,
     locales: Locales,
-    anim_phase: f32,
     detail: Option<ProviderId>,
     message: Option<String>,
 }
@@ -448,7 +447,6 @@ impl Render for PanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme_info = crate::themes::theme(&current_settings(&self.shell.service).theme);
         let t = theme_info.tokens;
-        let aurora_active = theme_info.scene.as_deref() == Some("aurora");
         let scene_active = theme_info.scene.is_some();
         let panel = configured_panel_snapshots(&self.snapshots);
 
@@ -494,15 +492,15 @@ impl Render for PanelView {
             .overflow_hidden()
             .border_1()
             .border_color(rgb(t.surface_edge));
-        if aurora_active {
-            root = root.child(crate::scene::aurora(
-                self.anim_phase,
-                &theme_info.sky,
-                t.accent,
-                t.accent_2,
+        if theme_info.scene.is_some() {
+            root = root.child(crate::backdrop::backdrop_canvas(
+                "panel",
+                theme_info.clone(),
+                SharedString::from(crate::themes::resolve_font_family(
+                    &current_settings(&self.shell.service).mono_font,
+                    true,
+                )),
             ));
-        } else if scene_active {
-            root = root.child(crate::scene::sky_gradient(&theme_info.sky, theme_info.veil));
         }
         root.child(
             div()
@@ -555,7 +553,6 @@ pub(crate) fn panel_entity(cx: &mut App, shell: &Arc<Shell>) -> gpui::Entity<Pan
         shell: shell.clone(),
         lang,
         locales: Locales::load(),
-        anim_phase: 0.0,
         detail: None,
         message: None,
     });
@@ -579,13 +576,11 @@ pub(crate) fn panel_entity(cx: &mut App, shell: &Arc<Shell>) -> gpui::Entity<Pan
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(33))
                 .await;
-            let _ = this.update(cx, |view, cx| {
+            let _ = this.update(cx, |_view, cx| {
                 if themes::theme(&current_settings(&anim_shell.service).theme)
                     .scene
-                    .as_deref()
-                    == Some("aurora")
+                    .is_some()
                 {
-                    view.anim_phase += 0.016;
                     cx.notify();
                 }
             });
