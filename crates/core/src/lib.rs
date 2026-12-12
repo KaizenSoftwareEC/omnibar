@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub mod alerts;
 pub mod auth;
 pub mod history;
 pub mod providers;
