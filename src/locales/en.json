@@ -88,7 +88,7 @@
     "loginClaude": "Use Login in Settings to sign in with Claude, or paste an OAuth token. OmniBar does not need the Claude Code CLI installed.",
     "loginCodex": "Use Login in Settings to sign in with Codex, or paste a Codex/ChatGPT OAuth token (or PAT). No Codex CLI required.",
     "loginKimi": "Use Login in Settings (device code) or paste a Kimi Code API key (sk-kimi-…).",
-    "loginAntigravity": "Import an Antigravity/Google access token in Settings (Antigravity has no public OAuth client to log in with directly).",
+    "loginAntigravity": "Use Login in Settings to sign in with Google (Antigravity), or paste an access token.",
     "sessionExpired": "Session expired — paste a fresh token in Settings.",
     "networkError": "Network error. Showing last known values if available.",
     "httpError": "Provider returned HTTP {{code}}.",

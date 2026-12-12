@@ -241,11 +241,9 @@ function SettingsContent(props: SettingsContentProps) {
               value={props.secrets[provider] ?? ""}
               onChange={(e) => props.onSecretChange(provider, e.target.value)}
             />
-            {provider !== "antigravity" && (
-              <Button variant="primary" onClick={() => props.onLogin(provider)}>
-                {t("auth.login")}
-              </Button>
-            )}
+            <Button variant="primary" onClick={() => props.onLogin(provider)}>
+              {t("auth.login")}
+            </Button>
             <Button onClick={() => props.onSaveSecret(provider)}>{t("settings.save")}</Button>
             <Button variant="ghost" onClick={() => props.onRemoveSecret(provider)}>
               {t("settings.remove")}
@@ -543,6 +541,9 @@ export default function App() {
         setLoginInfo({ provider, kind: "code", url });
       } else if (provider === "codex") {
         const url = await invoke<string>("start_codex_login");
+        setLoginInfo({ provider, kind: "waiting", url });
+      } else if (provider === "antigravity") {
+        const url = await invoke<string>("start_antigravity_login");
         setLoginInfo({ provider, kind: "waiting", url });
       }
     } catch {

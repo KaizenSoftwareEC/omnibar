@@ -88,7 +88,7 @@
     "loginClaude": "Usa Iniciar sesión en Configuración para entrar con Claude, o pega un token OAuth. OmniBar no necesita el CLI de Claude Code instalado.",
     "loginCodex": "Usa Iniciar sesión en Configuración para entrar con Codex, o pega un token OAuth de Codex/ChatGPT (o un PAT). No se necesita el CLI de Codex.",
     "loginKimi": "Usa Iniciar sesión en Configuración (código de dispositivo) o pega una clave API de Kimi Code (sk-kimi-…).",
-    "loginAntigravity": "Importa un token de acceso de Antigravity/Google en Configuración (Antigravity no tiene un cliente OAuth público para iniciar sesión directamente).",
+    "loginAntigravity": "Usa Iniciar sesión en Configuración para entrar con Google (Antigravity), o pega un token de acceso.",
     "sessionExpired": "La sesión expiró: pega un token nuevo en Configuración.",
     "networkError": "Error de red. Se muestran los últimos valores conocidos si están disponibles.",
     "httpError": "El proveedor devolvió HTTP {{code}}.",
