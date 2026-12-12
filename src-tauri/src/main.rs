@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use omnibar_core::history::{parse_history_lines, prune_old, upsert_sample, UsageSample};
 use omnibar_core::providers::{
     parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
 };
@@ -186,6 +187,55 @@ struct AppState {
     cache: Mutex<HashMap<ProviderId, ProviderSnapshot>>,
     settings: Mutex<AppSettings>,
     settings_path: Mutex<Option<PathBuf>>,
+    history: Mutex<Vec<UsageSample>>,
+    history_path: Mutex<Option<PathBuf>>,
+}
+
+/// Record one sanitized sample per window from a successful refresh.
+/// History is the data source for trend/daily charts (no CLI logs involved).
+fn record_samples(state: &AppState, snap: &ProviderSnapshot) {
+    const RETENTION_SECS: i64 = 30 * 86_400;
+    let now = now_unix();
+    let mut lines: Vec<String> = Vec::new();
+    {
+        let mut hist = match state.history.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        for w in &snap.windows {
+            let sample = UsageSample {
+                provider: snap.provider,
+                window_id: w.id.clone(),
+                window_label: w.label.clone(),
+                used_percent: w.used_percent,
+                sampled_at_unix: now,
+            };
+            if let Ok(line) = serde_json::to_string(&sample) {
+                lines.push(line);
+            }
+            upsert_sample(&mut hist, sample);
+        }
+        prune_old(&mut hist, now, RETENTION_SECS);
+    }
+    if lines.is_empty() {
+        return;
+    }
+    let path = state.history_path.lock().ok().and_then(|p| p.clone());
+    if let Some(path) = path {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut body = lines.join("\n");
+        body.push('\n');
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            use std::io::Write as _;
+            let _ = f.write_all(body.as_bytes());
+        }
+    }
 }
 
 fn current_settings(state: &AppState) -> AppSettings {
@@ -360,6 +410,7 @@ async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
                 if let Ok(mut cache) = state.cache.lock() {
                     cache.insert(provider, snap.clone());
                 }
+                record_samples(state, &snap);
                 out.push(snap);
             }
             Err(FetchError::AuthExpired) => {
@@ -468,6 +519,11 @@ fn update_settings(
 }
 
 #[tauri::command]
+fn get_history(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<UsageSample>, String> {
+    Ok(state.history.lock().map(|h| h.clone()).unwrap_or_default())
+}
+
+#[tauri::command]
 async fn get_snapshots(
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<Vec<ProviderSnapshot>, String> {
@@ -534,6 +590,8 @@ fn main() {
         cache: Mutex::new(HashMap::new()),
         settings: Mutex::new(AppSettings::default()),
         settings_path: Mutex::new(None),
+        history: Mutex::new(Vec::new()),
+        history_path: Mutex::new(None),
     });
 
     tauri::Builder::default()
@@ -555,6 +613,16 @@ fn main() {
                 }
                 if let Ok(mut slot) = state.settings.lock() {
                     *slot = AppSettings::load(&path);
+                }
+                // Load sampled usage history (trend/daily charts).
+                let history_path = dir.join("history.jsonl");
+                if let Ok(mut slot) = state.history_path.lock() {
+                    *slot = Some(history_path.clone());
+                }
+                if let Ok(mut slot) = state.history.lock() {
+                    let content = std::fs::read_to_string(&history_path).unwrap_or_default();
+                    *slot = parse_history_lines(&content);
+                    prune_old(&mut slot, now_unix(), 30 * 86_400);
                 }
             }
             let lang = current_settings(&state).language;
@@ -631,7 +699,8 @@ fn main() {
             delete_secret,
             get_settings,
             update_settings,
-            open_settings
+            open_settings,
+            get_history
         ])
         .run(tauri::generate_context!())
         .expect("error while running OmniBar");

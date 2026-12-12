@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub mod auth;
+pub mod history;
 pub mod providers;
 use std::fmt;
 use std::sync::Mutex;
