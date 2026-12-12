@@ -48,6 +48,12 @@ pub struct AppSettings {
     pub mono_font: String,
     pub refresh_interval_minutes: u64,
     pub alert_threshold_percent: f64,
+    /// Show the widget bar at startup (independent surface toggle).
+    #[serde(default)]
+    pub widget_on_startup: bool,
+    /// Show the panel at startup (independent surface toggle).
+    #[serde(default)]
+    pub panel_on_startup: bool,
 }
 
 impl Default for AppSettings {
@@ -59,6 +65,8 @@ impl Default for AppSettings {
             mono_font: "consolas".into(),
             refresh_interval_minutes: 5,
             alert_threshold_percent: 20.0,
+            widget_on_startup: false,
+            panel_on_startup: false,
         }
     }
 }
@@ -834,6 +842,8 @@ fn update_settings(
     mono_font: Option<String>,
     refresh_interval_minutes: Option<u64>,
     alert_threshold_percent: Option<f64>,
+    widget_on_startup: Option<bool>,
+    panel_on_startup: Option<bool>,
 ) -> Result<AppSettings, String> {
     let mut updated = current_settings(&state);
     let old_language = updated.language.clone();
@@ -857,6 +867,12 @@ fn update_settings(
     }
     if let Some(alert_threshold_percent) = alert_threshold_percent {
         updated.alert_threshold_percent = alert_threshold_percent;
+    }
+    if let Some(widget_on_startup) = widget_on_startup {
+        updated.widget_on_startup = widget_on_startup;
+    }
+    if let Some(panel_on_startup) = panel_on_startup {
+        updated.panel_on_startup = panel_on_startup;
     }
     let updated = updated.normalized();
 
@@ -1843,6 +1859,15 @@ fn main() {
                 .build(app)?;
             // The tray icon must outlive setup(): dropping the handle unregisters it.
             std::mem::forget(tray);
+
+            // Per-surface startup visibility (configured separately in Settings).
+            let startup = current_settings(&state);
+            if startup.widget_on_startup {
+                toggle_widget_window(app.handle());
+            }
+            if startup.panel_on_startup {
+                show_panel_positioned(app.handle(), None);
+            }
 
             // Periodic refresh: push sanitized snapshots to any open window.
             let handle = app.handle().clone();

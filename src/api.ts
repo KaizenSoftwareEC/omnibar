@@ -54,6 +54,8 @@ export interface AppSettings {
   mono_font: string;
   refresh_interval_minutes: number;
   alert_threshold_percent: number;
+  widget_on_startup: boolean;
+  panel_on_startup: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -63,6 +65,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mono_font: "consolas",
   refresh_interval_minutes: 5,
   alert_threshold_percent: 20,
+  widget_on_startup: false,
+  panel_on_startup: false,
 };
 
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -146,6 +150,8 @@ export async function updateSettingsRemote(partial: Partial<AppSettings>): Promi
     monoFont: partial.mono_font ?? null,
     refreshIntervalMinutes: partial.refresh_interval_minutes ?? null,
     alertThresholdPercent: partial.alert_threshold_percent ?? null,
+    widgetOnStartup: partial.widget_on_startup ?? null,
+    panelOnStartup: partial.panel_on_startup ?? null,
   });
 }
 

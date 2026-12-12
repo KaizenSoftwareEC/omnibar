@@ -503,6 +503,25 @@ function SettingsContent(props: SettingsContentProps) {
         />
       </div>
       <AutostartRow t={t} />
+      <h3 className="theme-cat-title">{t("settings.surfaces")}</h3>
+      <div className="secret-row">
+        <label>{t("settings.widgetOnStartup")}</label>
+        <Button
+          variant={props.settings.widget_on_startup ? "primary" : "ghost"}
+          onClick={() => props.onUpdate({ widget_on_startup: !props.settings.widget_on_startup })}
+        >
+          {props.settings.widget_on_startup ? t("settings.autostartOn") : t("settings.autostartOff")}
+        </Button>
+      </div>
+      <div className="secret-row">
+        <label>{t("settings.panelOnStartup")}</label>
+        <Button
+          variant={props.settings.panel_on_startup ? "primary" : "ghost"}
+          onClick={() => props.onUpdate({ panel_on_startup: !props.settings.panel_on_startup })}
+        >
+          {props.settings.panel_on_startup ? t("settings.autostartOn") : t("settings.autostartOff")}
+        </Button>
+      </div>
       <div className="secret-row">
         <span />
         <Button onClick={() => props.onApplyConfig()}>{t("settings.apply")}</Button>
@@ -531,6 +550,8 @@ function browserSettings(): AppSettings {
     theme: theme && isThemeId(theme) ? theme : DEFAULT_SETTINGS.theme,
     font: font?.trim() ? (font as string) : DEFAULT_SETTINGS.font,
     mono_font: monoFont?.trim() ? (monoFont as string) : DEFAULT_SETTINGS.mono_font,
+    widget_on_startup: localStorage.getItem("omnibar-widget-startup") === "1",
+    panel_on_startup: localStorage.getItem("omnibar-panel-startup") === "1",
   };
 }
 
@@ -586,6 +607,10 @@ export default function App() {
       localStorage.setItem("omnibar-theme", next.theme);
       if (partial.font) localStorage.setItem("omnibar-font", partial.font);
       if (partial.mono_font) localStorage.setItem("omnibar-mono-font", partial.mono_font);
+      if (partial.widget_on_startup !== undefined)
+        localStorage.setItem("omnibar-widget-startup", partial.widget_on_startup ? "1" : "0");
+      if (partial.panel_on_startup !== undefined)
+        localStorage.setItem("omnibar-panel-startup", partial.panel_on_startup ? "1" : "0");
       applySettings(next);
     },
     [applySettings, settings, t],
@@ -1001,7 +1026,7 @@ export default function App() {
     return (
       <main className="app">
         <AnimatedBackground themeDef={animatedDef} colors={animatedColors} />
-        <WindowTitleBar title={t("settings.title")} />
+        <WindowTitleBar title={t("app.title")} />
         <SettingsContent {...settingsProps} />
       </main>
     );
@@ -1012,7 +1037,7 @@ export default function App() {
     return (
       <main className="app">
         <AnimatedBackground themeDef={animatedDef} colors={animatedColors} />
-        <WindowTitleBar title={t("settings.title")} />
+        <WindowTitleBar title={t("app.title")} />
         <header className="app-head">
           <Button onClick={() => setSettingsOpen(false)}>‹ {t("nav.back")}</Button>
         </header>

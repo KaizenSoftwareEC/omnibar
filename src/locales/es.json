@@ -107,7 +107,10 @@
     "methodAntigravity": "Inicia sesión con Google en tu navegador, sin instalar nada.",
     "methodClaude": "Inicia sesión con Claude en tu navegador, o pega tu clave de acceso.",
     "methodCodex": "Inicia sesión con Codex en tu navegador, o pega tu clave de acceso.",
-    "methodKimi": "Inicia sesión con un código de confirmación, sin instalar nada. También puedes pegar tu clave de Kimi."
+    "methodKimi": "Inicia sesión con un código de confirmación, sin instalar nada. También puedes pegar tu clave de Kimi.",
+    "surfaces": "Superficies e inicio",
+    "widgetOnStartup": "Mostrar la barrita al abrir la app",
+    "panelOnStartup": "Mostrar el panel al abrir la app"
   },
   "detail": {
     "loginClaude": "Toca Iniciar sesión en Ajustes para entrar con Claude, sin instalar nada más. También puedes pegar tu clave de acceso.",
