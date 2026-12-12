@@ -1,0 +1,312 @@
+//! Snapshot pipeline: fetch each configured provider, refresh on
+//! auth rejection, fall back to last-known-good, sample history.
+
+use crate::http::{refresh_provider, retry_after_secs, store_tokens};
+use crate::state::{record_samples, AppState};
+use omnibar_core::auth::parse_stored_secret;
+use omnibar_core::providers::{
+    parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
+};
+use omnibar_core::{sort_snapshots, ProviderId, ProviderSnapshot, SecretStore, SnapshotStatus};
+use serde_json::Value;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub(crate) fn empty_snapshot(
+    provider: ProviderId,
+    status: SnapshotStatus,
+    detail: &str,
+) -> ProviderSnapshot {
+    ProviderSnapshot {
+        provider,
+        plan: None,
+        windows: Vec::new(),
+        balances: Vec::new(),
+        status,
+        fetched_at_unix: now_unix(),
+        stale: false,
+        detail: Some(detail.to_string()),
+        detail_value: None,
+    }
+}
+
+/// Returns an i18n key (renderer translates it via src/locales/*.json).
+pub(crate) fn login_hint(provider: ProviderId) -> &'static str {
+    match provider {
+        ProviderId::Claude => "detail.loginClaude",
+        ProviderId::Codex => "detail.loginCodex",
+        ProviderId::Kimi => "detail.loginKimi",
+        ProviderId::Antigravity => "detail.loginAntigravity",
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum FetchError {
+    AuthExpired,
+    RateLimited(Option<u64>),
+    /// (i18n key, optional interpolation value) — never token/response body.
+    Unavailable(&'static str, Option<i64>),
+}
+
+pub(crate) async fn fetch_live(
+    client: &reqwest::Client,
+    provider: ProviderId,
+    token: &str,
+) -> Result<ProviderSnapshot, FetchError> {
+    let now = now_unix();
+    let (status_code, retry_after, body): (u16, Option<u64>, Value) = match provider {
+        ProviderId::Claude => {
+            let resp = client
+                .get("https://api.anthropic.com/api/oauth/usage")
+                .bearer_auth(token)
+                .header("anthropic-beta", "oauth-2025-04-20")
+                .header("user-agent", "claude-cli/2.1.323 (external, cli)")
+                .send()
+                .await
+                .map_err(|_| FetchError::Unavailable("detail.networkError", None))?;
+            let sc = resp.status().as_u16();
+            let ra = retry_after_secs(&resp);
+            let body = resp.json::<Value>().await.unwrap_or(Value::Null);
+            (sc, ra, body)
+        }
+        ProviderId::Codex => {
+            let resp = client
+                .get("https://chatgpt.com/backend-api/wham/usage")
+                .bearer_auth(token)
+                .header("user-agent", "CodexBar")
+                .send()
+                .await
+                .map_err(|_| FetchError::Unavailable("detail.networkError", None))?;
+            let sc = resp.status().as_u16();
+            let ra = retry_after_secs(&resp);
+            let body = resp.json::<Value>().await.unwrap_or(Value::Null);
+            (sc, ra, body)
+        }
+        ProviderId::Kimi => {
+            let resp = client
+                .get("https://api.kimi.com/coding/v1/usages")
+                .bearer_auth(token)
+                .send()
+                .await
+                .map_err(|_| FetchError::Unavailable("detail.networkError", None))?;
+            let sc = resp.status().as_u16();
+            let ra = retry_after_secs(&resp);
+            let body = resp.json::<Value>().await.unwrap_or(Value::Null);
+            (sc, ra, body)
+        }
+        ProviderId::Antigravity => {
+            // daily- host is REQUIRED: the unprefixed host returns dummy fractions.
+            let resp = client
+                .post(
+                    "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
+                )
+                .bearer_auth(token)
+                .header("user-agent", "antigravity/cli/1.5.28")
+                .json(&serde_json::json!({}))
+                .send()
+                .await
+                .map_err(|_| FetchError::Unavailable("detail.networkError", None))?;
+            let sc = resp.status().as_u16();
+            let ra = retry_after_secs(&resp);
+            let body = resp.json::<Value>().await.unwrap_or(Value::Null);
+            (sc, ra, body)
+        }
+    };
+
+    match status_code {
+        200..=299 => {}
+        401 | 403 => return Err(FetchError::AuthExpired),
+        429 => return Err(FetchError::RateLimited(retry_after)),
+        other => {
+            return Err(FetchError::Unavailable(
+                "detail.httpError",
+                Some(other as i64),
+            ))
+        }
+    }
+    if body.is_null() {
+        return Err(FetchError::Unavailable("detail.invalidResponse", None));
+    }
+
+    let parsed = match provider {
+        ProviderId::Claude => parse_claude_usage(&body, None, now),
+        ProviderId::Codex => parse_codex_usage(&body, now),
+        ProviderId::Kimi => parse_kimi_usage(&body, now),
+        ProviderId::Antigravity => parse_antigravity_quota(&body, None, now),
+    };
+    let mut snap = parsed.map_err(|_| FetchError::Unavailable("detail.invalidResponse", None))?;
+    if provider == ProviderId::Antigravity {
+        // Best-effort plan label from loadCodeAssist (quota already parsed).
+        if let Ok(plan) = fetch_antigravity_plan(client, token).await {
+            if !plan.is_empty() {
+                snap.plan = Some(plan);
+            }
+        }
+    }
+    Ok(snap)
+}
+
+/// Google AI plan/tier label via loadCodeAssist (best-effort, never fatal).
+pub(crate) async fn fetch_antigravity_plan(
+    client: &reqwest::Client,
+    token: &str,
+) -> Result<String, String> {
+    let resp = client
+        .post("https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")
+        .bearer_auth(token)
+        .header("user-agent", "antigravity/cli/1.5.28")
+        .json(&serde_json::json!({ "metadata": { "ideType": "ANTIGRAVITY" } }))
+        .send()
+        .await
+        .map_err(|_| "network error".to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("loadCodeAssist HTTP {}", resp.status().as_u16()));
+    }
+    let body = resp.json::<Value>().await.map_err(|e| e.to_string())?;
+    for key in ["currentTier", "paidTier"] {
+        if let Some(tier) = body.get(key) {
+            if let Some(name) = tier
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return Ok(name.to_string());
+            }
+            if let Some(id) = tier
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return Ok(id.to_string());
+            }
+        }
+    }
+    Ok(String::new())
+}
+
+pub(crate) fn snapshot_from_error(
+    state: &AppState,
+    provider: ProviderId,
+    err: FetchError,
+) -> ProviderSnapshot {
+    match err {
+        FetchError::AuthExpired => empty_snapshot(
+            provider,
+            SnapshotStatus::AuthExpired,
+            "detail.sessionExpired",
+        ),
+        FetchError::RateLimited(secs) => {
+            let mut snap = state
+                .cache
+                .lock()
+                .ok()
+                .and_then(|c| c.get(&provider).cloned())
+                .unwrap_or_else(|| {
+                    empty_snapshot(
+                        provider,
+                        SnapshotStatus::Unavailable,
+                        "detail.rateLimitedFallback",
+                    )
+                });
+            snap.status = SnapshotStatus::RateLimited {
+                retry_after_secs: secs,
+            };
+            snap.stale = true;
+            snap
+        }
+        FetchError::Unavailable(key, value) => {
+            let mut snap = state
+                .cache
+                .lock()
+                .ok()
+                .and_then(|c| c.get(&provider).cloned())
+                .unwrap_or_else(|| empty_snapshot(provider, SnapshotStatus::Unavailable, key));
+            snap.stale = true;
+            snap.detail = Some(key.to_string());
+            snap.detail_value = value;
+            snap
+        }
+    }
+}
+
+pub(crate) fn accept_snapshot(state: &AppState, snap: ProviderSnapshot) -> ProviderSnapshot {
+    if let Ok(mut cache) = state.cache.lock() {
+        cache.insert(snap.provider, snap.clone());
+    }
+    record_samples(state, &snap);
+    snap
+}
+
+/// One provider's snapshot: live fetch, one refresh-token retry on 401/403,
+/// then last-known-good stale data on transient failures.
+pub(crate) async fn resolve_snapshot(
+    state: &AppState,
+    client: &reqwest::Client,
+    provider: ProviderId,
+    stored: &omnibar_core::auth::StoredCredential,
+) -> ProviderSnapshot {
+    match fetch_live(client, provider, &stored.access_token).await {
+        Ok(snap) => accept_snapshot(state, snap),
+        Err(FetchError::AuthExpired) => {
+            if let Some(refresh) = stored.refresh_token.clone() {
+                if let Ok(tokens) = refresh_provider(provider, &refresh).await {
+                    let _ = store_tokens(state, provider, &tokens);
+                    return match fetch_live(client, provider, &tokens.access_token).await {
+                        Ok(snap) => accept_snapshot(state, snap),
+                        Err(e) => snapshot_from_error(state, provider, e),
+                    };
+                }
+            }
+            snapshot_from_error(state, provider, FetchError::AuthExpired)
+        }
+        Err(e) => snapshot_from_error(state, provider, e),
+    }
+}
+
+pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .unwrap_or_default();
+    let mut out = Vec::with_capacity(4);
+
+    for provider in ProviderId::all_ordered() {
+        let secret = state
+            .store
+            .get(provider, "default")
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty());
+
+        let Some(secret) = secret else {
+            out.push(empty_snapshot(
+                provider,
+                SnapshotStatus::AuthRequired,
+                login_hint(provider),
+            ));
+            continue;
+        };
+
+        let stored = parse_stored_secret(&secret);
+        let snap = resolve_snapshot(state, &client, provider, &stored).await;
+        out.push(snap);
+    }
+    sort_snapshots(&mut out); // alphabetical: Antigravity, Claude, Codex, Kimi (S1)
+    out
+}
+
+pub(crate) fn parse_provider(s: &str) -> Result<ProviderId, String> {
+    match s.to_ascii_lowercase().as_str() {
+        "antigravity" => Ok(ProviderId::Antigravity),
+        "claude" => Ok(ProviderId::Claude),
+        "codex" => Ok(ProviderId::Codex),
+        "kimi" => Ok(ProviderId::Kimi),
+        other => Err(format!("unknown provider: {other}")),
+    }
+}
