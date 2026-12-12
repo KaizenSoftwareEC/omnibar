@@ -7,6 +7,19 @@ body {
   background: var(--bg);
 }
 
+/* Minimal themed scrollbars everywhere (menus, pages, charts). */
+* { scrollbar-width: thin; scrollbar-color: var(--surface-edge) transparent; }
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-thumb { background: var(--surface-edge); border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-corner { background: transparent; }
+
+/* Header menus must render ABOVE the cards below them (stacking fix).
+   Element-qualified selectors beat the later `.app > :not(...)` z-index:1. */
+main.app > .window-titlebar { z-index: 30; }
+main.app > header.app-head { z-index: 20; }
+
 .app { position: relative; min-height: 100%; padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; overflow-x: hidden; }
 
 .app-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
