@@ -45,6 +45,10 @@ theme tokens. Adding a theme = one `[data-theme="…"]` token block in
   arrow keys. **Settings** (accounts, language, theme, refresh interval,
   alert threshold, auto-start) live in their own window — tray menu →
   *Settings* or the gear button in the panel.
+- **Official provider marks**: each provider shows its standard SVG logo in
+  its brand color (Anthropic clay `#D97757`, OpenAI green `#10A37F`, Kimi
+  blue `#027AFF`, Antigravity blue `#3186FF`), centralized in
+  `src/components/providers/branding.ts` (sources in [NOTICE.md](NOTICE.md)).
 - **Local history charts** (no CLI logs involved): every successful refresh
   records sanitized samples to `history.jsonl` (30-day retention). Each
   provider page shows a 24h dual-line trend (hover/keyboard inspection,
