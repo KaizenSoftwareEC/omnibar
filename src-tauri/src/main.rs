@@ -1079,7 +1079,7 @@ fn show_panel_positioned(
 /// Spawn the widget bar in the corner above the taskbar (bottom-right of the
 /// work area), like a tray accessory. Manual drags afterwards are respected
 /// until it is hidden and shown again.
-fn toggle_widget(app: &tauri::AppHandle) {
+fn toggle_widget_window(app: &tauri::AppHandle) {
     use tauri::Manager;
     let Some(window) = app.get_webview_window("widget") else {
         return;
@@ -1097,6 +1097,12 @@ fn toggle_widget(app: &tauri::AppHandle) {
         .map(|m| taskbar_corner_spawn(&m, vw, vh))
         .unwrap_or((1920 - vw, 1040 - vh));
     set_visible_position(&window, x, y);
+}
+
+/// Toggle the widget bar (titlebar widget button).
+#[tauri::command]
+fn toggle_widget(app: tauri::AppHandle) {
+    toggle_widget_window(&app);
 }
 
 /// Open the standalone Settings window (same navigation as reference apps).
@@ -1663,7 +1669,7 @@ fn main() {
                         show_panel_positioned(app, None);
                     }
                     "settings" => show_window(app, "settings"),
-                    "widget" => toggle_widget(app),
+                    "widget" => toggle_widget_window(app),
                     "autostart" => {
                         use tauri_plugin_autostart::ManagerExt as _;
                         let m = app.autolaunch();
@@ -1762,7 +1768,8 @@ fn main() {
             start_antigravity_login,
             start_kimi_login,
             auth_login_status,
-            cancel_login
+            cancel_login,
+            toggle_widget
         ])
         .run(tauri::generate_context!())
         .expect("error while running OmniBar");

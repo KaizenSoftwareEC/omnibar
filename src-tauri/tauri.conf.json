@@ -22,8 +22,8 @@
         "resizable": true,
         "decorations": false,
         "skipTaskbar": true,
-        "minimizable": false,
-        "maximizable": false,
+        "minimizable": true,
+        "maximizable": true,
         "closable": false
       },
       {

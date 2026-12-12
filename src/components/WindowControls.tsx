@@ -1,20 +1,52 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isTauri } from "../api";
 import { Button } from "./ui/Button";
 
+function TitleIcon({ d, extra }: { d: string; extra?: ReactNode }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+      {extra}
+    </svg>
+  );
+}
+
+const RefreshIcon = () => (
+  <TitleIcon d="M20 12a8 8 0 1 1-2.34-5.66M20 3v5h-5" />
+);
+const WidgetIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+    <rect x="3" y="9" width="18" height="6" rx="2" />
+  </svg>
+);
+const GearIcon = () => (
+  <TitleIcon
+    d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"
+    extra={<circle cx="12" cy="12" r="3.2" />}
+  />
+);
+
 /**
- * Custom themed titlebar for frameless windows (decorations:false).
- * The bar itself is the drag region; buttons use the Tauri window API.
- * Close hides the window (tray app keeps running; use tray Quit to exit).
+ * Custom themed titlebar for frameless windows (decorations:false), styled
+ * after Gentle Shell's chrome: title left, quick-action icon buttons, then
+ * minimize/maximize/close at the far right. The bar drags the window
+ * (double-click toggles maximize). Close hides (tray app keeps running).
  * Renders nothing outside the desktop app (no fake window chrome in browser).
  */
 export function WindowTitleBar({
   title,
   variant = "full",
+  onRefresh,
+  onToggleWidget,
+  onSettings,
 }: {
   title: string;
   /** "closeOnly": floating bar/panel chrome — no minimize/maximize at all. */
   variant?: "full" | "closeOnly";
+  onRefresh?: () => void;
+  onToggleWidget?: () => void;
+  onSettings?: () => void;
 }) {
   const { t } = useTranslation();
   if (!isTauri) return null;
@@ -51,6 +83,25 @@ export function WindowTitleBar({
       }}
     >
       <span className="window-title">{title}</span>
+      {(onRefresh || onToggleWidget || onSettings) && (
+        <div className="tb-actions">
+          {onRefresh && (
+            <Button className="tb-btn" aria-label={t("app.refresh")} title={t("app.refresh")} onClick={onRefresh}>
+              <RefreshIcon />
+            </Button>
+          )}
+          {onToggleWidget && (
+            <Button className="tb-btn" aria-label={t("settings.widgetToggle")} title={t("settings.widgetToggle")} onClick={onToggleWidget}>
+              <WidgetIcon />
+            </Button>
+          )}
+          {onSettings && (
+            <Button className="tb-btn" aria-label={t("nav.settings")} title={t("nav.settings")} onClick={onSettings}>
+              <GearIcon />
+            </Button>
+          )}
+        </div>
+      )}
       <div className="win-controls">
         {variant === "full" && (
           <>
@@ -62,7 +113,7 @@ export function WindowTitleBar({
             </Button>
           </>
         )}
-        <Button className="win-btn" aria-label={t("win.close")} onClick={() => void act("close")}>
+        <Button className="win-btn close" aria-label={t("win.close")} onClick={() => void act("close")}>
           ✕
         </Button>
       </div>
