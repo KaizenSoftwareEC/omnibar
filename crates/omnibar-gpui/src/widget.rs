@@ -12,16 +12,8 @@ use gpui::{
     Styled, Window, WindowControlArea,
 };
 use omnibar_core::{configured_panel_snapshots, ProviderId, ProviderSnapshot};
-use omnibar_service::{compute_snapshots, AppState};
+use omnibar_service::{compute_snapshots, current_settings, AppState};
 use std::sync::Arc;
-
-const BG: u32 = 0x06080f;
-const SURFACE_EDGE: u32 = 0x313342;
-const TEXT: u32 = 0xf3f6f9;
-const TEXT_DIM: u32 = 0x5c6170;
-const ACCENT: u32 = 0x7fb4ca;
-const CRITICAL: u32 = 0xcb7c94;
-const BAR_TRACK: u32 = 0x161d2e;
 
 fn provider_code(id: ProviderId) -> &'static str {
     match id {
@@ -70,6 +62,7 @@ impl WidgetView {
 
 impl Render for WidgetView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = crate::themes::theme_tokens(&current_settings(&self.shell.service).theme);
         let configured = configured_panel_snapshots(&self.snapshots);
         let mut segments = div().flex().gap_2();
         let mut worst: Option<(String, String, f64)> = None;
@@ -96,7 +89,11 @@ impl Render for WidgetView {
                     ));
                 }
             }
-            let fill = if remaining < 20.0 { CRITICAL } else { ACCENT };
+            let fill = if remaining < 20.0 {
+                t.critical
+            } else {
+                t.accent
+            };
             segments = segments.child(
                 div()
                     .w(px(52.0))
@@ -106,7 +103,7 @@ impl Render for WidgetView {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(t.text))
                             .child(provider_code(snap.provider).to_string()),
                     )
                     .child(
@@ -114,7 +111,7 @@ impl Render for WidgetView {
                             .w(px(44.0))
                             .h(px(6.0))
                             .rounded_full()
-                            .bg(rgb(BAR_TRACK))
+                            .bg(rgb(t.bar_track))
                             .child(
                                 div()
                                     .h_full()
@@ -123,7 +120,7 @@ impl Render for WidgetView {
                                     .bg(rgb(fill)),
                             ),
                     )
-                    .child(div().text_xs().text_color(rgb(TEXT_DIM)).child({
+                    .child(div().text_xs().text_color(rgb(t.text_dim)).child({
                         let _ = label;
                         format!("{remaining:.0}%")
                     })),
@@ -133,7 +130,7 @@ impl Render for WidgetView {
             segments = segments.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(TEXT_DIM))
+                    .text_color(rgb(t.text_dim))
                     .child(self.locales.t(&self.lang, "app.title")),
             );
         }
@@ -152,10 +149,10 @@ impl Render for WidgetView {
             .py_1()
             .rounded(px(8.0))
             .overflow_hidden()
-            .bg(rgb(BG))
+            .bg(rgb(t.bg))
             .border_1()
-            .border_color(rgb(SURFACE_EDGE))
-            .text_color(rgb(TEXT))
+            .border_color(rgb(t.surface_edge))
+            .text_color(rgb(t.text))
             .cursor_pointer()
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(
@@ -186,6 +183,11 @@ impl Render for WidgetView {
                 crate::toggle_panel(cx, &this.shell, None);
             }))
             .child(segments)
-            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child(worst_line))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.text_dim))
+                    .child(worst_line),
+            )
     }
 }

@@ -10,8 +10,10 @@
 
 mod autostart;
 mod i18n;
+mod scene;
 mod settings;
 mod text_input;
+mod themes;
 mod tray;
 mod widget;
 
@@ -203,8 +205,10 @@ fn panel_entity(cx: &mut App, shell: &Arc<Shell>) -> gpui::Entity<PanelView> {
         shell: shell.clone(),
         lang,
         locales: Locales::load(),
+        anim_phase: 0.0,
     });
     let task_state = shell.service.clone();
+    let anim_shell = shell.clone();
     view.update(cx, |_, cx| {
         cx.spawn(async move |this, cx| {
             let snaps = cx
@@ -214,6 +218,24 @@ fn panel_entity(cx: &mut App, shell: &Arc<Shell>) -> gpui::Entity<PanelView> {
             let _ = this.update(cx, |view, cx| {
                 view.snapshots = snaps;
                 cx.notify();
+            });
+        })
+        .detach();
+        // Animation tick for painted scenes (aurora): no-op cost when the
+        // active theme has no animated scene (checked per tick, cheap).
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(33))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if themes::theme(&current_settings(&anim_shell.service).theme)
+                    .scene
+                    .as_deref()
+                    == Some("aurora")
+                {
+                    view.anim_phase += 0.016;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -468,20 +490,6 @@ pub(crate) fn refresh_now(cx: &mut App, shell: &Arc<Shell>) {
         .detach();
 }
 
-/// Gentle theme tokens (`src/themes.css` `[data-theme="gentle"]`) as RGB.
-/// T11 replaces this struct with the full 47-theme token registry.
-struct Gentle;
-impl Gentle {
-    const BG: u32 = 0x06080f;
-    const SURFACE: u32 = 0x0d0f14;
-    const SURFACE_EDGE: u32 = 0x313342;
-    const TEXT: u32 = 0xf3f6f9;
-    const TEXT_DIM: u32 = 0x5c6170;
-    const ACCENT: u32 = 0x7fb4ca;
-    const CRITICAL: u32 = 0xcb7c94;
-    const BAR_TRACK: u32 = 0x161d2e;
-}
-
 /// Panel inner width: 320px window − content padding − card padding.
 const BAR_TRACK_PX: f32 = 320.0 - 24.0 - 24.0;
 
@@ -492,23 +500,21 @@ struct PanelView {
     shell: Arc<Shell>,
     lang: String,
     locales: Locales,
+    anim_phase: f32,
 }
 
 impl PanelView {
     fn card(&self, snap: &ProviderSnapshot) -> impl IntoElement {
+        let t = crate::themes::theme_tokens(&current_settings(&self.shell.service).theme);
         let critical = snap.is_critical(CRITICAL_REMAINING_PERCENT);
         let mut card = div()
             .flex()
             .flex_col()
             .gap_2()
             .p_3()
-            .bg(rgb(Gentle::SURFACE))
+            .bg(rgb(t.surface))
             .border_1()
-            .border_color(rgb(if critical {
-                Gentle::CRITICAL
-            } else {
-                Gentle::SURFACE_EDGE
-            }))
+            .border_color(rgb(if critical { t.critical } else { t.surface_edge }))
             .rounded_md()
             .child(
                 div()
@@ -522,7 +528,7 @@ impl PanelView {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(Gentle::TEXT_DIM))
+                            .text_color(rgb(t.text_dim))
                             .child(snap.plan.clone().unwrap_or_default()),
                     ),
             );
@@ -530,9 +536,9 @@ impl PanelView {
         for window in &snap.windows {
             let remaining = window.remaining_percent();
             let fill = if remaining < CRITICAL_REMAINING_PERCENT {
-                Gentle::CRITICAL
+                t.critical
             } else {
-                Gentle::ACCENT
+                t.accent
             };
             card = card.child(
                 div()
@@ -552,7 +558,7 @@ impl PanelView {
                             .w(px(BAR_TRACK_PX))
                             .h(px(12.0))
                             .rounded_full()
-                            .bg(rgb(Gentle::BAR_TRACK))
+                            .bg(rgb(t.bar_track))
                             .child(
                                 div()
                                     .h_full()
@@ -565,15 +571,10 @@ impl PanelView {
         }
 
         for balance in &snap.balances {
-            card = card.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(Gentle::TEXT_DIM))
-                    .child(format!(
-                        "{}: {} {}",
-                        balance.label, balance.amount, balance.currency
-                    )),
-            );
+            card = card.child(div().text_sm().text_color(rgb(t.text_dim)).child(format!(
+                "{}: {} {}",
+                balance.label, balance.amount, balance.currency
+            )));
         }
 
         // `detail` may carry an i18n key (translated via the shared
@@ -585,12 +586,7 @@ impl PanelView {
                 } else {
                     detail.clone()
                 };
-                card = card.child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(Gentle::TEXT_DIM))
-                        .child(text),
-                );
+                card = card.child(div().text_sm().text_color(rgb(t.text_dim)).child(text));
             }
         }
         card
@@ -599,6 +595,9 @@ impl PanelView {
 
 impl Render for PanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme_info = crate::themes::theme(&current_settings(&self.shell.service).theme);
+        let t = theme_info.tokens;
+        let aurora_active = theme_info.scene.as_deref() == Some("aurora");
         let panel = configured_panel_snapshots(&self.snapshots);
 
         let mut content = div().flex().flex_col().gap_3().p_3();
@@ -607,7 +606,7 @@ impl Render for PanelView {
             content = content.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(Gentle::TEXT_DIM))
+                    .text_color(rgb(t.text_dim))
                     .child(self.locales.t(&self.lang, "app.empty")),
             );
         } else {
@@ -616,49 +615,62 @@ impl Render for PanelView {
             }
         }
 
-        div()
+        let mut root = div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(Gentle::BG))
-            .text_color(rgb(Gentle::TEXT))
+            .relative()
+            .bg(if aurora_active {
+                gpui::transparent_black()
+            } else {
+                rgb(t.bg).into()
+            })
+            .text_color(rgb(t.text))
             .rounded(px(8.0))
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(Gentle::SURFACE_EDGE))
-            .child(
-                div()
-                    .h(px(36.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(rgb(Gentle::SURFACE_EDGE))
-                    .child(
-                        div()
-                            .text_sm()
-                            .child(self.locales.t(&self.lang, "app.title")),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from("open-settings"))
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(Gentle::SURFACE_EDGE)))
-                            .on_click(cx.listener(|this, _event, _window, cx| {
-                                open_settings_window(cx, &this.shell);
-                            }))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .child(self.locales.t(&self.lang, "settings.title")),
-                            ),
-                    ),
-            )
-            .child(content)
+            .border_color(rgb(t.surface_edge));
+        if aurora_active {
+            root = root.child(crate::scene::aurora(
+                self.anim_phase,
+                &theme_info.sky,
+                t.accent,
+                t.accent_2,
+            ));
+        }
+        root.child(
+            div()
+                .h(px(36.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_3()
+                .border_b_1()
+                .border_color(rgb(t.surface_edge))
+                .child(
+                    div()
+                        .text_sm()
+                        .child(self.locales.t(&self.lang, "app.title")),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from("open-settings"))
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(t.surface_edge)))
+                        .on_click(cx.listener(|this, _event, _window, cx| {
+                            open_settings_window(cx, &this.shell);
+                        }))
+                        .child(
+                            div()
+                                .text_sm()
+                                .child(self.locales.t(&self.lang, "settings.title")),
+                        ),
+                ),
+        )
+        .child(content)
     }
 }
 

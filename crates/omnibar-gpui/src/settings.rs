@@ -403,6 +403,7 @@ impl SettingsView {
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let t = crate::themes::theme_tokens(&current_settings(&self.state).theme);
         let needle = self.search.read(cx).text.trim().to_lowercase();
         let mut col = div()
             .w(px(190.0))
@@ -411,14 +412,14 @@ impl SettingsView {
             .flex_col()
             .gap_1()
             .p_3()
-            .bg(rgb(SURFACE))
+            .bg(rgb(t.surface))
             .border_r_1()
             .border_color(rgb(SURFACE_EDGE))
             .child(div().child(self.search.clone()))
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(TEXT_DIM))
+                    .text_color(rgb(t.text_dim))
                     .pt_2()
                     .child(self.t("settings.categories")),
             );
@@ -449,7 +450,7 @@ impl SettingsView {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(if active { BG } else { TEXT }))
+                            .text_color(rgb(if active { t.bg } else { t.text }))
                             .child(label),
                     ),
             );
@@ -627,22 +628,51 @@ impl SettingsView {
         pane
     }
 
-    fn theme_button(
+    fn preview_card(
         &self,
         cx: &mut Context<Self>,
         id: &'static str,
         label: String,
         active: bool,
     ) -> Stateful<Div> {
-        btn(cx, format!("theme-{id}"), label, active, move |this, cx| {
-            this.apply(
-                SettingsPatch {
-                    theme: Some(id.to_string()),
-                    ..Default::default()
-                },
-                cx,
+        let t = crate::themes::theme_tokens(id);
+        div()
+            .id(SharedString::from(format!("theme-{id}")))
+            .w(px(150.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .bg(rgb(t.surface))
+            .border_1()
+            .border_color(rgb(if active { t.accent } else { SURFACE_EDGE }))
+            .rounded_md()
+            .cursor_pointer()
+            .hover(move |s| s.border_color(rgb(t.accent)))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.apply(
+                    SettingsPatch {
+                        theme: Some(id.to_string()),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            }))
+            .child(div().text_sm().text_color(rgb(t.text)).child(label))
+            .child(
+                div()
+                    .h(px(6.0))
+                    .w(px(80.0))
+                    .rounded_full()
+                    .bg(rgb(t.accent)),
             )
-        })
+            .child(
+                div()
+                    .h(px(6.0))
+                    .w(px(80.0))
+                    .rounded_full()
+                    .bg(rgb(t.bar_track)),
+            )
     }
 
     fn appearance_pane(&self, cx: &mut Context<Self>) -> Div {
@@ -702,7 +732,7 @@ impl SettingsView {
                         None => raw,
                     }
                 };
-                row = row.child(self.theme_button(cx, id, label, settings.theme == *id));
+                row = row.child(self.preview_card(cx, id, label, settings.theme == *id));
             }
             pane = pane.child(row);
         }
@@ -968,6 +998,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = crate::themes::theme_tokens(&current_settings(&self.state).theme);
         let title_key = match self.section {
             Section::Providers => "settings.tabAccounts",
             Section::Appearance => "settings.tabAppearance",
@@ -998,8 +1029,8 @@ impl Render for SettingsView {
         div()
             .size_full()
             .flex()
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
+            .bg(rgb(t.bg))
+            .text_color(rgb(t.text))
             .child(self.sidebar(cx))
             .child(content)
     }
