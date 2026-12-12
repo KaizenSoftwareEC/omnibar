@@ -46,6 +46,8 @@ Project name: OmniBar. Stack: **GPUI** native shell (single Rust binary, no WebV
 
 - L20 (execution, 2026-12-12): animated backdrops live + crate rename — scenes now follow the gentle-shell-gpui architecture: the original JS scenes (`assets/scenes/`, MIT) run in embedded QuickJS (rquickjs 0.14, sandboxed worker threads per surface, frame budget + memory cap) driven by `assets/kit.js`, which records draw commands into typed-array buffers that `backdrop/paint.rs` replays via GPUI (rect/ellipse/glyph/glow/gradient/line/path opcodes, glyph+glow caches). Verified live: egdev-pulso panel shows the red hero cube, beams, rhombi and graphite isometric blocks. Crates renamed to short names (`core`, `service`, `gpui`; packages, folders, imports, binary `gpui.exe`) — credential vault service and app-config dir unchanged, so existing installs keep their data. `-p gpui` is ambiguous in cargo specs (upstream gpui 0.3 also in graph), so docs/scripts use `--manifest-path crates/gpui/Cargo.toml`.
 
+- L21 (maintenance, 2026-12-12): all libraries updated to latest published versions — sha2 0.11, base64 0.23, keyring 4, reqwest 0.13 (manual form encoding replaces removed `RequestBuilder::form`), rquickjs 0.15, windows 0.101 (+`Win32_Security` feature), winreg 0.56; serde/serde_json/tokio/gpui/gpui_platform/image/tray-icon were already at latest. Verified: core tests 25 PASS, Windows check clean, live egdev-pulso smoke with the new stack.
+
 ## Next steps
 
 - (1) First GitHub push → first Windows CI run (builds the shell with native fxc).

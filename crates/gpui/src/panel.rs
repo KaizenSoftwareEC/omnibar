@@ -6,13 +6,13 @@ use super::i18n::Locales;
 use super::shell::{open_settings_window, Shell};
 use super::themes;
 use crate::{config_dir, tokio_runtime};
-use gpui::{
-    div, px, rgb, App, AppContext, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window,
-};
 use core::{
     configured_panel_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus,
     CRITICAL_REMAINING_PERCENT,
+};
+use gpui::{
+    div, px, rgb, App, AppContext, Context, Div, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use service::{compute_snapshots, current_settings};
 use std::sync::Arc;

@@ -8,8 +8,8 @@
 //! menu / tooltip with [`refresh_tray`].
 
 use crate::shell::{Shell, TrayAction};
-use gpui::App;
 use core::configured_panel_snapshots;
+use gpui::App;
 use service::current_settings;
 use std::cell::RefCell;
 use std::sync::{Arc, OnceLock};

@@ -74,16 +74,39 @@ pub(crate) fn auth_http_client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
+/// Percent-encode one form component (`application/x-www-form-urlencoded`).
+fn form_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 pub(crate) async fn post_form(
     client: &reqwest::Client,
     url: &str,
     pairs: &[(String, String)],
     headers: &[(&str, &str)],
 ) -> Result<(u16, Value), String> {
+    // reqwest 0.13 dropped RequestBuilder::form; encode the body ourselves
+    // (pairs come from the OAuth payload builders, plain key/value data).
+    let body = pairs
+        .iter()
+        .map(|(k, v)| format!("{}={}", form_component(k), form_component(v)))
+        .collect::<Vec<_>>()
+        .join("&");
     let mut req = client
         .post(url)
         .header("Accept", "application/json")
-        .form(pairs);
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(body);
     for (k, v) in headers {
         req = req.header(*k, *v);
     }

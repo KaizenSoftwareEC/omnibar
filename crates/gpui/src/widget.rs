@@ -6,12 +6,12 @@
 
 use crate::i18n::Locales;
 use crate::shell::Shell;
+use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot};
 use gpui::{
     div, px, rgb, App, AppContext, Context, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString,
     StatefulInteractiveElement, Styled, Window, WindowControlArea,
 };
-use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot};
 use service::{compute_snapshots, current_settings, AppState};
 use std::sync::Arc;
 

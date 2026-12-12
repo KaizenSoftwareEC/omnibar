@@ -11,11 +11,11 @@
 
 use crate::i18n::Locales;
 use crate::text_input::TextField;
+use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SecretStore};
 use gpui::{
     div, px, rgb, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
 };
-use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SecretStore};
 use service::{
     auth_login_status, cancel_login, complete_claude_login, compute_snapshots, current_settings,
     list_fonts, settings_update, start_antigravity_login, start_claude_login, start_codex_login,
