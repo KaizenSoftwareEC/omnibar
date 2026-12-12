@@ -61,7 +61,7 @@ theme tokens. Adding a theme = one `[data-theme="…"]` token block in
   barrita opens the extended panel.
 - Low-quota windows turn critical-red below a remaining threshold (default 20%).
 - Auto-start with Windows (tray menu), refreshes every 5 minutes and on demand.
-- Offline demo mode with synthetic data when running outside the desktop shell.
+- Real data only: outside the desktop app the UI shows an honest empty state, never synthetic accounts.
 - **English / Español**, centralized in `src/locales/en.json` + `es.json`
   (standard i18next bundled resources; `npm run i18n:check` enforces key
   parity). Backend tray labels follow the same setting. First run defaults
