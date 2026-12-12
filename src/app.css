@@ -24,8 +24,16 @@ body:has(main.app) { background: transparent; }
 *::-webkit-scrollbar-corner { background: transparent; }
 
 /* Header menus must render ABOVE the cards below them (stacking fix).
-   Element-qualified selectors beat the later `.app > :not(...)` z-index:1. */
-main.app > .window-titlebar { z-index: 30; }
+   Element-qualified selectors beat the later `.app > :not(...)` z-index:1.
+   The titlebar is STICKY: it stays pinned while the page content scrolls
+   beneath it (top:-12px cancels .app's top padding so it sits flush). */
+main.app > .window-titlebar {
+  z-index: 30;
+  position: sticky;
+  top: -12px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(14px);
+}
 main.app > header.app-head { z-index: 20; }
 
 .app {
@@ -42,6 +50,7 @@ main.app > header.app-head { z-index: 20; }
 .sidebar-search .ui-input { width: 100%; }
 .settings-sidebar {
   width: 190px; flex: none;
+  position: sticky; top: 50px; align-self: flex-start;
   border-right: 1px solid var(--surface-edge);
   padding: 4px 12px 4px 2px;
   display: flex; flex-direction: column; gap: 4px;
