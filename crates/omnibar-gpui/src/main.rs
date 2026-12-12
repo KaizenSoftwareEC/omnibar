@@ -280,7 +280,7 @@ pub(crate) fn open_panel_at(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32,
                     *slot = Some(AnyWindowHandle::from(handle));
                 }
             }
-            Err(error) => eprintln!("OmniBar: panel window failed to open: {error}"),
+            Err(error) => eprintln!("OmniBar: panel window failed to open: {error:?}"),
         }
         if let Ok(mut opening) = shell_c.panel_opening.lock() {
             *opening = false;
@@ -340,7 +340,7 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
                     *slot = Some(AnyWindowHandle::from(handle));
                 }
             }
-            Err(error) => eprintln!("OmniBar: widget window failed to open: {error}"),
+            Err(error) => eprintln!("OmniBar: widget window failed to open: {error:?}"),
         }
         if let Ok(mut opening) = shell_c.widget_opening.lock() {
             *opening = false;
@@ -404,7 +404,7 @@ pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
                     *slot = Some(AnyWindowHandle::from(handle));
                 }
             }
-            Err(error) => eprintln!("OmniBar: settings window failed to open: {error}"),
+            Err(error) => eprintln!("OmniBar: settings window failed to open: {error:?}"),
         }
         if let Ok(mut opening) = shell_c.settings_opening.lock() {
             *opening = false;
