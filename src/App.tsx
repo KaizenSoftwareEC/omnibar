@@ -29,7 +29,7 @@ import { ProviderIcon } from "./components/ProviderIcon";
 import { WindowTitleBar } from "./components/WindowControls";
 import { ThemePreviewCard } from "./components/ThemePreviewCard";
 import { AnimatedBackground } from "./components/AnimatedBackground";
-import { MONO_FONT_OPTIONS, UI_FONT_OPTIONS, fontStack, isFontId } from "./fonts/registry";
+import { MONO_FONT_OPTIONS, UI_FONT_OPTIONS, resolveFontStack } from "./fonts/registry";
 import "./themes.css";
 import "./app.css";
 
@@ -235,6 +235,31 @@ function SettingsContent(props: SettingsContentProps) {
   const [tab, setTab] = useState<"accounts" | "appearance" | "general">("accounts");
   const [addingProvider, setAddingProvider] = useState<ProviderId | null>(null);
   const [sidebarQuery, setSidebarQuery] = useState("");
+  const [systemFonts, setSystemFonts] = useState<string[]>([]);
+  useEffect(() => {
+    if (!isTauri) return;
+    void (async () => {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        setSystemFonts(await invoke<string[]>("list_fonts"));
+      } catch {
+        /* curated options remain */
+      }
+    })();
+  }, []);
+  const withSystemFonts = (curated: readonly { id: string; label: string; stack: string }[]) => [
+    ...curated.map((o) => ({ value: o.id, label: o.label })),
+    ...systemFonts
+      .filter(
+        (f) =>
+          !curated.some(
+            (o) => o.label === f || o.label.startsWith(`${f} (`) || o.stack.includes(`"${f}"`),
+          ),
+      )
+      .map((f) => ({ value: f, label: f })),
+  ];
+  const uiFontOptions = withSystemFonts(UI_FONT_OPTIONS);
+  const monoFontOptions = withSystemFonts(MONO_FONT_OPTIONS);
   const configuredProviders = PROVIDER_ORDER.filter((provider) => {
     const snap = props.snaps.find((x) => x.provider === provider);
     return snap ? snap.status.kind !== "auth_required" : false;
@@ -426,6 +451,26 @@ function SettingsContent(props: SettingsContentProps) {
         </div>
       ))}
       <div className="secret-row">
+        <label>{t("settings.font")}</label>
+        <Select
+          ariaLabel={t("settings.font")}
+          value={props.settings.font}
+          options={uiFontOptions}
+          onChange={(v) => props.onUpdate({ font: v })}
+        />
+      </div>
+      <div className="secret-row">
+        <label>{t("settings.monoFont")}</label>
+        <Select
+          ariaLabel={t("settings.monoFont")}
+          value={props.settings.mono_font}
+          options={monoFontOptions}
+          onChange={(v) => props.onUpdate({ mono_font: v })}
+        />
+      </div>
+      </>)}
+      {tab === "general" && (<>
+      <div className="secret-row">
         <label>{t("app.language")}</label>
         <Select
           ariaLabel={t("app.language")}
@@ -437,35 +482,6 @@ function SettingsContent(props: SettingsContentProps) {
           onChange={(v) => props.onUpdate({ language: v })}
         />
       </div>
-      <div className="secret-row">
-        <label>{t("app.theme")}</label>
-        <Select
-          ariaLabel={t("app.theme")}
-          value={isThemeId(props.settings.theme) ? props.settings.theme : "gentle"}
-          options={THEMES.map((th) => ({ value: th.id, label: th.label }))}
-          onChange={(v) => props.onUpdate({ theme: v })}
-        />
-      </div>
-      <div className="secret-row">
-        <label>{t("settings.font")}</label>
-        <Select
-          ariaLabel={t("settings.font")}
-          value={isFontId(UI_FONT_OPTIONS, props.settings.font) ? props.settings.font : "system"}
-          options={UI_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
-          onChange={(v) => props.onUpdate({ font: v })}
-        />
-      </div>
-      <div className="secret-row">
-        <label>{t("settings.monoFont")}</label>
-        <Select
-          ariaLabel={t("settings.monoFont")}
-          value={isFontId(MONO_FONT_OPTIONS, props.settings.mono_font) ? props.settings.mono_font : "consolas"}
-          options={MONO_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
-          onChange={(v) => props.onUpdate({ mono_font: v })}
-        />
-      </div>
-      </>)}
-      {tab === "general" && (<>
       <div className="secret-row">
         <label htmlFor="cfg-interval">{t("settings.refreshInterval")}</label>
         <Input
@@ -501,8 +517,8 @@ function SettingsContent(props: SettingsContentProps) {
 
 function applyFonts(s: AppSettings) {
   const root = document.documentElement.style;
-  root.setProperty("--font", fontStack(UI_FONT_OPTIONS, s.font));
-  root.setProperty("--mono", fontStack(MONO_FONT_OPTIONS, s.mono_font));
+  root.setProperty("--font", resolveFontStack(UI_FONT_OPTIONS, s.font, "sans-serif"));
+  root.setProperty("--mono", resolveFontStack(MONO_FONT_OPTIONS, s.mono_font, "monospace"));
 }
 
 function browserSettings(): AppSettings {
@@ -513,8 +529,8 @@ function browserSettings(): AppSettings {
     ...DEFAULT_SETTINGS,
     language: detectLanguage(),
     theme: theme && isThemeId(theme) ? theme : DEFAULT_SETTINGS.theme,
-    font: isFontId(UI_FONT_OPTIONS, font) ? (font as string) : DEFAULT_SETTINGS.font,
-    mono_font: isFontId(MONO_FONT_OPTIONS, monoFont) ? (monoFont as string) : DEFAULT_SETTINGS.mono_font,
+    font: font?.trim() ? (font as string) : DEFAULT_SETTINGS.font,
+    mono_font: monoFont?.trim() ? (monoFont as string) : DEFAULT_SETTINGS.mono_font,
   };
 }
 

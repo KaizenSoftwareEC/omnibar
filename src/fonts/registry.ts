@@ -29,6 +29,19 @@ export function fontStack(options: readonly FontOption[], id: string | undefined
   return options.find((o) => o.id === id)?.stack ?? options[0].stack;
 }
 
+/** Resolve a stored setting: curated option id, else an installed family name. */
+export function resolveFontStack(
+  options: readonly FontOption[],
+  value: string | undefined,
+  generic: "sans-serif" | "monospace",
+): string {
+  const hit = options.find((o) => o.id === value);
+  if (hit) return hit.stack;
+  const family = value?.trim();
+  if (family) return `"${family.replace(/"/g, "")}", ${generic}`;
+  return options[0].stack;
+}
+
 export function isFontId(options: readonly FontOption[], id: string | null | undefined): boolean {
   return id != null && options.some((o) => o.id === id);
 }
