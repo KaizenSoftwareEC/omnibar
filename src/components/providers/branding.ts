@@ -5,8 +5,10 @@ import type { ProviderId } from "../../api";
  * Sources are pinned standard icon libraries (see NOTICE.md):
  * - Anthropic: Simple Icons (anthropic slug), recolored to brand clay #D97757
  * - OpenAI: official blossom mark (theSVG mirror of OpenAI assets), brand green
- * - Kimi: official logomark from the Kimi brand assets (black tile, blue drop)
- * - Antigravity: official color app icon artwork (theSVG mirror), primary #3186FF
+ * - Kimi: official logomark from the Kimi brand assets via LobeHub icons
+ *   (transparent K glyph + signature blue droplet; no black tile)
+ * - Antigravity: official color app icon via LobeHub icons (masked Google
+ *   gradient clipped to the swoosh), primary #3186FF
  * `mono` marks single-path marks that should tint with `color`;
  * multicolor marks keep their own fills untouched.
  */
@@ -21,8 +23,7 @@ export interface ProviderBrand {
 export const PROVIDER_BRANDS: Record<ProviderId, ProviderBrand> = {
   antigravity: {
     color: "#3186FF",
-    source:
-      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/antigravity-google/color.svg",
+    source: "https://unpkg.com/@lobehub/icons-static-svg@latest/icons/antigravity-color.svg",
     mono: false,
   },
   claude: {
@@ -37,8 +38,8 @@ export const PROVIDER_BRANDS: Record<ProviderId, ProviderBrand> = {
     mono: true,
   },
   kimi: {
-    color: "#027AFF",
-    source: "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/kimi/default.svg",
-    mono: false,
+    color: "#1783FF",
+    source: "https://unpkg.com/@lobehub/icons-static-svg@latest/icons/kimi-color.svg",
+    mono: true,
   },
 };
