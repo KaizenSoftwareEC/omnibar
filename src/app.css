@@ -180,11 +180,10 @@ main.app > header.app-head { z-index: 20; }
   display: flex; flex-direction: column; gap: 6px;
   width: 100%; height: 100%; padding: 8px 12px; cursor: grab; user-select: none;
   font-family: var(--font); color: var(--text); font-size: 12px;
-  background: var(--surface);
-  /* One themed contour only (the window has no shadow/frame): the bar
-     fills its window edge-to-edge, rounded corners stay transparent to the
-     desktop (page background goes transparent in widget windows, below). */
-  border: 1px solid var(--surface-edge); border-radius: var(--radius);
+  background: var(--bg);
+  /* Solid and square: the bar fills its window edge-to-edge with an opaque
+     themed background — no see-through corners or glassy surface. */
+  border: 1px solid var(--surface-edge); border-radius: 0;
   backdrop-filter: blur(14px);
 }
 .widget-bar:focus-visible { outline: none; }
