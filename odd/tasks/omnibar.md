@@ -48,6 +48,8 @@ Project name: OmniBar. Stack: **GPUI** native shell (single Rust binary, no WebV
 
 - L21 (maintenance, 2026-12-12): all libraries updated to latest published versions — sha2 0.11, base64 0.23, keyring 4, reqwest 0.13 (manual form encoding replaces removed `RequestBuilder::form`), rquickjs 0.15, windows 0.101 (+`Win32_Security` feature), winreg 0.56; serde/serde_json/tokio/gpui/gpui_platform/image/tray-icon were already at latest. Verified: core tests 25 PASS, Windows check clean, live egdev-pulso smoke with the new stack.
 
+- L21 (user report + execution, 2026-12-12): "actualizame mi panel widget y bar estilizado a como teniamos en tauri" (with screenshot) — visual parity round: panel gained `OmniBar - Resumen` title, close ✕ (critical hover), bordered empty-state card, pager dots (overview + per-provider, clickable) above the footer; widget is solid theme bg again with brand-icon segments (no codes/percentages, as before) + sparkline; Settings is now frameless at 1280×860 with its own titlebar (drag area, minimize/zoom/close buttons), sidebar glyphs (◉/✦/⚙), translucent content over the live scene, and the QuickJS backdrop behind panel/widget/settings. Verified live on the user's desktop (egdev-pulso: panel, Settings and widget screenshots saved to Desktop). Still not visually certified: provider segments/cards with real data (no Ok provider right now) and frameless edge-resize feel. Commits: `8b03b25` (sky/fonts/footer) → this parity round.
+
 ## Next steps
 
 - (1) First GitHub push → first Windows CI run (builds the shell with native fxc).

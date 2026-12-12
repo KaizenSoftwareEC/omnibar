@@ -300,7 +300,7 @@ pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
     if let Ok(mut opening) = shell.settings_opening.lock() {
         *opening = true;
     }
-    let bounds = Bounds::centered(None, size(px(760.0), px(560.0)), cx);
+    let bounds = Bounds::centered(None, size(px(1280.0), px(860.0)), cx);
     let shell_c = shell.clone();
     cx.spawn(async move |cx| {
         let builder_shell = shell_c.clone();
@@ -308,6 +308,8 @@ pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
             .open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(frameless("OmniBar")),
+                    window_background: WindowBackgroundAppearance::Transparent,
                     is_resizable: true,
                     ..Default::default()
                 },

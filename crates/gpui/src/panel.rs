@@ -3,7 +3,7 @@
 //! aurora background layer.
 
 use super::i18n::Locales;
-use super::shell::{open_settings_window, Shell};
+use super::shell::{open_settings_window, toggle_panel, Shell};
 use super::themes;
 use crate::{config_dir, tokio_runtime};
 use core::{
@@ -460,17 +460,62 @@ impl Render for PanelView {
         if let Some(snap) = &detail_snap {
             content = content.child(self.detail_view(snap, cx));
         } else if panel.is_empty() {
-            // Honest empty state (locale key `app.empty`, ES/EN shared JSON).
+            // Honest empty state card (no providers configured yet).
             content = content.child(
                 div()
-                    .text_sm()
-                    .text_color(rgb(t.text_dim))
-                    .child(self.locales.t(&self.lang, "app.empty")),
+                    .p_3()
+                    .bg(rgb(t.surface))
+                    .border_1()
+                    .border_color(rgb(t.surface_edge))
+                    .rounded_md()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.text_dim))
+                            .child(self.locales.t(&self.lang, "settings.providersEmpty")),
+                    ),
             );
         } else {
             for snap in &panel {
                 content = content.child(self.card(snap, cx));
             }
+        }
+
+        let mut dots = div().flex().gap_2().justify_center();
+        dots = dots.child(
+            div()
+                .id(SharedString::from("dot-overview"))
+                .w(px(8.0))
+                .h(px(8.0))
+                .rounded_full()
+                .cursor_pointer()
+                .bg(rgb(if self.detail.is_none() {
+                    t.accent
+                } else {
+                    t.surface_edge
+                }))
+                .on_click(cx.listener(|this, _e, _w, cx| {
+                    this.detail = None;
+                    cx.notify();
+                })),
+        );
+        for snap in &panel {
+            let provider = snap.provider;
+            let active = self.detail == Some(provider);
+            dots = dots.child(
+                div()
+                    .id(SharedString::from(format!("dot-{}", provider.vault_id())))
+                    .w(px(8.0))
+                    .h(px(8.0))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(rgb(if active { t.accent } else { t.surface_edge }))
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.detail = Some(provider);
+                        this.message = None;
+                        cx.notify();
+                    })),
+            );
         }
 
         let mut root = div()
@@ -511,37 +556,64 @@ impl Render for PanelView {
                 .px_3()
                 .border_b_1()
                 .border_color(rgb(t.surface_edge))
+                .child(div().text_sm().child(format!(
+                    "{} - {}",
+                    self.locales.t(&self.lang, "app.title"),
+                    self.locales.t(&self.lang, "nav.overview")
+                )))
                 .child(
                     div()
-                        .text_sm()
-                        .child(self.locales.t(&self.lang, "app.title")),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from("open-settings"))
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(t.surface_edge)))
-                        .on_click(cx.listener(|this, _event, _window, cx| {
-                            open_settings_window(cx, &this.shell);
-                        }))
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .child(
                             div()
-                                .text_sm()
-                                .child(self.locales.t(&self.lang, "settings.title")),
+                                .id(SharedString::from("open-settings"))
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(t.surface_edge)))
+                                .on_click(cx.listener(|this, _event, _window, cx| {
+                                    open_settings_window(cx, &this.shell);
+                                }))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .child(self.locales.t(&self.lang, "settings.title")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from("panel-close"))
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(t.critical)))
+                                .on_click(cx.listener(|this, _event, _window, cx| {
+                                    toggle_panel(cx, &this.shell, None);
+                                }))
+                                .child(div().text_sm().child("✕")),
                         ),
                 ),
         )
         .child(content)
         .child(
             div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
                 .px_3()
                 .pb_2()
-                .text_xs()
-                .text_color(rgb(t.text_dim))
-                .child(self.locales.t(&self.lang, "app.footer")),
+                .child(dots)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.locales.t(&self.lang, "app.footer")),
+                ),
         )
     }
 }

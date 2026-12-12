@@ -15,6 +15,7 @@ use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SecretStore
 use gpui::{
     div, px, rgb, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
+    WindowControlArea,
 };
 use service::{
     auth_login_status, cancel_login, complete_claude_login, compute_snapshots, current_settings,
@@ -411,6 +412,11 @@ impl SettingsView {
             (Section::General, "settings.tabGeneral"),
         ] {
             let label = self.t(key);
+            let glyph = match section {
+                Section::Providers => "◉",
+                Section::Appearance => "✦",
+                Section::General => "⚙",
+            };
             if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
                 continue;
             }
@@ -433,7 +439,19 @@ impl SettingsView {
                         div()
                             .text_sm()
                             .text_color(rgb(if active { t.bg } else { t.text }))
-                            .child(label),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(if active { t.bg } else { t.text_dim }))
+                                            .child(glyph),
+                                    )
+                                    .child(label),
+                            ),
                     ),
             );
         }
@@ -458,6 +476,13 @@ impl Render for SettingsView {
             .flex_col()
             .gap_3()
             .p_4()
+            .bg({
+                let mut c = rgb(t.surface);
+                if theme_info.scene.is_some() {
+                    c.a = 0.72;
+                }
+                c
+            })
             .child(div().text_lg().child(self.t(title_key)));
         content = content.child(match self.section {
             Section::Providers => self.providers_pane(cx),
@@ -475,13 +500,18 @@ impl Render for SettingsView {
         let mut root = div()
             .size_full()
             .flex()
+            .flex_col()
             .relative()
             .bg(if theme_info.scene.is_some() {
                 gpui::transparent_black()
             } else {
                 rgb(t.bg).into()
             })
-            .text_color(rgb(t.text));
+            .text_color(rgb(t.text))
+            .font_family(SharedString::from(crate::themes::resolve_font_family(
+                &current_settings(&self.state).font,
+                false,
+            )));
         if theme_info.scene.is_some() {
             root = root.child(crate::backdrop::backdrop_canvas(
                 "settings",
@@ -492,7 +522,79 @@ impl Render for SettingsView {
                 )),
             ));
         }
-        root.child(self.sidebar(cx)).child(content)
+        let body = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(self.sidebar(cx))
+            .child(content);
+        root.child(
+            div()
+                .h(px(36.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_3()
+                .border_b_1()
+                .border_color(rgb(t.surface_edge))
+                .child(
+                    div()
+                        .window_control_area(WindowControlArea::Drag)
+                        .text_sm()
+                        .child(self.locales.t(&self.lang, "app.title")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id(SharedString::from("settings-min"))
+                                .w(px(28.0))
+                                .h(px(24.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(t.surface_edge)))
+                                .on_click(
+                                    cx.listener(|_, _e, window, _cx| window.minimize_window()),
+                                )
+                                .child("–"),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from("settings-max"))
+                                .w(px(28.0))
+                                .h(px(24.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(t.surface_edge)))
+                                .on_click(cx.listener(|_, _e, window, _cx| window.zoom_window()))
+                                .child("▢"),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from("settings-close"))
+                                .w(px(28.0))
+                                .h(px(24.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(t.critical)))
+                                .on_click(cx.listener(|_, _e, window, _cx| window.remove_window()))
+                                .child("✕"),
+                        ),
+                ),
+        )
+        .child(body)
     }
 }
 

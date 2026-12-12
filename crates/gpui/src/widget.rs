@@ -15,15 +15,6 @@ use gpui::{
 use service::{compute_snapshots, current_settings, AppState};
 use std::sync::Arc;
 
-fn provider_code(id: ProviderId) -> &'static str {
-    match id {
-        ProviderId::Antigravity => "AN",
-        ProviderId::Claude => "CL",
-        ProviderId::Codex => "CO",
-        ProviderId::Kimi => "KI",
-    }
-}
-
 pub struct WidgetView {
     shell: Arc<Shell>,
     pub lang: String,
@@ -62,9 +53,7 @@ impl WidgetView {
 
 impl Render for WidgetView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme_info = crate::themes::theme(&current_settings(&self.shell.service).theme);
-        let t = theme_info.tokens;
-        let scene_active = theme_info.scene.is_some();
+        let t = crate::themes::theme_tokens(&current_settings(&self.shell.service).theme);
         let configured = configured_panel_snapshots(&self.snapshots);
         let mut segments = div().flex().gap_2();
         let mut worst: Option<(String, String, f64)> = None;
@@ -103,13 +92,9 @@ impl Render for WidgetView {
                     .w(px(52.0))
                     .flex()
                     .flex_col()
+                    .items_center()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.text))
-                            .child(provider_code(snap.provider).to_string()),
-                    )
+                    .child(crate::panel::provider_icon(snap.provider))
                     .child(
                         div()
                             .w(px(44.0))
@@ -123,12 +108,6 @@ impl Render for WidgetView {
                                     .rounded_full()
                                     .bg(rgb(fill)),
                             ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.text_dim))
-                            .child(format!("{remaining:.0}%")),
                     ),
             );
         }
@@ -169,37 +148,22 @@ impl Render for WidgetView {
             None => Vec::new(),
         };
 
-        let mut root = div()
+        div()
             .id(SharedString::from("widget-root"))
             .size_full()
             .flex()
             .flex_col()
-            .relative()
             .gap_1()
             .px_2()
             .py_1()
             .rounded(px(8.0))
             .overflow_hidden()
-            .bg(if scene_active {
-                gpui::transparent_black()
-            } else {
-                rgb(t.bg).into()
-            })
+            .bg(rgb(t.bg))
             .font_family(SharedString::from(crate::themes::resolve_font_family(
                 &current_settings(&self.shell.service).font,
                 false,
-            )));
-        if scene_active {
-            root = root.child(crate::backdrop::backdrop_canvas(
-                "widget",
-                theme_info.clone(),
-                SharedString::from(crate::themes::resolve_font_family(
-                    &current_settings(&self.shell.service).mono_font,
-                    true,
-                )),
-            ));
-        }
-        root.border_1()
+            )))
+            .border_1()
             .border_color(rgb(t.surface_edge))
             .text_color(rgb(t.text))
             .cursor_pointer()
