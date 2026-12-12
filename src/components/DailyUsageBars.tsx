@@ -41,7 +41,7 @@ export function DailyUsageBars({
           const date = new Date(d.day_start_unix * 1000);
           const isToday = i === deltas.length - 1;
           return (
-            <div key={d.day_start_unix} className="daily-col" title={`${date.toLocaleDateString(locale)}: +${d.delta_percent} pp`}>
+            <div key={d.day_start_unix} className="daily-col" title={`${date.toLocaleDateString(locale)}: +${d.delta_percent}%`}>
               <div className="daily-value">{d.delta_percent > 0 ? `+${Math.round(d.delta_percent)}` : "0"}</div>
               <div
                 className={`daily-bar${isToday ? " today" : ""}`}

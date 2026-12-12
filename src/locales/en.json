@@ -6,20 +6,20 @@
     "theme": "Theme",
     "language": "Language",
     "loading": "Loading quotas…",
-    "empty": "No data yet. OmniBar shows live data only in the desktop app, after connecting accounts.",
-    "footer": "Local-first · secrets stay in Windows Credential Manager · no telemetry"
+    "empty": "No data yet. Open the desktop app and sign in to see your usage.",
+    "footer": "Your data stays on your computer · No tracking"
   },
   "widget": {
     "noData": "no data",
     "openPanel": "Click to open the panel"
   },
   "status": {
-    "live": "LIVE",
-    "stale": "STALE",
-    "loginRequired": "LOGIN REQUIRED",
+    "live": "UP TO DATE",
+    "stale": "OUT OF DATE",
+    "loginRequired": "NOT SIGNED IN",
     "sessionExpired": "SESSION EXPIRED",
-    "rateLimited": "RATE LIMITED",
-    "unavailable": "UNAVAILABLE"
+    "rateLimited": "PLEASE WAIT",
+    "unavailable": "NOT AVAILABLE"
   },
   "quota": {
     "left": "{{percent}}% left",
@@ -43,19 +43,19 @@
   "stats": {
     "title": "24h trend",
     "dailyTitle": "Usage change — last 7 days",
-    "todayChange": "Today: +{{value}} pp",
-    "export": "Export CSV",
-    "notEnough": "Not enough history yet — OmniBar records a sample on every refresh."
+    "todayChange": "Today: +{{value}}%",
+    "export": "Download history",
+    "notEnough": "We're still gathering information — the chart appears after a few minutes of use."
   },
   "auth": {
     "login": "Login",
-    "pasteCode": "Paste the code from your browser approval:",
+    "pasteCode": "Paste the code you got from the browser:",
     "complete": "Complete login",
     "waiting": "Waiting for the browser login to finish…",
     "kimiInstruction": "Open the verification page and enter this code:",
     "cancel": "Cancel",
-    "failed": "Login failed. You can paste a token instead.",
-    "desktopOnly": "Login only works in the desktop app. Run it with: cargo tauri dev"
+    "failed": "Sign-in did not work. You can paste your access key instead.",
+    "desktopOnly": "Sign-in only works in the desktop app."
   },
   "nav": {
     "overview": "Overview",
@@ -65,36 +65,36 @@
   },
   "settings": {
     "title": "Connect accounts",
-    "description": "Paste an API key / OAuth token per provider. Stored only in the Windows Credential Manager, used only by the OmniBar backend — the official CLIs do not need to be installed.",
-    "placeholderSaved": "•••• saved — paste to replace",
-    "placeholderEmpty": "paste token / API key",
+    "description": "Sign in with the buttons below, or paste your access key for each service. Everything is saved only on your computer.",
+    "placeholderSaved": "•••• saved — paste to replace it",
+    "placeholderEmpty": "Your access key",
     "save": "Save",
     "remove": "Remove",
-    "removed": "{{provider}} removed from Credential Manager.",
+    "removed": "{{provider}} removed from your computer.",
     "close": "Close",
     "autostart": "Start with Windows",
     "autostartOn": "Enabled",
     "autostartOff": "Disabled",
-    "saved": "{{provider}} saved to Credential Manager.",
-    "saveFailed": "Could not save {{provider}}.",
-    "desktopOnly": "Saving keys works in the desktop app (Windows Credential Manager).",
-    "configuration": "Configuration",
-    "refreshInterval": "Refresh every (minutes)",
-    "alertThreshold": "Alert when remaining below (%)",
+    "saved": "{{provider}} saved securely on your computer.",
+    "saveFailed": "Could not save {{provider}}. Try again.",
+    "desktopOnly": "Saving works only in the desktop app.",
+    "configuration": "More options",
+    "refreshInterval": "Update every (minutes)",
+    "alertThreshold": "Warn me when less than (%) remains",
     "apply": "Apply",
     "configSaved": "Configuration saved.",
     "configFailed": "Could not save configuration."
   },
   "detail": {
-    "loginClaude": "Use Login in Settings to sign in with Claude, or paste an OAuth token. OmniBar does not need the Claude Code CLI installed.",
-    "loginCodex": "Use Login in Settings to sign in with Codex, or paste a Codex/ChatGPT OAuth token (or PAT). No Codex CLI required.",
-    "loginKimi": "Use Login in Settings (device code) or paste a Kimi Code API key (sk-kimi-…).",
-    "loginAntigravity": "Use Login in Settings to sign in with Google (Antigravity), or paste an access token.",
-    "sessionExpired": "Session expired — paste a fresh token in Settings.",
-    "networkError": "Network error. Showing last known values if available.",
-    "httpError": "Provider returned HTTP {{code}}.",
-    "invalidResponse": "The provider response could not be read (it may have changed).",
-    "rateLimitedFallback": "Rate limited by provider.",
-    "resetCreditsAvailable": "{{count}} reset credits available"
+    "loginClaude": "Tap Sign in in Settings to enter with Claude — nothing else to install. You can also paste your access key.",
+    "loginCodex": "Tap Sign in in Settings to enter with Codex — nothing else to install. You can also paste your access key.",
+    "loginKimi": "Tap Sign in in Settings, or paste your Kimi access key.",
+    "loginAntigravity": "Tap Sign in in Settings to enter with Google, or paste your access key.",
+    "sessionExpired": "Your sign-in expired. Sign in again from Settings.",
+    "networkError": "No connection right now. Showing the last data we have.",
+    "httpError": "The service did not answer as expected ({{code}}). Please try again in a moment.",
+    "invalidResponse": "We could not read the service data. It may be a temporary change — please try again later.",
+    "rateLimitedFallback": "The service is busy right now. Wait a moment and try again.",
+    "resetCreditsAvailable": "You have {{count}} free resets available"
   }
 }

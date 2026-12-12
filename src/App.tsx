@@ -39,6 +39,13 @@ export const PROVIDER_ORDER = (Object.keys(PROVIDER_NAMES) as ProviderId[]).sort
 export type PanelPage = "overview" | ProviderId;
 export const PANEL_PAGES: PanelPage[] = ["overview", ...PROVIDER_ORDER];
 
+/** Humanize raw provider plan ids ("LEVEL_ADVANCED", "standard-tier", "pro"). */
+function displayPlan(plan: string): string {
+  const cleaned = plan.replace(/^LEVEL[_ ]/i, "").replace(/[_-]+/g, " ").trim();
+  if (!cleaned) return plan;
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
 function StatusChip({ t, snap }: { t: TFunction; snap: ProviderSnapshot }) {
   const s = snap.status;
   if (s.kind === "ok") return <Chip tone="ok">{t(snap.stale ? "status.stale" : "status.live")}</Chip>;
@@ -65,7 +72,7 @@ function ProviderCard({ t, snap, nowSec, threshold }: { t: TFunction; snap: Prov
         </span>
         <StatusChip t={t} snap={snap} />
       </header>
-      {snap.plan && <p className="plan">{snap.plan}</p>}
+      {snap.plan && <p className="plan">{displayPlan(snap.plan)}</p>}
       {snap.windows.map((w) => (
         <QuotaBar key={w.id} t={t} w={w} nowSec={nowSec} threshold={threshold} />
       ))}
@@ -121,7 +128,7 @@ function OverviewRow({
           <ProviderIcon provider={snap.provider} size={16} />
           <h2>{PROVIDER_NAMES[snap.provider]}</h2>
         </span>
-        {snap.plan && <p className="plan">{snap.plan}</p>}
+        {snap.plan && <p className="plan">{displayPlan(snap.plan)}</p>}
         {balances && <p className="ov-balances">{balances}</p>}
       </div>
       <div className="ov-meter">

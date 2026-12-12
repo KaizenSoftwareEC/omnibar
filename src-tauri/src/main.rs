@@ -106,8 +106,8 @@ fn tray_labels(
     match lang {
         "es" => (
             "Actualizar cuotas",
-            "Configuración",
-            "Alternar widget flotante",
+            "Ajustes",
+            "Mostrar u ocultar la barra",
             "Iniciar con Windows",
             "Salir de OmniBar",
             "OmniBar — cuotas de planes de IA",
@@ -115,7 +115,7 @@ fn tray_labels(
         _ => (
             "Refresh quotas",
             "Settings",
-            "Toggle floating widget",
+            "Show/hide floating bar",
             "Start with Windows",
             "Quit OmniBar",
             "OmniBar — AI plan quotas",
