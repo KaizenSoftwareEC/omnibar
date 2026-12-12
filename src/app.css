@@ -27,7 +27,7 @@ body:has(main.app) { background: transparent; }
    Element-qualified selectors beat the later `.app > :not(...)` z-index:1.
    The titlebar lives OUTSIDE the scroll area (flex sibling), so it never
    scrolls away and needs no background of its own. */
-main.app > .window-titlebar { z-index: 30; }
+main.app > .window-titlebar { position: relative; z-index: 30; }
 main.app > header.app-head { z-index: 20; }
 
 .app {
@@ -226,7 +226,7 @@ html[data-window-state="maximized"] .widget-bar { border-radius: 0; }
   position: absolute; inset: 0; width: 100%; height: 100%;
   z-index: 0; pointer-events: none;
 }
-.app > :not(.animated-bg):not(.resize-handle) { position: relative; z-index: 1; }
+.app > :not(.animated-bg):not(.resize-handle):not(.window-titlebar) { position: relative; z-index: 1; }
 main.app > .resize-handle { position: absolute; }
 
 /* Narrow fixed panel (<=400px viewport): components adapt, no wasted width. */
@@ -246,11 +246,11 @@ main.app > .resize-handle { position: absolute; }
 
 /* Invisible resize grips (Settings window only): edges and corners. */
 .resize-handle { position: absolute; z-index: 40; touch-action: none; }
-.rz-n { top: 0; left: 14px; right: 14px; height: 8px; cursor: ns-resize; }
-.rz-s { bottom: 0; left: 14px; right: 14px; height: 8px; cursor: ns-resize; }
-.rz-w { left: 0; top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
-.rz-e { right: 0; top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
-.rz-nw { top: 0; left: 0; width: 14px; height: 14px; cursor: nwse-resize; }
-.rz-ne { top: 0; right: 0; width: 14px; height: 14px; cursor: nesw-resize; }
-.rz-sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: nesw-resize; }
-.rz-se { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.rz-n { top: 0; left: 20px; right: 20px; height: 12px; cursor: ns-resize; }
+.rz-s { bottom: 0; left: 20px; right: 20px; height: 12px; cursor: ns-resize; }
+.rz-w { left: 0; top: 20px; bottom: 20px; width: 12px; cursor: ew-resize; }
+.rz-e { right: 0; top: 20px; bottom: 20px; width: 12px; cursor: ew-resize; }
+.rz-nw { top: 0; left: 0; width: 20px; height: 20px; cursor: nwse-resize; }
+.rz-ne { top: 0; right: 0; width: 20px; height: 20px; cursor: nesw-resize; }
+.rz-sw { bottom: 0; left: 0; width: 20px; height: 20px; cursor: nesw-resize; }
+.rz-se { bottom: 0; right: 0; width: 20px; height: 20px; cursor: nwse-resize; }
