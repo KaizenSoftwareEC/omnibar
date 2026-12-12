@@ -1,0 +1,191 @@
+//! GPUI widget bar (S6/T10): fixed 288×72 surface with per-provider mini
+//! segments (brand code + tightest-window bar) and the worst-provider
+//! line. Draggable by the surface itself (clicks after a >6px drag are
+//! suppressed); a plain click opens the panel. Sparkline/chart detail is
+//! T12; the bar itself is the at-a-glance surface from the Tauri app.
+
+use crate::i18n::Locales;
+use crate::Shell;
+use gpui::{
+    div, px, rgb, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
+    Styled, Window, WindowControlArea,
+};
+use omnibar_core::{configured_panel_snapshots, ProviderId, ProviderSnapshot};
+use omnibar_service::{compute_snapshots, AppState};
+use std::sync::Arc;
+
+const BG: u32 = 0x06080f;
+const SURFACE_EDGE: u32 = 0x313342;
+const TEXT: u32 = 0xf3f6f9;
+const TEXT_DIM: u32 = 0x5c6170;
+const ACCENT: u32 = 0x7fb4ca;
+const CRITICAL: u32 = 0xcb7c94;
+const BAR_TRACK: u32 = 0x161d2e;
+
+fn provider_code(id: ProviderId) -> &'static str {
+    match id {
+        ProviderId::Antigravity => "AN",
+        ProviderId::Claude => "CL",
+        ProviderId::Codex => "CO",
+        ProviderId::Kimi => "KI",
+    }
+}
+
+pub struct WidgetView {
+    shell: Arc<Shell>,
+    pub lang: String,
+    locales: Locales,
+    pub snapshots: Vec<ProviderSnapshot>,
+    down_pos: Option<Point<Pixels>>,
+    dragged: bool,
+}
+
+impl WidgetView {
+    pub fn new(shell: Arc<Shell>, lang: String, locales: Locales) -> Self {
+        Self {
+            shell,
+            lang,
+            locales,
+            snapshots: Vec::new(),
+            down_pos: None,
+            dragged: false,
+        }
+    }
+
+    pub fn spawn_refresh(state: Arc<AppState>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let snaps = cx
+                .background_executor()
+                .spawn(async move { crate::tokio_runtime().block_on(compute_snapshots(&state)) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.snapshots = snaps;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for WidgetView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let configured = configured_panel_snapshots(&self.snapshots);
+        let mut segments = div().flex().gap_2();
+        let mut worst: Option<(String, String, f64)> = None;
+        for snap in &configured {
+            let tightest = snap.windows.iter().min_by(|a, b| {
+                a.remaining_percent()
+                    .partial_cmp(&b.remaining_percent())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let (label, remaining) = match tightest {
+                Some(w) => (w.label.clone(), w.remaining_percent()),
+                None => (String::new(), 100.0),
+            };
+            if let Some(w) = tightest {
+                let better = match &worst {
+                    None => true,
+                    Some((_, _, pct)) => remaining < *pct,
+                };
+                if better {
+                    worst = Some((
+                        snap.provider.display_name().to_string(),
+                        w.label.clone(),
+                        remaining,
+                    ));
+                }
+            }
+            let fill = if remaining < 20.0 { CRITICAL } else { ACCENT };
+            segments = segments.child(
+                div()
+                    .w(px(52.0))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT))
+                            .child(provider_code(snap.provider).to_string()),
+                    )
+                    .child(
+                        div()
+                            .w(px(44.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(rgb(BAR_TRACK))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(px(44.0 * (remaining / 100.0) as f32))
+                                    .rounded_full()
+                                    .bg(rgb(fill)),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(rgb(TEXT_DIM)).child({
+                        let _ = label;
+                        format!("{remaining:.0}%")
+                    })),
+            );
+        }
+        if configured.is_empty() {
+            segments = segments.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(TEXT_DIM))
+                    .child(self.locales.t(&self.lang, "app.title")),
+            );
+        }
+        let worst_line = match &worst {
+            Some((name, window, pct)) => format!("{name} {window} {pct:.0}%"),
+            None => String::new(),
+        };
+
+        div()
+            .id(SharedString::from("widget-root"))
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded(px(8.0))
+            .overflow_hidden()
+            .bg(rgb(BG))
+            .border_1()
+            .border_color(rgb(SURFACE_EDGE))
+            .text_color(rgb(TEXT))
+            .cursor_pointer()
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
+                    this.down_pos = Some(event.position);
+                    this.dragged = false;
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _window, _cx| {
+                    if let Some(down) = this.down_pos {
+                        let dx = (event.position.x - down.x).abs();
+                        let dy = (event.position.y - down.y).abs();
+                        if dx > px(6.0) || dy > px(6.0) {
+                            this.dragged = true;
+                        }
+                    }
+                    this.down_pos = None;
+                }),
+            )
+            .on_click(cx.listener(|this, _event, _window, cx| {
+                if this.dragged {
+                    this.dragged = false;
+                    return;
+                }
+                crate::toggle_panel(cx, &this.shell, None);
+            }))
+            .child(segments)
+            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child(worst_line))
+    }
+}

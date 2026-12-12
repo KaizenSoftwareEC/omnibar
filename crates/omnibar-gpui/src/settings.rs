@@ -140,6 +140,7 @@ pub struct SettingsView {
     message: Option<String>,
     login_status: Option<String>,
     kimi_code: Option<String>,
+    autostart_on: bool,
 }
 
 fn btn(
@@ -226,6 +227,7 @@ impl SettingsView {
             message: None,
             login_status: None,
             kimi_code: None,
+            autostart_on: crate::autostart::is_enabled(),
         }
     }
 
@@ -243,9 +245,14 @@ impl SettingsView {
     }
 
     fn apply(&mut self, patch: SettingsPatch, cx: &mut Context<Self>) {
+        let old_lang = self.lang.clone();
         match settings_update(&self.state, patch) {
             Ok(updated) => {
+                let lang_changed = updated.language != old_lang;
                 self.lang = updated.language;
+                if lang_changed {
+                    crate::tray::refresh_tray();
+                }
                 self.message = Some(self.t("settings.configSaved"));
             }
             Err(_) => self.message = Some(self.t("settings.configFailed")),
@@ -923,6 +930,35 @@ impl SettingsView {
                                 },
                                 cx,
                             )
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.autostart")))
+                    .child(btn(
+                        cx,
+                        "toggle-autostart".to_string(),
+                        self.t(if self.autostart_on {
+                            "settings.autostartOn"
+                        } else {
+                            "settings.autostartOff"
+                        }),
+                        self.autostart_on,
+                        move |this, cx| {
+                            match crate::autostart::set_enabled(!this.autostart_on) {
+                                Ok(()) => {
+                                    this.autostart_on = !this.autostart_on;
+                                    this.message = Some(this.t("settings.configSaved"));
+                                    crate::tray::refresh_tray();
+                                }
+                                Err(_) => this.message = Some(this.t("settings.configFailed")),
+                            }
+                            cx.notify()
                         },
                     )),
             );

@@ -123,5 +123,12 @@
     "invalidResponse": "We could not read the service data. It may be a temporary change — please try again later.",
     "rateLimitedFallback": "The service is busy right now. Wait a moment and try again.",
     "resetCreditsAvailable": "You have {{count}} free resets available"
+  },
+  "tray": {
+    "panel": "Show/hide panel",
+    "refresh": "Refresh now",
+    "widget": "Widget bar",
+    "settings": "Settings",
+    "quit": "Quit"
   }
 }

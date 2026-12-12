@@ -123,5 +123,12 @@
     "invalidResponse": "No pudimos leer los datos del servicio. Puede ser un cambio temporal; inténtalo más tarde.",
     "rateLimitedFallback": "El servicio está ocupado ahora. Espera un momento e inténtalo de nuevo.",
     "resetCreditsAvailable": "Tienes {{count}} reinicios extra disponibles"
+  },
+  "tray": {
+    "panel": "Mostrar u ocultar la barra",
+    "refresh": "Actualizar ahora",
+    "widget": "Barra flotante",
+    "settings": "Ajustes",
+    "quit": "Salir"
   }
 }

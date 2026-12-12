@@ -1,0 +1,176 @@
+//! System tray for the GPUI shell (T10), via the `tray-icon` crate (the
+//! same backend Tauri uses; GPUI core has no tray of its own).
+//!
+//! Tray/menu events arrive on tray-icon's global channels; a poll thread
+//! forwards them to the GPUI main loop via `AsyncApp`. The tray icon and
+//! a handle to the shell live in statics so any surface (Settings
+//! language change, autostart toggle, periodic refresh) can rebuild the
+//! menu / tooltip with [`refresh_tray`].
+
+use crate::{Shell, TrayAction};
+use gpui::App;
+use omnibar_core::configured_panel_snapshots;
+use omnibar_service::current_settings;
+use std::cell::RefCell;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+// TrayIcon is !Send (platform Rc inside) and owned by the GPUI main
+// thread; refreshes requested from other threads simply no-op here.
+thread_local! {
+    static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+}
+static SHELL: OnceLock<Arc<Shell>> = OnceLock::new();
+
+fn load_icon() -> Icon {
+    const PNG: &[u8] = include_bytes!("../../../src-tauri/icons/icon.png");
+    if let Ok(img) = image::load_from_memory(PNG) {
+        let img = img.resize_exact(32, 32, image::imageops::FilterType::Lanczos3);
+        let rgba = img.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        if let Ok(icon) = Icon::from_rgba(rgba.into_raw(), width, height) {
+            return icon;
+        }
+    }
+    // Fallback: solid accent block (better than no tray at all).
+    Icon::from_rgba(vec![0x7f, 0xb4, 0xca, 0xff].repeat(32 * 32), 32, 32)
+        .expect("static-size tray icon")
+}
+
+fn tooltip(shell: &Shell) -> String {
+    let lang = current_settings(&shell.service).language;
+    let locales = crate::i18n::Locales::load();
+    let title = locales.t(&lang, "app.title");
+    let cached: Vec<_> = shell
+        .service
+        .cache
+        .lock()
+        .map(|m| m.values().cloned().collect())
+        .unwrap_or_default();
+    let worst = configured_panel_snapshots(&cached)
+        .iter()
+        .filter_map(|s| s.worst_remaining_percent())
+        .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    match worst {
+        Some(pct) => format!("{title} — {pct:.0}%"),
+        None => title,
+    }
+}
+
+fn build_menu(shell: &Shell) -> Menu {
+    let lang = current_settings(&shell.service).language;
+    let locales = crate::i18n::Locales::load();
+    let menu = Menu::new();
+    let widget_open = shell.widget.lock().map(|g| g.is_some()).unwrap_or(false);
+    let _ = menu.append(&menu_item("panel", locales.t(&lang, "tray.panel")));
+    let _ = menu.append(&CheckMenuItem::with_id(
+        "widget",
+        locales.t(&lang, "tray.widget"),
+        true,
+        widget_open,
+        None,
+    ));
+    let _ = menu.append(&menu_item("refresh", locales.t(&lang, "tray.refresh")));
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&CheckMenuItem::with_id(
+        "autostart",
+        locales.t(&lang, "settings.autostart"),
+        true,
+        crate::autostart::is_enabled(),
+        None,
+    ));
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&menu_item("settings", locales.t(&lang, "tray.settings")));
+    let _ = menu.append(&menu_item("quit", locales.t(&lang, "tray.quit")));
+    menu
+}
+
+fn menu_item(id: &str, text: String) -> MenuItem {
+    MenuItem::with_id(id, text, true, None)
+}
+
+/// Rebuild menu + tooltip from current state (main thread; no-op off it
+/// or before init).
+pub fn refresh_tray() {
+    let Some(shell) = SHELL.get() else {
+        return;
+    };
+    TRAY.with(|slot| {
+        if let Some(tray) = slot.borrow().as_ref() {
+            let _ = tray.set_menu(Some(Box::new(build_menu(shell))));
+            let _ = tray.set_tooltip(Some(tooltip(shell)));
+        }
+    });
+}
+
+/// Create the tray icon (must run on the GPUI main thread), spawn a
+/// poll thread forwarding tray/menu events over an mpsc channel, and a
+/// GPUI task draining that channel onto the main loop (AsyncApp itself
+/// is main-thread bound, so events never jump threads directly).
+pub fn init(shell: Arc<Shell>, cx: &mut App) {
+    let _ = SHELL.set(shell.clone());
+    match TrayIconBuilder::new()
+        .with_menu(Box::new(build_menu(&shell)))
+        .with_tooltip(tooltip(&shell))
+        .with_icon(load_icon())
+        .build()
+    {
+        Ok(tray) => {
+            TRAY.with(|slot| *slot.borrow_mut() = Some(tray));
+        }
+        Err(error) => {
+            eprintln!("OmniBar: tray init failed: {error}");
+            return;
+        }
+    }
+
+    let (sender, receiver) = std::sync::mpsc::channel::<(TrayAction, Option<(i32, i32)>)>();
+    std::thread::spawn(move || loop {
+        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+            use tray_icon::{MouseButton, MouseButtonState};
+            if let TrayIconEvent::Click {
+                rect,
+                button,
+                button_state,
+                ..
+            } = event
+            {
+                if button == MouseButton::Left && button_state == MouseButtonState::Up {
+                    let center = (
+                        (rect.position.x + rect.size.width as f64 / 2.0) as i32,
+                        (rect.position.y + rect.size.height as f64 / 2.0) as i32,
+                    );
+                    let _ = sender.send((TrayAction::TogglePanel, Some(center)));
+                }
+            }
+        }
+        while let Ok(event) = MenuEvent::receiver().try_recv() {
+            let action = match event.id.as_ref() {
+                "panel" => Some(TrayAction::TogglePanel),
+                "widget" => Some(TrayAction::ToggleWidget),
+                "refresh" => Some(TrayAction::Refresh),
+                "settings" => Some(TrayAction::OpenSettings),
+                "autostart" => Some(TrayAction::ToggleAutostart),
+                "quit" => Some(TrayAction::Quit),
+                _ => None,
+            };
+            if let Some(action) = action {
+                let _ = sender.send((action, None));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    });
+
+    cx.spawn(async move |cx| loop {
+        while let Ok((action, rect)) = receiver.try_recv() {
+            let shell_ref = &shell;
+            let _ = cx.update(|app| crate::dispatch_tray_action(app, shell_ref, action, rect));
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(120))
+            .await;
+    })
+    .detach();
+}
