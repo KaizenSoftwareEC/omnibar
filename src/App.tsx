@@ -26,7 +26,7 @@ import { QuotaBar, windowLabel } from "./components/QuotaBar";
 import { UsageTrendChart } from "./components/UsageTrendChart";
 import { DailyUsageBars } from "./components/DailyUsageBars";
 import { ProviderIcon } from "./components/ProviderIcon";
-import { WindowTitleBar } from "./components/WindowControls";
+import { ResizeHandles, WindowTitleBar } from "./components/WindowControls";
 import { ThemePreviewCard } from "./components/ThemePreviewCard";
 import { AnimatedBackground } from "./components/AnimatedBackground";
 import { MONO_FONT_OPTIONS, UI_FONT_OPTIONS, resolveFontStack } from "./fonts/registry";
@@ -1056,6 +1056,7 @@ export default function App() {
     return (
       <main className="app">
         <AnimatedBackground themeDef={animatedDef} colors={animatedColors} />
+        <ResizeHandles />
         <WindowTitleBar title={t("app.title")} />
         <SettingsContent {...settingsProps} />
       </main>

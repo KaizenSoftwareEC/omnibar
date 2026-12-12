@@ -34,6 +34,49 @@ const GearIcon = () => (
  * (double-click toggles maximize). Close hides (tray app keeps running).
  * Renders nothing outside the desktop app (no fake window chrome in browser).
  */
+type ResizeDir =
+  | "East" | "North" | "NorthEast" | "NorthWest"
+  | "South" | "SouthEast" | "SouthWest" | "West";
+
+const RESIZE_DIRS: { dir: ResizeDir; className: string }[] = [
+  { dir: "North", className: "rz-n" },
+  { dir: "South", className: "rz-s" },
+  { dir: "West", className: "rz-w" },
+  { dir: "East", className: "rz-e" },
+  { dir: "NorthWest", className: "rz-nw" },
+  { dir: "NorthEast", className: "rz-ne" },
+  { dir: "SouthWest", className: "rz-sw" },
+  { dir: "SouthEast", className: "rz-se" },
+];
+
+/**
+ * Invisible edge/corner grips for native resize dragging (Settings window).
+ * Rendered only inside the resizable Settings window, never on the fixed
+ * panel/widget surfaces.
+ */
+export function ResizeHandles() {
+  if (!isTauri) return null;
+  const onDown = (dir: ResizeDir) => (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        await getCurrentWindow().startResizeDragging(dir);
+      } catch {
+        /* window gone */
+      }
+    })();
+  };
+  return (
+    <>
+      {RESIZE_DIRS.map(({ dir, className }) => (
+        <div key={dir} className={`resize-handle ${className}`} onMouseDown={onDown(dir)} />
+      ))}
+    </>
+  );
+}
+
 export function WindowTitleBar({
   title,
   variant = "full",

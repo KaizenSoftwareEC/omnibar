@@ -242,3 +242,14 @@ html[data-window-state="maximized"] .widget-bar { border-radius: 0; }
   .secret-row label { min-width: 0; }
   .trend-head { flex-wrap: wrap; }
 }
+
+/* Invisible resize grips (Settings window only): edges and corners. */
+.resize-handle { position: absolute; z-index: 40; touch-action: none; }
+.rz-n { top: 0; left: 14px; right: 14px; height: 8px; cursor: ns-resize; }
+.rz-s { bottom: 0; left: 14px; right: 14px; height: 8px; cursor: ns-resize; }
+.rz-w { left: 0; top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
+.rz-e { right: 0; top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
+.rz-nw { top: 0; left: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.rz-ne { top: 0; right: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.rz-sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.rz-se { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
