@@ -196,9 +196,15 @@ impl AlertState {
 
                 let remaining = window.remaining_percent();
                 let kind = classify_window(&window.id, window.window_seconds);
-                let threshold = config.threshold_for(snap.provider, kind);
+                let Some(threshold) = config.threshold_for(snap.provider, kind) else {
+                    // Provider alerts Off silences every event for this
+                    // window (breach, exhausted, reset-soon) and clears its
+                    // tracked state, so the tray-critical flag drops too.
+                    *st = WindowAlertState::default();
+                    continue;
+                };
                 let exhausted_now = remaining <= 0.0;
-                let breached_now = exhausted_now || threshold.is_some_and(|t| remaining < t);
+                let breached_now = exhausted_now || remaining < threshold;
 
                 if exhausted_now && !st.exhausted {
                     events.push(AlertEvent::Exhausted {

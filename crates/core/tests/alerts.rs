@@ -256,6 +256,50 @@ fn is_critical_behavior_unchanged() {
 }
 
 #[test]
+fn provider_off_silences_exhausted() {
+    // S3/S5 (verifier probe): Off must silence every alert for the provider,
+    // including exhaustion at 0% remaining — and must not drive the tray red.
+    let mut c = cfg();
+    c.per_provider
+        .insert(ProviderId::Claude, ProviderThresholdMode::Off);
+    let mut s = AlertState::default();
+    let ev = s.evaluate(
+        &[snap(ProviderId::Claude, vec![window("5h", 100.0)])],
+        &c,
+        NOW,
+    );
+    assert!(ev.is_empty(), "Off fired {ev:?}");
+    assert!(!s.any_breached());
+}
+
+#[test]
+fn provider_off_silences_reset_soon() {
+    // S3/S4 (verifier probe): Off also silences reset-soon warnings.
+    let mut c = cfg();
+    c.per_provider
+        .insert(ProviderId::Claude, ProviderThresholdMode::Off);
+    let mut w = window("5h", 10.0);
+    w.resets_at_unix = Some(NOW + 600);
+    let mut s = AlertState::default();
+    assert!(s
+        .evaluate(&[snap(ProviderId::Claude, vec![w])], &c, NOW)
+        .is_empty());
+}
+
+#[test]
+fn remaining_exactly_at_threshold_does_not_breach() {
+    // S8 (verifier probe): breach is strict `< threshold`, like is_critical.
+    let mut s = AlertState::default();
+    assert!(s
+        .evaluate(
+            &[snap(ProviderId::Claude, vec![window("5h", 80.0)])],
+            &cfg(),
+            NOW
+        )
+        .is_empty());
+}
+
+#[test]
 fn stored_credential_surfaces_absolute_expiry() {
     use core::auth::parse_stored_secret;
     // New-format vault JSON carries the absolute expiry stamped at store time.
