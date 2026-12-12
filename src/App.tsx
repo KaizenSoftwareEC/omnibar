@@ -22,7 +22,7 @@ import { Card } from "./components/ui/Card";
 import { Chip } from "./components/ui/Chip";
 import { Input } from "./components/ui/Input";
 import { Select } from "./components/ui/Select";
-import { QuotaBar, windowLabel } from "./components/QuotaBar";
+import { QuotaBar, fmtReset, windowLabel } from "./components/QuotaBar";
 import { UsageTrendChart } from "./components/UsageTrendChart";
 import { DailyUsageBars } from "./components/DailyUsageBars";
 import "./themes.css";
@@ -488,19 +488,95 @@ export default function App() {
   };
 
   if (widgetMode) {
-    const worst = cards
-      .flatMap((s) => s.windows.map((w) => ({ name: PROVIDER_NAMES[s.provider], left: 100 - w.used_percent })))
+    // Barrita view: compact strip — one segment per provider + tightest
+    // window with its 24h sparkline. Clicking opens the extended panel.
+    const worstEntry = cards
+      .flatMap((snap) => snap.windows.map((w) => ({ snap, w, left: 100 - w.used_percent })))
       .sort((a, b) => a.left - b.left)[0];
+    const sparkSamples = worstEntry
+      ? history
+          .filter(
+            (h) =>
+              h.provider === worstEntry.snap.provider &&
+              h.window_id === worstEntry.w.id &&
+              h.sampled_at_unix >= nowSec - 86400,
+          )
+          .sort((a, b) => a.sampled_at_unix - b.sampled_at_unix)
+      : [];
+    const spark = sparkSamples
+      .map((h, i) => {
+        const x = sparkSamples.length < 2 ? 0 : 1 + (i / (sparkSamples.length - 1)) * 116;
+        const y = 20 - (Math.min(100, Math.max(0, h.used_percent)) / 100) * 18;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+    const openBarPanel = async () => {
+      if (isTauri) {
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          await invoke("open_panel");
+          return;
+        } catch {
+          /* fall through */
+        }
+      }
+      location.href = location.pathname;
+    };
     return (
-      <main className="widget" data-theme={theme}>
-        <strong>{t("app.title")}</strong>
-        {worst ? (
-          <span className={worst.left < threshold ? "widget-worst critical" : "widget-worst"}>
-            {worst.name} · {t("quota.left", { percent: Math.round(worst.left) })}
-          </span>
-        ) : (
-          <span>{t("widget.noData")}</span>
-        )}
+      <main
+        className="widget-bar"
+        data-theme={theme}
+        role="button"
+        tabIndex={0}
+        title={t("widget.openPanel")}
+        onClick={() => void openBarPanel()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            void openBarPanel();
+          }
+        }}
+      >
+        <div className="widget-top">
+          <strong>{t("app.title")}</strong>
+          <div className="widget-segs">
+            {sortAlphabetical(cards).map((snap) => {
+              const tightest = snap.windows.reduce(
+                (acc, w) => (acc === null || w.used_percent > acc.used_percent ? w : acc),
+                null as (typeof snap.windows)[number] | null,
+              );
+              const left = tightest ? 100 - tightest.used_percent : 100;
+              const crit = snap.status.kind === "ok" && left < threshold;
+              return (
+                <span key={snap.provider} className={`widget-seg${crit ? " critical" : ""}`} title={PROVIDER_NAMES[snap.provider]}>
+                  <span className="seg-initial">{PROVIDER_NAMES[snap.provider].slice(0, 2).toUpperCase()}</span>
+                  <span className="mini-bar widget-mini">
+                    <span className={`mini-fill${crit ? " critical" : ""}`} style={{ width: `${tightest ? Math.min(100, Math.max(0, tightest.used_percent)) : 0}%` }} />
+                  </span>
+                  <span>{Math.round(left)}%</span>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+        <div className="widget-bottom">
+          {worstEntry ? (
+            <>
+              <span className={worstEntry.left < threshold ? "widget-worst critical" : "widget-worst"}>
+                {PROVIDER_NAMES[worstEntry.snap.provider]} · {windowLabel(t, worstEntry.w)} ·{" "}
+                {t("quota.left", { percent: Math.round(worstEntry.left) })}
+              </span>
+              {spark && (
+                <svg viewBox="0 0 118 22" className="widget-spark" aria-hidden="true" preserveAspectRatio="none">
+                  <polyline points={spark} />
+                </svg>
+              )}
+              <span className="widget-reset">{fmtReset(t, worstEntry.w.resets_at_unix, nowSec)}</span>
+            </>
+          ) : (
+            <span>{t("widget.noData")}</span>
+          )}
+        </div>
       </main>
     );
   }

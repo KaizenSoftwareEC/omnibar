@@ -12,7 +12,8 @@
     "banner": "SYNTHETIC DEMO · OFFLINE — no accounts connected"
   },
   "widget": {
-    "noData": "no data"
+    "noData": "no data",
+    "openPanel": "Click to open the panel"
   },
   "status": {
     "live": "LIVE",

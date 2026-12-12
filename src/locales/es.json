@@ -12,7 +12,8 @@
     "banner": "DEMO SINTÉTICA · SIN CONEXIÓN — ninguna cuenta conectada"
   },
   "widget": {
-    "noData": "sin datos"
+    "noData": "sin datos",
+    "openPanel": "Clic para abrir el panel"
   },
   "status": {
     "live": "ACTIVO",

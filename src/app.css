@@ -49,6 +49,12 @@ body {
   cursor: pointer;
 }
 .overview-row:last-child { border-bottom: 0; }
+/* Extended (wide) window: overview flows in two columns. */
+@media (min-width: 640px) {
+  .overview { display: grid; grid-template-columns: 1fr 1fr; }
+  .overview-row { border-bottom: 1px solid var(--surface-edge); }
+  .overview-row:nth-last-child(-n + 2) { border-bottom: 0; }
+}
 .overview-row:hover { background: var(--bar-track); }
 .overview-row.critical h2,
 .overview-row.critical .ov-meter { color: var(--critical); }
@@ -75,10 +81,26 @@ body {
 
 .app-foot { font-size: 11.5px; color: var(--text-dim); }
 
-.widget {
-  display: flex; gap: 10px; align-items: center; padding: 8px 14px;
-  font-family: var(--font); color: var(--text); background: var(--surface);
+/* Barrita view (widget window): compact strip, distinct from the extended panel. */
+.widget-bar {
+  display: flex; flex-direction: column; gap: 6px;
+  height: 100%; padding: 8px 12px; cursor: pointer; user-select: none;
+  font-family: var(--font); color: var(--text); font-size: 12px;
+  background: var(--surface);
   border: 1px solid var(--surface-edge); border-radius: var(--radius);
-  backdrop-filter: blur(14px); font-size: 13px; user-select: none;
+  backdrop-filter: blur(14px);
 }
+.widget-bar:focus-visible { outline: 1px solid var(--accent); }
+.widget-top { display: flex; align-items: center; gap: 10px; }
+.widget-top strong { font-family: var(--font-display); letter-spacing: 0.04em; }
+.widget-segs { display: flex; gap: 10px; flex: 1; justify-content: space-between; }
+.widget-seg { display: inline-flex; align-items: center; gap: 4px; color: var(--text-dim); }
+.widget-seg.critical { color: var(--critical); font-weight: 700; }
+.seg-initial { font-weight: 700; color: var(--text); }
+.widget-seg.critical .seg-initial { color: var(--critical); }
+.widget-mini { width: 44px; flex: none; display: inline-block; }
+.widget-bottom { display: flex; align-items: center; gap: 10px; min-height: 22px; }
 .widget-worst.critical { color: var(--critical); font-weight: 700; }
+.widget-spark { width: 118px; height: 22px; flex: none; }
+.widget-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.widget-reset { color: var(--text-dim); margin-left: auto; }

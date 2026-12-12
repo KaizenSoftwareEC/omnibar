@@ -50,7 +50,11 @@ theme tokens. Adding a theme = one `[data-theme="…"]` token block in
   provider page shows a 24h dual-line trend (hover/keyboard inspection,
   gaps >30 min hatched + broken line), a today-change stat, last-7-days
   usage-change bars, and CSV export of the sampled history.
-- Tray panel, plus an optional always-on-top floating **widget** (tray menu → *Toggle floating widget*) showing the tightest quota.
+- Two distinct views: the **extended panel window** (pager, charts, settings
+  gear) and the **barrita** — a compact always-on-top strip (tray menu →
+  *Toggle floating widget*) with one mini segment per provider, the
+  tightest window + its 24h sparkline and reset countdown. Clicking the
+  barrita opens the extended panel.
 - Low-quota windows turn critical-red below a remaining threshold (default 20%).
 - Auto-start with Windows (tray menu), refreshes every 5 minutes and on demand.
 - Offline demo mode with synthetic data when running outside the desktop shell.

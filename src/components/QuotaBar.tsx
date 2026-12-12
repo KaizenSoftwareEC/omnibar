@@ -28,7 +28,7 @@ export function windowLabel(t: TFunction, w: QuotaWindow): string {
   return rest.length ? `${translated} · ${rest.map(translatePart).join(" · ")}` : translated;
 }
 
-function fmtReset(t: TFunction, unix: number | null, nowSec: number): string {
+export function fmtReset(t: TFunction, unix: number | null, nowSec: number): string {
   if (unix == null) return "";
   const d = Math.max(0, unix - nowSec);
   const when =
