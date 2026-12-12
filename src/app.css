@@ -105,13 +105,15 @@ main.app > header.app-head { z-index: 20; }
 /* Barrita view (widget window): compact strip, distinct from the extended panel. */
 .widget-bar {
   display: flex; flex-direction: column; gap: 6px;
-  height: 100%; padding: 8px 12px; cursor: grab; user-select: none;
+  width: 100%; height: 100%; padding: 8px 12px; cursor: grab; user-select: none;
   font-family: var(--font); color: var(--text); font-size: 12px;
   background: var(--surface);
-  border: 1px solid var(--surface-edge); border-radius: var(--radius);
+  /* No own border/outline: the bar fills its window edge-to-edge, so there
+     is exactly one contour (no box-inside-a-box look). */
+  border: 0; border-radius: var(--radius);
   backdrop-filter: blur(14px);
 }
-.widget-bar:focus-visible { outline: 1px solid var(--accent); }
+.widget-bar:focus-visible { outline: none; }
 .widget-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .widget-top strong { font-family: var(--font-display); letter-spacing: 0.04em; }
 .widget-segs { display: flex; gap: 6px; flex: 1; justify-content: space-between; min-width: 0; }
