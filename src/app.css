@@ -36,8 +36,12 @@ main.app > header.app-head { z-index: 20; }
   /* Personalized themed border instead of the Windows window frame. */
   background: var(--bg);
   border: 1px solid var(--surface-edge);
-  border-radius: var(--radius);
+  /* Corner radius follows Windows' own default (8px), not the theme's. */
+  border-radius: 8px;
 }
+/* Like Windows itself: maximized windows lose the rounding (square). */
+html[data-window-state="maximized"] .app,
+html[data-window-state="maximized"] .widget-bar { border-radius: 0; }
 /* Settings sidebar layout (Gentle Shell style Configuration). */
 .settings { height: 100%; }
 .settings-layout { display: flex; align-items: stretch; height: 100%; min-height: 420px; }
@@ -181,9 +185,9 @@ main.app > header.app-head { z-index: 20; }
   width: 100%; height: 100%; padding: 8px 12px; cursor: grab; user-select: none;
   font-family: var(--font); color: var(--text); font-size: 12px;
   background: var(--bg);
-  /* Solid (opaque themed background, never glassy) with the theme's rounded
-     corners; the bar fills its window edge-to-edge with one themed border. */
-  border: 1px solid var(--surface-edge); border-radius: var(--radius);
+  /* Solid (opaque themed background, never glassy) with Windows' default
+     8px corners; the bar fills its window edge-to-edge with one border. */
+  border: 1px solid var(--surface-edge); border-radius: 8px;
   backdrop-filter: blur(14px);
 }
 .widget-bar:focus-visible { outline: none; }

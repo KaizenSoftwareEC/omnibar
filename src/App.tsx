@@ -654,6 +654,36 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Track maximized state so window corners go square (Windows behavior).
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const win = getCurrentWindow();
+        const apply = async () => {
+          document.documentElement.dataset.windowState = (await win.isMaximized())
+            ? "maximized"
+            : "windowed";
+        };
+        await apply();
+        const unlistenFn = await win.onResized(() => {
+          void apply();
+        });
+        if (cancelled) unlistenFn();
+        else unlisten = unlistenFn;
+      } catch {
+        /* window API unavailable */
+      }
+    })();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
   useEffect(() => {
     void refresh();
     void fetchSettings().then((s) => {
