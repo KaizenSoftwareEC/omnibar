@@ -93,10 +93,12 @@ fn tray_labels(
     &'static str,
     &'static str,
     &'static str,
+    &'static str,
 ) {
     match lang {
         "es" => (
             "Actualizar cuotas",
+            "Configuración",
             "Alternar widget flotante",
             "Iniciar con Windows",
             "Salir de OmniBar",
@@ -104,6 +106,7 @@ fn tray_labels(
         ),
         _ => (
             "Refresh quotas",
+            "Settings",
             "Toggle floating widget",
             "Start with Windows",
             "Quit OmniBar",
@@ -117,14 +120,21 @@ fn tray_menu(
     lang: &str,
 ) -> Result<tauri::menu::Menu<tauri::Wry>, Box<dyn std::error::Error>> {
     use tauri::menu::{Menu, MenuItem};
-    let (refresh, widget, autostart, quit, _) = tray_labels(lang);
+    let (refresh, settings, widget, autostart, quit, _) = tray_labels(lang);
     let refresh_item = MenuItem::with_id(app, "refresh", refresh, true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", settings, true, None::<&str>)?;
     let widget_item = MenuItem::with_id(app, "widget", widget, true, None::<&str>)?;
     let autostart_item = MenuItem::with_id(app, "autostart", autostart, true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
     Ok(Menu::with_items(
         app,
-        &[&refresh_item, &widget_item, &autostart_item, &quit_item],
+        &[
+            &refresh_item,
+            &settings_item,
+            &widget_item,
+            &autostart_item,
+            &quit_item,
+        ],
     )?)
 }
 
@@ -450,7 +460,7 @@ fn update_settings(
         if let Some(tray) = app.tray_by_id("omnibar-tray") {
             let menu = tray_menu(&app, &updated.language).map_err(|e| e.to_string())?;
             tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
-            let (_, _, _, _, tooltip) = tray_labels(&updated.language);
+            let (_, _, _, _, _, tooltip) = tray_labels(&updated.language);
             tray.set_tooltip(Some(tooltip)).map_err(|e| e.to_string())?;
         }
     }
@@ -490,6 +500,20 @@ fn delete_secret(state: tauri::State<'_, Arc<AppState>>, provider: String) -> Re
         .store
         .delete(provider, "default")
         .map_err(|e| e.to_string())
+}
+
+fn show_window(app: &tauri::AppHandle, label: &str) {
+    use tauri::Manager;
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Open the standalone Settings window (same navigation as reference apps).
+#[tauri::command]
+fn open_settings(app: tauri::AppHandle) {
+    show_window(&app, "settings");
 }
 
 fn toggle_window(app: &tauri::AppHandle, label: &str) {
@@ -535,7 +559,7 @@ fn main() {
             }
             let lang = current_settings(&state).language;
             let menu = tray_menu(app.handle(), &lang)?;
-            let (_, _, _, _, tooltip) = tray_labels(&lang);
+            let (_, _, _, _, _, tooltip) = tray_labels(&lang);
 
             let tray = TrayIconBuilder::with_id("omnibar-tray")
                 .icon(
@@ -557,6 +581,7 @@ fn main() {
                         });
                         toggle_window(app, "panel");
                     }
+                    "settings" => show_window(app, "settings"),
                     "widget" => toggle_window(app, "widget"),
                     "autostart" => {
                         use tauri_plugin_autostart::ManagerExt as _;
@@ -605,7 +630,8 @@ fn main() {
             save_secret,
             delete_secret,
             get_settings,
-            update_settings
+            update_settings,
+            open_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running OmniBar");

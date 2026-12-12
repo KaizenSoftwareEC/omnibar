@@ -23,6 +23,16 @@
         "skipTaskbar": true
       },
       {
+        "label": "settings",
+        "title": "OmniBar Settings",
+        "url": "index.html?window=settings",
+        "width": 460,
+        "height": 680,
+        "minWidth": 340,
+        "visible": false,
+        "resizable": true
+      },
+      {
         "label": "widget",
         "title": "OmniBar Widget",
         "url": "index.html?window=widget",
