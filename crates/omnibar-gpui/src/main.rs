@@ -1,21 +1,27 @@
-//! OmniBar GPUI shell — panel surface (S6/T7).
+//! OmniBar GPUI shell — panel + Settings surfaces (S6/T7–T9).
 //!
-//! Native Rust UI over `omnibar-core` snapshots: no WebView, no renderer
-//! IPC, secrets never leave this process (same invariant as the Tauri
-//! shell). This slice renders the visual-only panel: themed titlebar,
-//! alphabetical provider cards with quota bars, and the honest empty
-//! state when no provider is configured. Backend fetch, Settings, tray
-//! and widget surfaces land in T8–T10; locale/theme loading in T9/T11.
+//! Native Rust UI over the shared `omnibar-service` backend: no WebView,
+//! no renderer IPC, secrets never leave this process (same invariant as
+//! the Tauri shell). The panel is visual-only (provider cards, quota
+//! bars, honest empty state); configuration lives in the Settings
+//! window. Tray/widget surfaces land in T10; full themes/scenes in T11.
+
+mod i18n;
+mod settings;
+mod text_input;
 
 use gpui::{
-    div, px, rgb, size, App, AppContext, Bounds, Context, IntoElement, ParentElement, QuitMode,
-    Render, Styled, TaskExt, Window, WindowBounds, WindowOptions,
+    div, px, rgb, size, App, AppContext, Bounds, Context, InteractiveElement, IntoElement,
+    ParentElement, QuitMode, Render, SharedString, StatefulInteractiveElement, Styled, TaskExt,
+    Window, WindowBounds, WindowOptions,
 };
 use gpui_platform::application;
+use i18n::Locales;
 use omnibar_core::{
     configured_panel_snapshots, ProviderSnapshot, SnapshotStatus, CRITICAL_REMAINING_PERCENT,
 };
-use omnibar_service::{compute_snapshots, AppState};
+use omnibar_service::{compute_snapshots, current_settings, AppState};
+use settings::SettingsView;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -31,6 +37,19 @@ fn config_dir() -> Option<PathBuf> {
     } else {
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join(IDENTIFIER))
     }
+}
+
+/// Process-wide tokio runtime backing service calls (reqwest + login
+/// polling tasks). GPUI's own executor drives the UI; service futures
+/// run here via `block_on`/`spawn` from background threads.
+pub(crate) fn tokio_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime")
+    })
 }
 
 /// Gentle theme tokens (`src/themes.css` `[data-theme="gentle"]`) as RGB.
@@ -54,6 +73,9 @@ struct PanelView {
     /// Raw snapshots; the canonical configured-only + alphabetical rule
     /// (`configured_panel_snapshots`, core) is applied at render time.
     snapshots: Vec<ProviderSnapshot>,
+    state: Arc<AppState>,
+    lang: String,
+    locales: Locales,
 }
 
 impl PanelView {
@@ -138,15 +160,20 @@ impl PanelView {
             );
         }
 
-        // `detail` may carry an i18n key until the locale loader lands (T9);
-        // expired-session copy is user-facing state, never a secret.
+        // `detail` may carry an i18n key (translated via the shared
+        // locales); expired-session copy is user-facing, never a secret.
         if !matches!(snap.status, SnapshotStatus::Ok) {
             if let Some(detail) = &snap.detail {
+                let text = if detail.starts_with("detail.") {
+                    self.locales.t(&self.lang, detail)
+                } else {
+                    detail.clone()
+                };
                 card = card.child(
                     div()
                         .text_sm()
                         .text_color(rgb(Gentle::TEXT_DIM))
-                        .child(detail.clone()),
+                        .child(text),
                 );
             }
         }
@@ -155,15 +182,18 @@ impl PanelView {
 }
 
 impl Render for PanelView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = configured_panel_snapshots(&self.snapshots);
 
         let mut content = div().flex().flex_col().gap_3().p_3();
         if panel.is_empty() {
-            // Honest empty state (locale key `app.empty`; ES/EN loading in T9).
-            content = content.child(div().text_sm().text_color(rgb(Gentle::TEXT_DIM)).child(
-                "No data yet. Open the desktop app and sign in to see your usage.".to_string(),
-            ));
+            // Honest empty state (locale key `app.empty`, ES/EN shared JSON).
+            content = content.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(Gentle::TEXT_DIM))
+                    .child(self.locales.t(&self.lang, "app.empty")),
+            );
         } else {
             for snap in &panel {
                 content = content.child(self.card(snap));
@@ -181,10 +211,49 @@ impl Render for PanelView {
                     .h(px(36.0))
                     .flex()
                     .items_center()
+                    .justify_between()
                     .px_3()
                     .border_b_1()
                     .border_color(rgb(Gentle::SURFACE_EDGE))
-                    .child(div().text_sm().child("OmniBar".to_string())),
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(self.locales.t(&self.lang, "app.title")),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from("open-settings"))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(Gentle::SURFACE_EDGE)))
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                let state = this.state.clone();
+                                let bounds = Bounds::centered(None, size(px(760.0), px(560.0)), cx);
+                                let _ = cx.open_window(
+                                    WindowOptions {
+                                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                                        is_resizable: true,
+                                        ..Default::default()
+                                    },
+                                    move |_, cx| {
+                                        let view =
+                                            cx.new(|cx| SettingsView::new(state.clone(), cx));
+                                        let refresh_state = state.clone();
+                                        view.update(cx, |_, cx| {
+                                            SettingsView::spawn_refresh(refresh_state, cx)
+                                        });
+                                        view
+                                    },
+                                );
+                            }))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .child(self.locales.t(&self.lang, "settings.title")),
+                            ),
+                    ),
             )
             .child(content)
     }
@@ -213,19 +282,19 @@ fn main() {
                 },
                 move |_, cx| {
                     let task_state = window_state.clone();
+                    let lang = current_settings(&window_state).language;
                     let view = cx.new(|_| PanelView {
                         snapshots: Vec::new(),
+                        state: window_state.clone(),
+                        lang,
+                        locales: Locales::load(),
                     });
                     view.update(cx, |_, cx| {
                         cx.spawn(async move |this, cx| {
                             let snaps = cx
                                 .background_executor()
                                 .spawn(async move {
-                                    let rt = tokio::runtime::Builder::new_current_thread()
-                                        .enable_all()
-                                        .build()
-                                        .expect("tokio runtime for snapshot fetch");
-                                    rt.block_on(compute_snapshots(&task_state))
+                                    tokio_runtime().block_on(compute_snapshots(&task_state))
                                 })
                                 .await;
                             let _ = this.update(cx, |view, cx| {
