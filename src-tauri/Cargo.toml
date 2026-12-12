@@ -7,6 +7,7 @@ description = "OmniBar — Windows tray bar for AI plan quotas and balances (Ant
 
 [dependencies]
 omnibar-core = { path = "../crates/omnibar-core" }
+omnibar-service = { path = "../crates/omnibar-service" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["tray-icon"] }

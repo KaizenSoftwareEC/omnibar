@@ -15,6 +15,23 @@ use gpui_platform::application;
 use omnibar_core::{
     configured_panel_snapshots, ProviderSnapshot, SnapshotStatus, CRITICAL_REMAINING_PERCENT,
 };
+use omnibar_service::{compute_snapshots, AppState};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Tauri `app_config_dir` equivalent (`src-tauri/tauri.conf.json` identifier),
+/// so the GPUI shell reads the same settings.json/history.jsonl the Tauri
+/// shell wrote. Secrets are shared too (same vault service + ids).
+fn config_dir() -> Option<PathBuf> {
+    const IDENTIFIER: &str = "dev.omnibar.app";
+    if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|v| PathBuf::from(v).join(IDENTIFIER))
+    } else if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
+        Some(PathBuf::from(x).join(IDENTIFIER))
+    } else {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join(IDENTIFIER))
+    }
+}
 
 /// Gentle theme tokens (`src/themes.css` `[data-theme="gentle"]`) as RGB.
 /// T11 replaces this struct with the full 47-theme token registry.
@@ -177,19 +194,48 @@ fn main() {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
+            // Shared backend service (T8): same settings/history/vault as
+            // the Tauri shell. First fetch runs async on the background
+            // executor (reqwest needs a tokio reactor — block_on there).
+            let state = Arc::new(AppState::new());
+            if let Some(dir) = config_dir() {
+                state.load_from_config_dir(&dir);
+            }
             // Panel is fixed-size like the Tauri panel surface (320px visual
             // column, not user-draggable); frameless themed chrome is T10.
             let bounds = Bounds::centered(None, size(px(320.0), px(520.0)), cx);
+            let window_state = state.clone();
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     is_resizable: false,
                     ..Default::default()
                 },
-                |_, cx| {
-                    cx.new(|_| PanelView {
+                move |_, cx| {
+                    let task_state = window_state.clone();
+                    let view = cx.new(|_| PanelView {
                         snapshots: Vec::new(),
-                    })
+                    });
+                    view.update(cx, |_, cx| {
+                        cx.spawn(async move |this, cx| {
+                            let snaps = cx
+                                .background_executor()
+                                .spawn(async move {
+                                    let rt = tokio::runtime::Builder::new_current_thread()
+                                        .enable_all()
+                                        .build()
+                                        .expect("tokio runtime for snapshot fetch");
+                                    rt.block_on(compute_snapshots(&task_state))
+                                })
+                                .await;
+                            let _ = this.update(cx, |view, cx| {
+                                view.snapshots = snaps;
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    });
+                    view
                 },
             )
             .detach_and_log_err(cx);

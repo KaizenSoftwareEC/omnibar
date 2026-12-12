@@ -7,5 +7,7 @@ description = "OmniBar GPUI shell: native Rust panel over omnibar-core (S6 migra
 
 [dependencies]
 omnibar-core = { path = "../omnibar-core" }
+omnibar-service = { path = "../omnibar-service" }
+tokio = { version = "1", features = ["rt", "time"] }
 gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["font-kit", "wayland", "x11"] }

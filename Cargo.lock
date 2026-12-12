@@ -4761,6 +4761,7 @@ version = "0.1.0"
 dependencies = [
  "keyring",
  "omnibar-core",
+ "omnibar-service",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -4788,6 +4789,20 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "omnibar-core",
+ "omnibar-service",
+ "tokio",
+]
+
+[[package]]
+name = "omnibar-service"
+version = "0.1.0"
+dependencies = [
+ "keyring",
+ "omnibar-core",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
