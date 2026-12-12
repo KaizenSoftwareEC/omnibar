@@ -7,6 +7,11 @@ body {
   background: var(--bg);
 }
 
+/* Widget window is transparent: rounded bar corners must show the desktop,
+   not an opaque page background. */
+html:has(.widget-bar),
+body:has(.widget-bar) { background: transparent; }
+
 /* Minimal themed scrollbars everywhere (menus, pages, charts). */
 * { scrollbar-width: thin; scrollbar-color: var(--surface-edge) transparent; }
 *::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -108,9 +113,10 @@ main.app > header.app-head { z-index: 20; }
   width: 100%; height: 100%; padding: 8px 12px; cursor: grab; user-select: none;
   font-family: var(--font); color: var(--text); font-size: 12px;
   background: var(--surface);
-  /* No own border/outline: the bar fills its window edge-to-edge, so there
-     is exactly one contour (no box-inside-a-box look). */
-  border: 0; border-radius: var(--radius);
+  /* One themed contour only (the window has no shadow/frame): the bar
+     fills its window edge-to-edge, rounded corners stay transparent to the
+     desktop (page background goes transparent in widget windows, below). */
+  border: 1px solid var(--surface-edge); border-radius: var(--radius);
   backdrop-filter: blur(14px);
 }
 .widget-bar:focus-visible { outline: none; }
