@@ -254,3 +254,21 @@ fn is_critical_behavior_unchanged() {
     // is_critical ignores stale today; the alert engine gates on stale instead.
     assert!(stale.is_critical(20.0));
 }
+
+#[test]
+fn stored_credential_surfaces_absolute_expiry() {
+    use core::auth::parse_stored_secret;
+    // New-format vault JSON carries the absolute expiry stamped at store time.
+    let json = r#"{"access_token":"a","refresh_token":"r","expires_at_unix":1700604800}"#;
+    let cred = parse_stored_secret(json);
+    assert_eq!(cred.access_token, "a");
+    assert_eq!(cred.expires_at_unix, Some(1_700_604_800));
+
+    // Legacy vault JSON (only a relative expires_in) cannot derive an
+    // absolute expiry — stays None instead of guessing.
+    let legacy = r#"{"access_token":"a","expires_in_secs":3600}"#;
+    assert_eq!(parse_stored_secret(legacy).expires_at_unix, None);
+
+    // Pasted raw keys never expire.
+    assert_eq!(parse_stored_secret("sk-pasted").expires_at_unix, None);
+}

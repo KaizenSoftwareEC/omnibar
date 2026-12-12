@@ -140,7 +140,17 @@ pub(crate) fn store_tokens(
     provider: ProviderId,
     tokens: &TokenSet,
 ) -> Result<(), String> {
-    let secret = serde_json::to_string(tokens).map_err(|e| e.to_string())?;
+    // Stamp the absolute expiry at store time so later reads can warn about
+    // credentials nearing expiry (ROADMAP §1). Relative `expires_in_secs`
+    // alone cannot be turned back into a deadline.
+    let mut stamped = tokens.clone();
+    if stamped.expires_at_unix.is_none() {
+        if let Some(ttl) = stamped.expires_in_secs {
+            stamped.expires_at_unix =
+                Some(crate::pipeline::now_unix() + ttl.min(i64::MAX as u64) as i64);
+        }
+    }
+    let secret = serde_json::to_string(&stamped).map_err(|e| e.to_string())?;
     state
         .store
         .set(provider, "default", &secret)

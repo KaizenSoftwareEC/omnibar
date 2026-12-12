@@ -113,6 +113,24 @@ pub(crate) fn record_samples(state: &AppState, snap: &ProviderSnapshot) {
     }
 }
 
+/// Absolute credential expiry per provider (metadata only — the secret
+/// itself never leaves the vault). Providers with pasted keys, no credential,
+/// or legacy vault entries without a stamped expiry report `None`.
+pub fn credential_expiries(state: &AppState) -> HashMap<ProviderId, Option<i64>> {
+    ProviderId::all_ordered()
+        .into_iter()
+        .map(|p| {
+            let exp = state
+                .store
+                .get(p, "default")
+                .ok()
+                .flatten()
+                .and_then(|s| core::auth::parse_stored_secret(&s).expires_at_unix);
+            (p, exp)
+        })
+        .collect()
+}
+
 impl AppState {
     /// Empty state; call [`AppState::load_from_config_dir`] once the OS
     /// config dir is known (called once at startup).

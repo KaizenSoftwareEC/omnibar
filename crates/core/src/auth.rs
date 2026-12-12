@@ -35,6 +35,10 @@ pub struct TokenSet {
     pub refresh_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_in_secs: Option<u64>,
+    /// Absolute expiry (unix secs) stamped when the set is stored; legacy
+    /// vault entries without it simply have no derivable expiry.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub expires_at_unix: Option<i64>,
 }
 
 /// A stored vault secret, normalized: pasted raw tokens/API keys become an
@@ -43,6 +47,9 @@ pub struct TokenSet {
 pub struct StoredCredential {
     pub access_token: String,
     pub refresh_token: Option<String>,
+    /// Absolute expiry (unix secs) when the vault entry carries one; pasted
+    /// raw keys and legacy entries have none.
+    pub expires_at_unix: Option<i64>,
 }
 
 pub fn parse_stored_secret(secret: &str) -> StoredCredential {
@@ -54,6 +61,7 @@ pub fn parse_stored_secret(secret: &str) -> StoredCredential {
                 return StoredCredential {
                     access_token: tokens.access_token,
                     refresh_token: refresh,
+                    expires_at_unix: tokens.expires_at_unix,
                 };
             }
         }
@@ -61,6 +69,7 @@ pub fn parse_stored_secret(secret: &str) -> StoredCredential {
     StoredCredential {
         access_token: trimmed.to_string(),
         refresh_token: None,
+        expires_at_unix: None,
     }
 }
 
@@ -76,6 +85,7 @@ pub fn parse_token_response(v: &Value) -> Result<TokenSet, String> {
             .and_then(|x| x.as_str())
             .map(str::to_string),
         expires_in_secs: v.get("expires_in").and_then(|x| x.as_u64()),
+        expires_at_unix: None,
     })
 }
 

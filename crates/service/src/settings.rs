@@ -1,8 +1,37 @@
 //! Persisted user settings: shape, validation, merge-update.
 
 use crate::state::AppState;
+use core::ProviderId;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
+
+fn default_true() -> bool {
+    true
+}
+
+/// Per-provider alert threshold override, persisted by vault id ("claude", …).
+/// `disabled` wins over `custom_percent`; neither set means follow the global
+/// threshold. Absent providers follow the global threshold too.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderAlertSetting {
+    pub custom_percent: Option<f64>,
+    pub disabled: bool,
+}
+
+impl Default for ProviderAlertSetting {
+    fn default() -> Self {
+        Self {
+            custom_percent: None,
+            disabled: false,
+        }
+    }
+}
+
+fn clean_threshold(v: Option<f64>) -> Option<f64> {
+    v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 100.0))
+}
 
 /// User configuration persisted next to the app (`settings.json` in the OS
 /// config dir). The frontend mirrors language/theme from here so the tray
@@ -37,6 +66,23 @@ pub struct AppSettings {
     pub line_height: f32,
     pub refresh_interval_minutes: u64,
     pub alert_threshold_percent: f64,
+    /// Windows toast on threshold breach (ROADMAP §1). Default on.
+    #[serde(default = "default_true")]
+    pub alerts_toast_enabled: bool,
+    /// Alert sound on breach. Default off.
+    #[serde(default)]
+    pub alerts_sound_enabled: bool,
+    /// On-screen overlay alert on breach. Default on.
+    #[serde(default = "default_true")]
+    pub alerts_overlay_enabled: bool,
+    /// Per-window-kind threshold overrides (remaining %); None = unset.
+    #[serde(default)]
+    pub alert_session_threshold_percent: Option<f64>,
+    #[serde(default)]
+    pub alert_weekly_threshold_percent: Option<f64>,
+    /// Per-provider overrides keyed by vault id; absent = Global.
+    #[serde(default)]
+    pub provider_thresholds: HashMap<String, ProviderAlertSetting>,
     /// Show the widget bar at startup (independent surface toggle).
     #[serde(default)]
     pub widget_on_startup: bool,
@@ -62,6 +108,12 @@ impl Default for AppSettings {
             line_height: 0.0,
             refresh_interval_minutes: 5,
             alert_threshold_percent: 20.0,
+            alerts_toast_enabled: true,
+            alerts_sound_enabled: false,
+            alerts_overlay_enabled: true,
+            alert_session_threshold_percent: None,
+            alert_weekly_threshold_percent: None,
+            provider_thresholds: HashMap::new(),
             widget_on_startup: false,
             panel_on_startup: false,
             widget_position: None,
@@ -160,7 +212,46 @@ impl AppSettings {
             self.alert_threshold_percent = 20.0;
         }
         self.alert_threshold_percent = self.alert_threshold_percent.clamp(0.0, 100.0);
+        self.alert_session_threshold_percent =
+            clean_threshold(self.alert_session_threshold_percent);
+        self.alert_weekly_threshold_percent = clean_threshold(self.alert_weekly_threshold_percent);
+        let known: Vec<&str> = ProviderId::all_ordered()
+            .iter()
+            .map(|p| p.vault_id())
+            .collect();
+        self.provider_thresholds.retain(|k, v| {
+            v.custom_percent = clean_threshold(v.custom_percent);
+            known.contains(&k.as_str())
+        });
         self
+    }
+
+    /// Build the pure evaluator config from the persisted alert fields.
+    pub fn alert_config(&self) -> core::alerts::AlertConfig {
+        let mut per_provider = HashMap::new();
+        for (key, setting) in &self.provider_thresholds {
+            let Some(provider) = ProviderId::all_ordered()
+                .into_iter()
+                .find(|p| p.vault_id() == key)
+            else {
+                continue;
+            };
+            let mode = if setting.disabled {
+                core::alerts::ProviderThresholdMode::Off
+            } else if let Some(v) = setting.custom_percent {
+                core::alerts::ProviderThresholdMode::Custom(v)
+            } else {
+                core::alerts::ProviderThresholdMode::Global
+            };
+            per_provider.insert(provider, mode);
+        }
+        core::alerts::AlertConfig {
+            global_threshold_percent: self.alert_threshold_percent,
+            session_threshold_percent: self.alert_session_threshold_percent,
+            weekly_threshold_percent: self.alert_weekly_threshold_percent,
+            per_provider,
+            reset_soon_secs: core::alerts::DEFAULT_RESET_SOON_SECS,
+        }
     }
 
     pub(crate) fn load(path: &PathBuf) -> Self {
@@ -206,6 +297,12 @@ pub struct SettingsPatch {
     pub line_height: Option<f32>,
     pub refresh_interval_minutes: Option<u64>,
     pub alert_threshold_percent: Option<f64>,
+    pub alerts_toast_enabled: Option<bool>,
+    pub alerts_sound_enabled: Option<bool>,
+    pub alerts_overlay_enabled: Option<bool>,
+    pub alert_session_threshold_percent: Option<Option<f64>>,
+    pub alert_weekly_threshold_percent: Option<Option<f64>>,
+    pub provider_thresholds: Option<HashMap<String, ProviderAlertSetting>>,
     pub widget_on_startup: Option<bool>,
     pub panel_on_startup: Option<bool>,
     pub widget_position: Option<Option<(i32, i32)>>,
@@ -251,6 +348,24 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     if let Some(alert_threshold_percent) = patch.alert_threshold_percent {
         updated.alert_threshold_percent = alert_threshold_percent;
     }
+    if let Some(v) = patch.alerts_toast_enabled {
+        updated.alerts_toast_enabled = v;
+    }
+    if let Some(v) = patch.alerts_sound_enabled {
+        updated.alerts_sound_enabled = v;
+    }
+    if let Some(v) = patch.alerts_overlay_enabled {
+        updated.alerts_overlay_enabled = v;
+    }
+    if let Some(v) = patch.alert_session_threshold_percent {
+        updated.alert_session_threshold_percent = v;
+    }
+    if let Some(v) = patch.alert_weekly_threshold_percent {
+        updated.alert_weekly_threshold_percent = v;
+    }
+    if let Some(v) = patch.provider_thresholds {
+        updated.provider_thresholds = v;
+    }
     if let Some(widget_on_startup) = patch.widget_on_startup {
         updated.widget_on_startup = widget_on_startup;
     }
@@ -266,4 +381,123 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     persist_settings(state, &updated)?;
     Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn alert_defaults_toast_and_overlay_on_sound_off() {
+        let s = AppSettings::default();
+        assert!(s.alerts_toast_enabled);
+        assert!(s.alerts_overlay_enabled);
+        assert!(!s.alerts_sound_enabled);
+        assert_eq!(s.alert_session_threshold_percent, None);
+        assert_eq!(s.alert_weekly_threshold_percent, None);
+        assert!(s.provider_thresholds.is_empty());
+    }
+
+    #[test]
+    fn legacy_settings_json_keeps_alert_defaults() {
+        // Old settings.json without any alert fields must load with defaults.
+        let s: AppSettings =
+            serde_json::from_str(r#"{"language":"es"}"#).expect("legacy settings parse");
+        let s = s.normalized();
+        assert_eq!(s.language, "es");
+        assert!(s.alerts_toast_enabled);
+        assert!(s.alerts_overlay_enabled);
+        assert!(!s.alerts_sound_enabled);
+    }
+
+    #[test]
+    fn patch_toggles_and_per_window_thresholds_set_and_clear() {
+        let state = AppState::new();
+        let updated = settings_update(
+            &state,
+            SettingsPatch {
+                alerts_toast_enabled: Some(false),
+                alerts_sound_enabled: Some(true),
+                alert_session_threshold_percent: Some(Some(30.0)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!updated.alerts_toast_enabled);
+        assert!(updated.alerts_sound_enabled);
+        assert_eq!(updated.alert_session_threshold_percent, Some(30.0));
+
+        let cleared = settings_update(
+            &state,
+            SettingsPatch {
+                alert_session_threshold_percent: Some(None),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared.alert_session_threshold_percent, None);
+    }
+
+    #[test]
+    fn normalization_clamps_thresholds_and_filters_providers() {
+        let mut map = HashMap::new();
+        map.insert(
+            "claude".to_string(),
+            ProviderAlertSetting {
+                custom_percent: Some(150.0),
+                disabled: false,
+            },
+        );
+        map.insert(
+            "bogus-provider".to_string(),
+            ProviderAlertSetting {
+                custom_percent: Some(10.0),
+                disabled: false,
+            },
+        );
+        let mut s = AppSettings::default();
+        s.alert_session_threshold_percent = Some(250.0);
+        s.alert_weekly_threshold_percent = Some(f64::NAN);
+        s.provider_thresholds = map;
+        let s = s.normalized();
+        assert_eq!(s.alert_session_threshold_percent, Some(100.0));
+        assert_eq!(s.alert_weekly_threshold_percent, None);
+        assert!(!s.provider_thresholds.contains_key("bogus-provider"));
+        assert_eq!(s.provider_thresholds["claude"].custom_percent, Some(100.0));
+    }
+
+    #[test]
+    fn alert_config_maps_provider_modes() {
+        use core::alerts::ProviderThresholdMode;
+        use core::ProviderId;
+        let mut s = AppSettings::default();
+        s.alert_threshold_percent = 25.0;
+        s.alert_session_threshold_percent = Some(30.0);
+        s.provider_thresholds.insert(
+            "claude".into(),
+            ProviderAlertSetting {
+                custom_percent: Some(10.0),
+                disabled: false,
+            },
+        );
+        s.provider_thresholds.insert(
+            "kimi".into(),
+            ProviderAlertSetting {
+                custom_percent: None,
+                disabled: true,
+            },
+        );
+        let cfg = s.alert_config();
+        assert_eq!(cfg.global_threshold_percent, 25.0);
+        assert_eq!(
+            cfg.per_provider.get(&ProviderId::Claude),
+            Some(&ProviderThresholdMode::Custom(10.0))
+        );
+        assert_eq!(
+            cfg.per_provider.get(&ProviderId::Kimi),
+            Some(&ProviderThresholdMode::Off)
+        );
+        assert!(!cfg.per_provider.contains_key(&ProviderId::Codex));
+    }
 }
