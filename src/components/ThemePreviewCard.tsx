@@ -12,11 +12,15 @@ export function ThemePreviewCard({
   label,
   active,
   onSelect,
+  sky,
+  scene,
 }: {
   id: ThemeId;
   label: string;
   active: boolean;
   onSelect: (id: ThemeId) => void;
+  sky?: readonly string[];
+  scene?: string;
 }) {
   return (
     <button
@@ -25,6 +29,11 @@ export function ThemePreviewCard({
       data-theme={id}
       aria-pressed={active}
       onClick={() => onSelect(id)}
+      style={
+        sky && sky.length > 0
+          ? { backgroundImage: `linear-gradient(180deg, ${sky.join(", ")})` }
+          : undefined
+      }
     >
       <span className="tp-head">
         <span className="tp-dot" />
@@ -44,6 +53,7 @@ export function ThemePreviewCard({
         <i className="tp-swatch sw-critical" />
       </span>
       <span className="tp-name">{label}</span>
+      {scene && <span className="tp-scene">{scene}</span>}
     </button>
   );
 }

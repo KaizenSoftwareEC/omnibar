@@ -28,6 +28,7 @@ import { DailyUsageBars } from "./components/DailyUsageBars";
 import { ProviderIcon } from "./components/ProviderIcon";
 import { WindowTitleBar } from "./components/WindowControls";
 import { ThemePreviewCard } from "./components/ThemePreviewCard";
+import { AnimatedBackground } from "./components/AnimatedBackground";
 import { MONO_FONT_OPTIONS, UI_FONT_OPTIONS, fontStack, isFontId } from "./fonts/registry";
 import "./themes.css";
 import "./app.css";
@@ -317,6 +318,8 @@ function SettingsContent(props: SettingsContentProps) {
             label={th.label}
             active={props.settings.theme === th.id}
             onSelect={(id) => props.onUpdate({ theme: id })}
+            sky={"sky" in th ? th.sky : undefined}
+            scene={"scene" in th ? th.scene : undefined}
           />
         ))}
       </div>
@@ -677,6 +680,31 @@ export default function App() {
   const currentPage: PanelPage = PANEL_PAGES[pageIndex] ?? "overview";
   const providerSnap =
     currentPage === "overview" ? undefined : snaps.find((s) => s.provider === currentPage);
+  const currentThemeDef = THEMES.find((th) => th.id === settings.theme) ?? THEMES[0];
+  const defAny = currentThemeDef as {
+    scene?: string; sky?: string[]; veil?: number; cell?: number;
+    bg?: string; text?: string; accent?: string;
+  };
+  const animatedDef = {
+    scene: defAny.scene,
+    sky: defAny.sky,
+    veil: defAny.veil,
+    cell: defAny.cell,
+    bg: defAny.bg ?? "#06080f",
+    text: defAny.text ?? "#f3f6f9",
+    accent: defAny.accent ?? "#7fb4ca",
+  };
+  const animatedColors = {
+    bg: animatedDef.bg,
+    text: animatedDef.text,
+    muted: animatedDef.text,
+    accent: animatedDef.accent,
+    info: animatedDef.accent,
+    success: "#8fe3b0",
+    warning: "#f2c879",
+    danger: "#ff8fa3",
+    light: animatedDef.text,
+  };
   const settingsProps: SettingsContentProps = {
     t,
     snaps,
@@ -830,6 +858,7 @@ export default function App() {
     // Standalone Settings window (tray menu / gear button), like references.
     return (
       <main className="app">
+        <AnimatedBackground themeDef={animatedDef} colors={animatedColors} />
         <WindowTitleBar title={t("settings.title")} />
         <SettingsContent {...settingsProps} />
       </main>
@@ -840,6 +869,7 @@ export default function App() {
     // In-panel fallback when there is no separate Tauri settings window.
     return (
       <main className="app">
+        <AnimatedBackground themeDef={animatedDef} colors={animatedColors} />
         <WindowTitleBar title={t("settings.title")} />
         <header className="app-head">
           <Button onClick={() => setSettingsOpen(false)}>‹ {t("nav.back")}</Button>
@@ -875,6 +905,7 @@ export default function App() {
         dragStartXRef.current = null;
       }}
     >
+      <AnimatedBackground themeDef={animatedDef} colors={animatedColors} />
       <WindowTitleBar
         title={
           currentPage === "overview"
