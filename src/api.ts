@@ -117,7 +117,9 @@ export function computeDailyDeltas(
   return out;
 }
 
-export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+export const isTauri =
+  typeof window !== "undefined" &&
+  ("__TAURI_INTERNALS__" in window || "__TAURI__" in window || window.location.protocol === "tauri:");
 
 /** Desktop app: persisted settings from the Rust backend (null outside it). */
 export async function fetchSettings(): Promise<AppSettings | null> {
