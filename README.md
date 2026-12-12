@@ -32,7 +32,12 @@ are runtime-switchable extremes, not recompiles. Bundled themes:
 bars), **Terminal Console** (terminal look — black CRT, phosphor green,
 scanlines, block bars, prompt-style headings — over the same dashboard),
 **Vapor Slabs** (sunset gradients), and
-**Paper Brutalist** (flat ink on paper). All controls are centralized custom
+**Paper Brutalist** (flat ink on paper), plus the seven Gentle Shell themes
+(**Clay**, **Clay Light**, **Gentle**, **Gentleman Cute**, **Gentleman Sexy**,
+**Studio**, **Studio Light**) imported from
+`gentle-shell-gpui/crates/app/themes`. Settings also offers interface and
+mono font selection, and equal-size preview cards for every theme (tap a
+card to see it live). All controls are centralized custom
 components (`Button`, `Select`, `Input`, `Chip`, `Card` in
 `src/components/ui/` — no native `<select>`/widget styling) that only consume
 theme tokens. Adding a theme = one `[data-theme="…"]` token block in
