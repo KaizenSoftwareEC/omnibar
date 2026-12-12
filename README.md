@@ -45,6 +45,11 @@ theme tokens. Adding a theme = one `[data-theme="…"]` token block in
   arrow keys. **Settings** (accounts, language, theme, refresh interval,
   alert threshold, auto-start) live in their own window — tray menu →
   *Settings* or the gear button in the panel.
+- **Local history charts** (no CLI logs involved): every successful refresh
+  records sanitized samples to `history.jsonl` (30-day retention). Each
+  provider page shows a 24h dual-line trend (hover/keyboard inspection,
+  gaps >30 min hatched + broken line), a today-change stat, last-7-days
+  usage-change bars, and CSV export of the sampled history.
 - Tray panel, plus an optional always-on-top floating **widget** (tray menu → *Toggle floating widget*) showing the tightest quota.
 - Low-quota windows turn critical-red below a remaining threshold (default 20%).
 - Auto-start with Windows (tray menu), refreshes every 5 minutes and on demand.
