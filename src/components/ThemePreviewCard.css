@@ -66,6 +66,13 @@
   color: var(--text-dim);
   letter-spacing: 0.04em;
 }
+.theme-cat-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-dim);
+  margin: 12px 0 2px;
+}
 .theme-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));

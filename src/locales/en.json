@@ -90,7 +90,9 @@
     "configFailed": "Could not save configuration.",
     "themePreview": "Tap a card to preview and apply that theme:",
     "font": "Text font",
-    "monoFont": "Code font"
+    "monoFont": "Code font",
+    "themeCatCore": "Gentle Shell core themes",
+    "themeCatAnimated": "Animated themes"
   },
   "detail": {
     "loginClaude": "Tap Sign in in Settings to enter with Claude — nothing else to install. You can also paste your access key.",

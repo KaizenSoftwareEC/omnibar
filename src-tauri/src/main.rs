@@ -77,6 +77,27 @@ impl AppSettings {
                 | "gentleman-sexy"
                 | "studio"
                 | "studio-light"
+                // Animated example themes from Gentle Shell (see themes/registry.ts)
+                | "aurora"
+                | "cloud-drift"
+                | "context-rain"
+                | "egdev-pulso"
+                | "fireflies"
+                | "heavy-rain-forest"
+                | "honu-lagoon"
+                | "jellyfish"
+                | "koi-pond"
+                | "lantern-night"
+                | "moonlit"
+                | "neon-rain"
+                | "panda"
+                | "petals"
+                | "rosefall"
+                | "rosefall-pink"
+                | "sakura-dusk"
+                | "snow-cabin"
+                | "star-voyage"
+                | "tube-amp"
         ) {
             self.theme = "gentle".into();
         }

@@ -310,19 +310,26 @@ function SettingsContent(props: SettingsContentProps) {
       {props.loginMsg && <p className="detail">{props.loginMsg}</p>}
       <h2 className="settings-sub">{t("settings.configuration")}</h2>
       <p className="detail">{t("settings.themePreview")}</p>
-      <div className="theme-grid">
-        {THEMES.map((th) => (
-          <ThemePreviewCard
-            key={th.id}
-            id={th.id}
-            label={th.label}
-            active={props.settings.theme === th.id}
-            onSelect={(id) => props.onUpdate({ theme: id })}
-            sky={"sky" in th ? th.sky : undefined}
-            scene={"scene" in th ? th.scene : undefined}
-          />
-        ))}
-      </div>
+      {(["core", "animated"] as const).map((cat) => (
+        <div key={cat}>
+          <h3 className="theme-cat-title">
+            {cat === "core" ? t("settings.themeCatCore") : t("settings.themeCatAnimated")}
+          </h3>
+          <div className="theme-grid">
+            {THEMES.filter((th) => (th as { category?: string }).category === cat).map((th) => (
+              <ThemePreviewCard
+                key={th.id}
+                id={th.id}
+                label={th.label}
+                active={props.settings.theme === th.id}
+                onSelect={(id) => props.onUpdate({ theme: id })}
+                sky={"sky" in th ? th.sky : undefined}
+                scene={"scene" in th ? th.scene : undefined}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
       <div className="secret-row">
         <label>{t("app.language")}</label>
         <Select
