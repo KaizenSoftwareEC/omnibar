@@ -46,7 +46,7 @@ theme tokens. Adding a theme = one `[data-theme="…"]` token block in
   alert threshold, auto-start) live in their own window — tray menu →
   *Settings* or the gear button in the panel.
 - **Official provider marks**: each provider shows its standard SVG logo in
-  its brand color (Anthropic clay `#D97757`, OpenAI green `#10A37F`, Kimi
+  its brand color (Claude clay `#D97757`, Codex gradient `#7A9DFF`, Kimi
   blue `#1783FF`, Antigravity blue `#3186FF`), centralized in
   `src/components/providers/branding.ts` (sources in [NOTICE.md](NOTICE.md)).
 - **Local history charts** (no CLI logs involved): every successful refresh
