@@ -27,6 +27,8 @@ import { UsageTrendChart } from "./components/UsageTrendChart";
 import { DailyUsageBars } from "./components/DailyUsageBars";
 import { ProviderIcon } from "./components/ProviderIcon";
 import { WindowTitleBar } from "./components/WindowControls";
+import { ThemePreviewCard } from "./components/ThemePreviewCard";
+import { MONO_FONT_OPTIONS, UI_FONT_OPTIONS, fontStack, isFontId } from "./fonts/registry";
 import "./themes.css";
 import "./app.css";
 
@@ -306,6 +308,18 @@ function SettingsContent(props: SettingsContentProps) {
       )}
       {props.loginMsg && <p className="detail">{props.loginMsg}</p>}
       <h2 className="settings-sub">{t("settings.configuration")}</h2>
+      <p className="detail">{t("settings.themePreview")}</p>
+      <div className="theme-grid">
+        {THEMES.map((th) => (
+          <ThemePreviewCard
+            key={th.id}
+            id={th.id}
+            label={th.label}
+            active={props.settings.theme === th.id}
+            onSelect={(id) => props.onUpdate({ theme: id })}
+          />
+        ))}
+      </div>
       <div className="secret-row">
         <label>{t("app.language")}</label>
         <Select
@@ -325,6 +339,24 @@ function SettingsContent(props: SettingsContentProps) {
           value={isThemeId(props.settings.theme) ? props.settings.theme : "glass"}
           options={THEMES.map((th) => ({ value: th.id, label: th.label }))}
           onChange={(v) => props.onUpdate({ theme: v })}
+        />
+      </div>
+      <div className="secret-row">
+        <label>{t("settings.font")}</label>
+        <Select
+          ariaLabel={t("settings.font")}
+          value={isFontId(UI_FONT_OPTIONS, props.settings.font) ? props.settings.font : "system"}
+          options={UI_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+          onChange={(v) => props.onUpdate({ font: v })}
+        />
+      </div>
+      <div className="secret-row">
+        <label>{t("settings.monoFont")}</label>
+        <Select
+          ariaLabel={t("settings.monoFont")}
+          value={isFontId(MONO_FONT_OPTIONS, props.settings.mono_font) ? props.settings.mono_font : "consolas"}
+          options={MONO_FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+          onChange={(v) => props.onUpdate({ mono_font: v })}
         />
       </div>
       <div className="secret-row">
@@ -357,12 +389,22 @@ function SettingsContent(props: SettingsContentProps) {
   );
 }
 
+function applyFonts(s: AppSettings) {
+  const root = document.documentElement.style;
+  root.setProperty("--font", fontStack(UI_FONT_OPTIONS, s.font));
+  root.setProperty("--mono", fontStack(MONO_FONT_OPTIONS, s.mono_font));
+}
+
 function browserSettings(): AppSettings {
   const theme = localStorage.getItem("omnibar-theme");
+  const font = localStorage.getItem("omnibar-font");
+  const monoFont = localStorage.getItem("omnibar-mono-font");
   return {
     ...DEFAULT_SETTINGS,
     language: detectLanguage(),
     theme: theme && isThemeId(theme) ? theme : DEFAULT_SETTINGS.theme,
+    font: isFontId(UI_FONT_OPTIONS, font) ? (font as string) : DEFAULT_SETTINGS.font,
+    mono_font: isFontId(MONO_FONT_OPTIONS, monoFont) ? (monoFont as string) : DEFAULT_SETTINGS.mono_font,
   };
 }
 
@@ -392,6 +434,7 @@ export default function App() {
   const applySettings = useCallback((s: AppSettings) => {
     setSettings(s);
     setTheme(s.theme);
+    applyFonts(s);
     setIntervalInput(String(s.refresh_interval_minutes));
     setThresholdInput(String(s.alert_threshold_percent));
     if (isSupportedLanguage(s.language)) void setLanguage(s.language);
@@ -409,6 +452,8 @@ export default function App() {
       }
       const next = { ...settings, ...partial };
       localStorage.setItem("omnibar-theme", next.theme);
+      if (partial.font) localStorage.setItem("omnibar-font", partial.font);
+      if (partial.mono_font) localStorage.setItem("omnibar-mono-font", partial.mono_font);
       applySettings(next);
     },
     [applySettings, settings, t],
@@ -446,6 +491,11 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    applyFonts(browserSettings());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     void refresh();

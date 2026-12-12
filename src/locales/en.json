@@ -87,7 +87,10 @@
     "alertThreshold": "Warn me when less than (%) remains",
     "apply": "Apply",
     "configSaved": "Configuration saved.",
-    "configFailed": "Could not save configuration."
+    "configFailed": "Could not save configuration.",
+    "themePreview": "Tap a card to preview and apply that theme:",
+    "font": "Text font",
+    "monoFont": "Code font"
   },
   "detail": {
     "loginClaude": "Tap Sign in in Settings to enter with Claude — nothing else to install. You can also paste your access key.",

@@ -13,7 +13,7 @@
 .trend-wrap:focus-visible { border: 1px solid var(--accent); border-radius: var(--radius); }
 .trend-svg { width: 100%; height: auto; display: block; }
 .trend-grid { stroke: var(--bar-track); stroke-width: 1; }
-.trend-axis { fill: var(--text-dim); font-size: 10px; font-family: var(--font); }
+.trend-axis { fill: var(--text-dim); font-size: 10px; font-family: var(--mono); }
 .trend-hatch-line { fill: var(--warn); opacity: 0.4; }
 .trend-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .trend-line.line-0 { stroke: var(--accent); }

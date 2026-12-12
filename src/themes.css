@@ -9,7 +9,7 @@
  *    REQUIRED tokens (every block defines ALL of them, no inheritance):
  *    --bg --surface --surface-edge --text --text-dim --accent --accent-2
  *    --ok --warn --critical --bar-track --radius --bar-h --bar-shape
- *    --card-clip --font --font-display
+ *    --card-clip --font --font-display --mono
  * 2. Add { id: "<id>", label: "<Name>" } to src/themes/registry.ts.
  * 3. Run `npm run themes:check` — it fails if tokens are missing or the
  *    registry and this file drift apart.
@@ -68,6 +68,7 @@
   --card-clip: none;
   --font: "Segoe UI", system-ui, sans-serif;
   --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
 }
 
 [data-theme="eva"] {
@@ -89,6 +90,7 @@
   --card-clip: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
   --font: "Consolas", "SF Mono", monospace;
   --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
 }
 
 [data-theme="vapor"] {
@@ -110,6 +112,7 @@
   --card-clip: none;
   --font: "Segoe UI", system-ui, sans-serif;
   --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
 }
 
 [data-theme="terminal"] {
@@ -133,6 +136,7 @@
   --card-clip: none;
   --font: "Consolas", "Lucida Console", "Courier New", monospace;
   --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
 }
 
 html[data-theme="terminal"] .app,
@@ -190,4 +194,155 @@ html[data-theme="terminal"] .app-head h1::after {
   --card-clip: none;
   --font: Georgia, "Times New Roman", serif;
   --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+/* --- Themes imported from Gentle Shell (gentle-shell-gpui) --- */
+
+[data-theme="clay"] {
+  /* Gentle Shell "Clay": warm dark solid. */
+  --bg: #262624;
+  --surface: #33322f;
+  --surface-edge: #3e3d39;
+  --text: #ece9e1;
+  --text-dim: #a8a49b;
+  --accent: #d4825f;
+  --accent-2: #d9b26a;
+  --ok: #8fb37f;
+  --warn: #d9b26a;
+  --critical: #e0786b;
+  --bar-track: #1c1c1b;
+  --radius: 14px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="clay-light"] {
+  --bg: #f6f3ec;
+  --surface: #fffef9;
+  --surface-edge: #dcd5c7;
+  --text: #2b2a27;
+  --text-dim: #6b675f;
+  --accent: #a95334;
+  --accent-2: #94661a;
+  --ok: #4f7a43;
+  --warn: #94661a;
+  --critical: #b0413a;
+  --bar-track: #e9e2d8;
+  --radius: 14px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="gentle"] {
+  --bg: #06080f;
+  --surface: #0d0f14;
+  --surface-edge: #313342;
+  --text: #f3f6f9;
+  --text-dim: #5c6170;
+  --accent: #7fb4ca;
+  --accent-2: #a3b5d6;
+  --ok: #b7cc85;
+  --warn: #deba87;
+  --critical: #cb7c94;
+  --bar-track: #161d2e;
+  --radius: 16px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="gentleman-cute"] {
+  --bg: #060407;
+  --surface: #100a0f;
+  --surface-edge: #563040;
+  --text: #f6eff3;
+  --text-dim: #a78e9b;
+  --accent: #f095c8;
+  --accent-2: #b4e7c7;
+  --ok: #b4e7c7;
+  --warn: #f2b86d;
+  --critical: #ff718f;
+  --bar-track: #28121e;
+  --radius: 22px;
+  --bar-h: 14px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: Verdana, Geneva, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="gentleman-sexy"] {
+  --bg: #060407;
+  --surface: #100a0f;
+  --surface-edge: #563040;
+  --text: #f6eff3;
+  --text-dim: #a78e9b;
+  --accent: #f43888;
+  --accent-2: #d2cbd0;
+  --ok: #d2cbd0;
+  --warn: #f2b86d;
+  --critical: #ff718f;
+  --bar-track: #28121e;
+  --radius: 8px;
+  --bar-h: 12px;
+  --bar-shape: 4px;
+  --card-clip: none;
+  --font: Georgia, "Times New Roman", serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="studio"] {
+  --bg: #1b1b1d;
+  --surface: #232327;
+  --surface-edge: #3a3a3f;
+  --text: #ececec;
+  --text-dim: #a1a1a6;
+  --accent: #7c9cbf;
+  --accent-2: #e6e1d6;
+  --ok: #7fb08a;
+  --warn: #d6b46a;
+  --critical: #e07a74;
+  --bar-track: #2c2c31;
+  --radius: 10px;
+  --bar-h: 10px;
+  --bar-shape: 8px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="studio-light"] {
+  --bg: #f7f6f3;
+  --surface: #ffffff;
+  --surface-edge: #d6d3cc;
+  --text: #1f1f1f;
+  --text-dim: #5f5f63;
+  --accent: #3f6a9a;
+  --accent-2: #2b2b2b;
+  --ok: #3f7d4f;
+  --warn: #9a6b12;
+  --critical: #b3423a;
+  --bar-track: #e3e1db;
+  --radius: 10px;
+  --bar-h: 10px;
+  --bar-shape: 8px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
 }

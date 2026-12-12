@@ -14,6 +14,14 @@ export const THEMES = [
   { id: "terminal", label: "Terminal Console" },
   { id: "vapor", label: "Vapor Slabs" },
   { id: "paper", label: "Paper Brutalist" },
+  // Imported from Gentle Shell (gentle-shell-gpui/crates/app/themes/*.json).
+  { id: "clay", label: "Clay" },
+  { id: "clay-light", label: "Clay Light" },
+  { id: "gentle", label: "Gentle" },
+  { id: "gentleman-cute", label: "Gentleman Cute" },
+  { id: "gentleman-sexy", label: "Gentleman Sexy" },
+  { id: "studio", label: "Studio" },
+  { id: "studio-light", label: "Studio Light" },
 ] as const;
 
 export type ThemeId = (typeof THEMES)[number]["id"];

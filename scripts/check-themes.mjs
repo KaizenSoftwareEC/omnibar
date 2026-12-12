@@ -14,14 +14,14 @@ const REQUIRED = [
   "--bg", "--surface", "--surface-edge", "--text", "--text-dim",
   "--accent", "--accent-2", "--ok", "--warn", "--critical",
   "--bar-track", "--radius", "--bar-h", "--bar-shape",
-  "--card-clip", "--font", "--font-display",
+  "--card-clip", "--font", "--font-display", "--mono",
 ];
 
 const cssThemes = new Map();
-for (const m of css.matchAll(/\[data-theme="([a-z]+)"\]\s*\{([^}]*)\}/g)) {
+for (const m of css.matchAll(/\[data-theme="([a-z][a-z-]*)"\]\s*\{([^}]*)\}/g)) {
   cssThemes.set(m[1], m[2]);
 }
-const registryIds = [...registry.matchAll(/\{\s*id:\s*"([a-z]+)"/g)].map((m) => m[1]);
+const registryIds = [...registry.matchAll(/\{\s*id:\s*"([a-z][a-z-]*)"/g)].map((m) => m[1]);
 
 let failed = false;
 for (const id of registryIds) {

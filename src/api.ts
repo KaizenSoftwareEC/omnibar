@@ -50,6 +50,8 @@ export interface ProviderSnapshot {
 export interface AppSettings {
   language: string;
   theme: string;
+  font: string;
+  mono_font: string;
   refresh_interval_minutes: number;
   alert_threshold_percent: number;
 }
@@ -57,6 +59,8 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   language: "en",
   theme: "glass",
+  font: "system",
+  mono_font: "consolas",
   refresh_interval_minutes: 5,
   alert_threshold_percent: 20,
 };
@@ -138,6 +142,8 @@ export async function updateSettingsRemote(partial: Partial<AppSettings>): Promi
   return invoke<AppSettings>("update_settings", {
     language: partial.language ?? null,
     theme: partial.theme ?? null,
+    font: partial.font ?? null,
+    monoFont: partial.mono_font ?? null,
     refreshIntervalMinutes: partial.refresh_interval_minutes ?? null,
     alertThresholdPercent: partial.alert_threshold_percent ?? null,
   });

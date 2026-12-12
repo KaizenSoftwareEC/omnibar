@@ -38,8 +38,16 @@ const VAULT_SERVICE: &str = "OmniBar";
 pub struct AppSettings {
     /// "en" | "es"
     pub language: String,
-    /// glass | eva | terminal | vapor | paper
+    /// Theme ids from src/themes/registry.ts (glass | eva | terminal | vapor |
+    /// paper | clay | clay-light | gentle | gentleman-cute | gentleman-sexy |
+    /// studio | studio-light)
     pub theme: String,
+    /// UI font option id (src/fonts/registry.ts UI_FONT_OPTIONS)
+    #[serde(default)]
+    pub font: String,
+    /// Mono font option id (src/fonts/registry.ts MONO_FONT_OPTIONS)
+    #[serde(default)]
+    pub mono_font: String,
     pub refresh_interval_minutes: u64,
     pub alert_threshold_percent: f64,
 }
@@ -49,6 +57,8 @@ impl Default for AppSettings {
         Self {
             language: "en".into(),
             theme: "glass".into(),
+            font: "system".into(),
+            mono_font: "consolas".into(),
             refresh_interval_minutes: 5,
             alert_threshold_percent: 20.0,
         }
@@ -62,9 +72,32 @@ impl AppSettings {
         }
         if !matches!(
             self.theme.as_str(),
-            "glass" | "eva" | "terminal" | "vapor" | "paper"
+            "glass"
+                | "eva"
+                | "terminal"
+                | "vapor"
+                | "paper"
+                | "clay"
+                | "clay-light"
+                | "gentle"
+                | "gentleman-cute"
+                | "gentleman-sexy"
+                | "studio"
+                | "studio-light"
         ) {
             self.theme = "glass".into();
+        }
+        if !matches!(
+            self.font.as_str(),
+            "system" | "rounded" | "serif" | "compact" | "mono"
+        ) {
+            self.font = "system".into();
+        }
+        if !matches!(
+            self.mono_font.as_str(),
+            "consolas" | "cascadia" | "courier" | "lucida"
+        ) {
+            self.mono_font = "consolas".into();
         }
         self.refresh_interval_minutes = self.refresh_interval_minutes.clamp(1, 1440);
         if !self.alert_threshold_percent.is_finite() {
@@ -765,6 +798,8 @@ fn update_settings(
     state: tauri::State<'_, Arc<AppState>>,
     language: Option<String>,
     theme: Option<String>,
+    font: Option<String>,
+    mono_font: Option<String>,
     refresh_interval_minutes: Option<u64>,
     alert_threshold_percent: Option<f64>,
 ) -> Result<AppSettings, String> {
@@ -778,6 +813,12 @@ fn update_settings(
     }
     if let Some(theme) = theme {
         updated.theme = theme;
+    }
+    if let Some(font) = font {
+        updated.font = font;
+    }
+    if let Some(mono_font) = mono_font {
+        updated.mono_font = mono_font;
     }
     if let Some(refresh_interval_minutes) = refresh_interval_minutes {
         updated.refresh_interval_minutes = refresh_interval_minutes;

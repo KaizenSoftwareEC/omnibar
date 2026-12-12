@@ -87,7 +87,10 @@
     "alertThreshold": "Avisarme cuando quede menos de (%)",
     "apply": "Aplicar",
     "configSaved": "Configuración guardada.",
-    "configFailed": "No se pudo guardar la configuración."
+    "configFailed": "No se pudo guardar la configuración.",
+    "themePreview": "Toca una tarjeta para ver y aplicar ese tema:",
+    "font": "Fuente del texto",
+    "monoFont": "Fuente de código"
   },
   "detail": {
     "loginClaude": "Toca Iniciar sesión en Ajustes para entrar con Claude, sin instalar nada más. También puedes pegar tu clave de acceso.",
