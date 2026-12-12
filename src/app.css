@@ -32,7 +32,49 @@ main.app > header.app-head { z-index: 20; }
   border: 1px solid var(--surface-edge);
   border-radius: var(--radius);
 }
-.settings-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 6px; }
+/* Settings sidebar layout (Gentle Shell style Configuration). */
+.settings { height: 100%; }
+.settings-layout { display: flex; align-items: stretch; height: 100%; min-height: 420px; }
+.sidebar-search .ui-input { width: 100%; }
+.settings-sidebar {
+  width: 190px; flex: none;
+  border-right: 1px solid var(--surface-edge);
+  padding: 4px 12px 4px 2px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.sidebar-search { margin-bottom: 6px; }
+.sidebar-caption {
+  font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--text-dim); margin: 4px 6px 6px;
+}
+.sidebar-item {
+  appearance: none;
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; text-align: left;
+  background: transparent; border: 0; border-radius: var(--radius);
+  color: var(--text-dim); font: inherit; font-size: 13px;
+  padding: 8px 10px; cursor: pointer;
+}
+.sidebar-item:hover { background: var(--bar-track); color: var(--text); }
+.sidebar-item.active {
+  background: color-mix(in srgb, var(--accent) 20%, var(--bar-track));
+  color: var(--text); font-weight: 700;
+}
+.settings-main { flex: 1; min-width: 0; padding: 2px 2px 2px 16px; }
+.settings-main > h2 { margin: 2px 0 10px; font-size: 17px; }
+.settings-main .secret-row { flex-wrap: wrap; }
+.settings-main .secret-row label { flex: 0 1 120px; }
+@media (max-width: 560px) {
+  .settings-layout { flex-direction: column; min-height: 0; }
+  .settings-sidebar {
+    width: auto; border-right: 0; border-bottom: 1px solid var(--surface-edge);
+    flex-direction: row; flex-wrap: wrap; align-items: center; padding: 2px 0 10px;
+  }
+  .sidebar-search { flex: 1 1 160px; margin: 0; }
+  .sidebar-caption { flex-basis: 100%; }
+  .sidebar-item { width: auto; }
+  .settings-main { padding: 12px 2px 2px; }
+}
 
 .app-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .controls-row { justify-content: flex-end; }
@@ -58,7 +100,7 @@ main.app > header.app-head { z-index: 20; }
   border: 1px solid var(--surface-edge); background: var(--bar-track);
 }
 
-.settings { padding: 14px 16px; }
+.settings { padding: 14px 16px; flex: 1; min-height: 0; }
 .settings h2 { margin: 0 0 6px; font-size: 15px; font-family: var(--font-display); }
 .settings h2.settings-sub { margin-top: 16px; }
 .login-box {

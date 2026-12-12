@@ -233,17 +233,52 @@ interface SettingsContentProps {
 function SettingsContent(props: SettingsContentProps) {
   const { t } = props;
   const [tab, setTab] = useState<"accounts" | "appearance" | "general">("accounts");
+  const [showAllProviders, setShowAllProviders] = useState(false);
+  const [sidebarQuery, setSidebarQuery] = useState("");
+  const configuredProviders = PROVIDER_ORDER.filter((provider) => {
+    const snap = props.snaps.find((x) => x.provider === provider);
+    return snap ? snap.status.kind !== "auth_required" : false;
+  });
+  const visibleProviders = showAllProviders ? PROVIDER_ORDER : configuredProviders;
+  const navItems: { id: "accounts" | "appearance" | "general"; label: string; icon: string }[] = [
+    { id: "accounts", label: t("settings.tabAccounts"), icon: "◉" },
+    { id: "appearance", label: t("settings.tabAppearance"), icon: "✦" },
+    { id: "general", label: t("settings.tabGeneral"), icon: "⚙" },
+  ];
+  const filteredNav = navItems.filter((item) =>
+    item.label.toLowerCase().includes(sidebarQuery.trim().toLowerCase()),
+  );
   return (
     <Card className="settings">
-      <h2>{t("nav.settings")}</h2>
-      <div className="settings-tabs" role="tablist">
-        <Button variant={tab === "accounts" ? "primary" : "ghost"} onClick={() => setTab("accounts")}>{t("settings.tabAccounts")}</Button>
-        <Button variant={tab === "appearance" ? "primary" : "ghost"} onClick={() => setTab("appearance")}>{t("settings.tabAppearance")}</Button>
-        <Button variant={tab === "general" ? "primary" : "ghost"} onClick={() => setTab("general")}>{t("settings.tabGeneral")}</Button>
-      </div>
+      <div className="settings-layout">
+        <aside className="settings-sidebar">
+          <div className="sidebar-search">
+            <Input
+              value={sidebarQuery}
+              onChange={(e) => setSidebarQuery(e.target.value)}
+              placeholder={t("settings.search")}
+              aria-label={t("settings.search")}
+            />
+          </div>
+          <div className="sidebar-caption">{t("settings.categories")}</div>
+          {filteredNav.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`sidebar-item${tab === item.id ? " active" : ""}`}
+              aria-pressed={tab === item.id}
+              onClick={() => setTab(item.id)}
+            >
+              <span aria-hidden="true">{item.icon}</span>
+              {item.label}
+            </button>
+          ))}
+        </aside>
+        <div className="settings-main">
+          <h2>{navItems.find((i) => i.id === tab)?.label}</h2>
       {tab === "accounts" && (<>
       <p className="detail">{t("settings.description")}</p>
-      {PROVIDER_ORDER.map((provider) => {
+      {visibleProviders.map((provider) => {
         const s = props.snaps.find((x) => x.provider === provider);
         return (
           <div key={provider} className="secret-row">
@@ -269,6 +304,21 @@ function SettingsContent(props: SettingsContentProps) {
           </div>
         );
       })}
+      {visibleProviders.length === 0 && <p className="detail">{t("settings.providersEmpty")}</p>}
+      {!showAllProviders && (
+        <div className="login-actions">
+          <Button variant="ghost" onClick={() => setShowAllProviders(true)}>
+            + {t("settings.addProvider")}
+          </Button>
+        </div>
+      )}
+      {showAllProviders && configuredProviders.length < PROVIDER_ORDER.length && (
+        <div className="login-actions">
+          <Button variant="ghost" onClick={() => setShowAllProviders(false)}>
+            {t("settings.hideUnconfigured")}
+          </Button>
+        </div>
+      )}
       {props.loginInfo && (
         <div className="login-box">
           <strong>
@@ -412,6 +462,8 @@ function SettingsContent(props: SettingsContentProps) {
       </div>
       </>)}
       {props.saveMsg && <p className="detail">{props.saveMsg}</p>}
+        </div>
+      </div>
     </Card>
   );
 }

@@ -95,9 +95,14 @@
     "themeCatAnimated": "Temas animados",
     "themeCatPopular": "Temas populares",
     "widgetToggle": "Mostrar u ocultar la barra",
-    "tabAccounts": "Cuentas",
+    "tabAccounts": "Proveedores",
     "tabAppearance": "Apariencia",
-    "tabGeneral": "General"
+    "tabGeneral": "General",
+    "categories": "Categorías",
+    "search": "Buscar un ajuste…",
+    "providersEmpty": "Todavía no hay proveedores configurados.",
+    "addProvider": "Agregar proveedor",
+    "hideUnconfigured": "Ver solo configurados"
   },
   "detail": {
     "loginClaude": "Toca Iniciar sesión en Ajustes para entrar con Claude, sin instalar nada más. También puedes pegar tu clave de acceso.",

@@ -95,9 +95,14 @@
     "themeCatAnimated": "Animated themes",
     "themeCatPopular": "Popular themes",
     "widgetToggle": "Show/hide floating bar",
-    "tabAccounts": "Accounts",
+    "tabAccounts": "Providers",
     "tabAppearance": "Appearance",
-    "tabGeneral": "General"
+    "tabGeneral": "General",
+    "categories": "Categories",
+    "search": "Search a setting…",
+    "providersEmpty": "No providers configured yet.",
+    "addProvider": "Add provider",
+    "hideUnconfigured": "Show only configured"
   },
   "detail": {
     "loginClaude": "Tap Sign in in Settings to enter with Claude — nothing else to install. You can also paste your access key.",
