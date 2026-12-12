@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[allow(dead_code)] // ok/warn tokens are chart data, kept in the registry now
 pub struct ThemeTokens {
     pub bg: u32,
@@ -110,6 +110,123 @@ pub fn theme(id: &str) -> ThemeInfo {
 /// Just the color tokens for a theme id.
 pub fn theme_tokens(id: &str) -> ThemeTokens {
     theme(id).tokens
+}
+
+/// Apply persisted text style (weight, italic, line height) to a root
+/// element builder. Children inherit text style fields they don't set,
+/// so this cascades to every text element that doesn't override them.
+/// (GPUI's text engine has no letter-spacing/tracking support.)
+pub fn styled_text<E: gpui::Styled>(el: E, settings: &service::AppSettings) -> E {
+    let el = el.font_weight(gpui::FontWeight(settings.font_weight as f32));
+    let el = if settings.font_style == "italic" {
+        el.italic()
+    } else {
+        el
+    };
+    if settings.line_height > 0.0 {
+        el.line_height(gpui::relative(settings.line_height))
+    } else {
+        el
+    }
+}
+
+/// Push this theme's tokens into the gpui-component kit theme (colors +
+/// font families + sizes), refreshing every window. Called at startup
+/// and on every settings apply so kit controls follow the active theme.
+pub fn apply_kit_theme(cx: &mut gpui::App, tokens: &ThemeTokens, settings: &service::AppSettings) {
+    let t = *tokens;
+    let font = resolve_font_family(&settings.font, false);
+    let mono_font = resolve_font_family(&settings.mono_font, true);
+    let font_size = settings.font_size;
+    let mono_font_size = settings.mono_font_size;
+    gpui_component::theme::Theme::update(cx, |theme| {
+        let col = |v: u32| -> gpui::Hsla { gpui::rgb(v).into() };
+        let c = &mut theme.colors;
+        c.background = col(t.bg);
+        c.foreground = col(t.text);
+        c.primary = col(t.accent);
+        c.primary_hover = col(t.accent_2);
+        c.primary_active = col(t.accent_2);
+        c.primary_foreground = col(t.bg);
+        c.secondary = col(t.bar_track);
+        c.secondary_hover = col(t.surface_edge);
+        c.secondary_active = col(t.bar_track);
+        c.secondary_foreground = col(t.text);
+        c.muted = col(t.bar_track);
+        c.muted_foreground = col(t.text_dim);
+        c.accent = col(t.bar_track);
+        c.accent_foreground = col(t.text);
+        c.border = col(t.surface_edge);
+        c.input = col(t.surface);
+        c.ring = col(t.accent);
+        c.caret = col(t.accent);
+        c.popover = col(t.surface);
+        c.popover_foreground = col(t.text);
+        c.list = col(t.surface);
+        c.list_hover = col(t.bar_track);
+        c.list_active = col(t.bar_track);
+        c.list_active_border = col(t.surface_edge);
+        c.list_highlight_foreground = col(t.accent);
+        c.button = col(t.bar_track);
+        c.button_hover = col(t.surface_edge);
+        c.button_active = col(t.bar_track);
+        c.button_foreground = col(t.text);
+        c.button_primary = col(t.accent);
+        c.button_primary_hover = col(t.accent_2);
+        c.button_primary_active = col(t.accent_2);
+        c.button_primary_foreground = col(t.bg);
+        c.button_secondary = col(t.bar_track);
+        c.button_secondary_hover = col(t.surface_edge);
+        c.button_secondary_active = col(t.bar_track);
+        c.button_secondary_foreground = col(t.text);
+        c.button_danger = col(t.critical);
+        c.button_danger_hover = col(t.critical);
+        c.button_danger_active = col(t.critical);
+        c.button_danger_foreground = col(t.text);
+        c.danger = col(t.critical);
+        c.danger_foreground = col(t.text);
+        c.success = col(t.ok);
+        c.success_foreground = col(t.bg);
+        c.warning = col(t.warn);
+        c.warning_foreground = col(t.bg);
+        c.info = col(t.accent_2);
+        c.info_foreground = col(t.bg);
+        c.link = col(t.accent);
+        c.sidebar = col(t.surface);
+        c.sidebar_foreground = col(t.text);
+        c.sidebar_accent = col(t.accent);
+        c.sidebar_accent_foreground = col(t.bg);
+        c.sidebar_border = col(t.surface_edge);
+        c.sidebar_primary = col(t.accent);
+        c.sidebar_primary_foreground = col(t.bg);
+        c.title_bar = col(t.bg);
+        c.tab_bar = col(t.surface);
+        // Transparent track, solid theme thumb. The kit scrollbar reads
+        // the legacy tokens copy, not colors.*, so set both.
+        c.scrollbar = gpui::transparent_black();
+        c.scrollbar_thumb = col(t.text_dim);
+        c.scrollbar_thumb_hover = col(t.accent);
+        theme.tokens.scrollbar.background = gpui::transparent_black().into();
+        theme.tokens.scrollbar_thumb.background = col(t.text_dim).into();
+        theme.tokens.scrollbar_thumb_hover.background = col(t.accent).into();
+        // Show only while scrolling (kit default on Windows is Always,
+        // which paints a thumb even when content fits).
+        theme.scrollbar_mode = gpui_component::scroll::ScrollbarMode::Scrolling;
+        c.slider_thumb = col(t.accent);
+        c.slider_bar = col(t.accent);
+        c.progress_bar = col(t.accent);
+        c.switch = col(t.bar_track);
+        c.switch_thumb = col(t.text);
+        c.selection = {
+            let mut s: gpui::Hsla = gpui::rgb(t.accent).into();
+            s.a = 0.35;
+            s
+        };
+        theme.font_family = gpui::SharedString::from(font);
+        theme.mono_font_family = gpui::SharedString::from(mono_font);
+        theme.font_size = gpui::px(font_size);
+        theme.mono_font_size = gpui::px(mono_font_size);
+    });
 }
 
 /// Map a stored font setting (curated id or installed family name) to a

@@ -3,7 +3,7 @@
 //! aurora background layer.
 
 use super::i18n::Locales;
-use super::shell::{open_settings_window, toggle_panel, Shell};
+use super::shell::{toggle_settings_window, Shell};
 use super::themes;
 use crate::{config_dir, tokio_runtime};
 use core::{
@@ -21,17 +21,61 @@ use std::sync::Arc;
 const BAR_TRACK_PX: f32 = 320.0 - 24.0 - 24.0;
 
 pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
-    let bytes: &[u8] = match id {
-        ProviderId::Antigravity => include_bytes!("../assets/antigravity.png"),
-        ProviderId::Claude => include_bytes!("../assets/claude.png"),
-        ProviderId::Codex => include_bytes!("../assets/codex.png"),
-        ProviderId::Kimi => include_bytes!("../assets/kimi.png"),
+    // Brand marks are vendored SVGs (assets/providers/, same artwork the
+    // Tauri shell inlined): decoded once via resvg, authored fills kept.
+    // A fresh Arc<Image> per call would defeat the renderer's cache and
+    // re-decode on every frame.
+    static ANTIGRAVITY: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
+        std::sync::OnceLock::new();
+    static CLAUDE: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    static CODEX: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    static KIMI: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    let (bytes, cache): (&[u8], &std::sync::OnceLock<std::sync::Arc<gpui::Image>>) = match id {
+        ProviderId::Antigravity => (
+            include_bytes!("../assets/providers/antigravity.svg"),
+            &ANTIGRAVITY,
+        ),
+        ProviderId::Claude => (include_bytes!("../assets/providers/claude.svg"), &CLAUDE),
+        ProviderId::Codex => (include_bytes!("../assets/providers/codex.svg"), &CODEX),
+        ProviderId::Kimi => (include_bytes!("../assets/providers/kimi.svg"), &KIMI),
     };
-    gpui::img(gpui::ImageSource::Image(std::sync::Arc::new(
-        gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.to_vec()),
-    )))
-    .w(px(16.0))
-    .h(px(16.0))
+    let image = cache.get_or_init(|| {
+        std::sync::Arc::new(gpui::Image::from_bytes(
+            gpui::ImageFormat::Svg,
+            bytes.to_vec(),
+        ))
+    });
+    gpui::img(gpui::ImageSource::Image(image.clone()))
+        .w(px(16.0))
+        .h(px(16.0))
+}
+
+/// Monochrome Material UI icons vendored in `assets/icons/` (Apache-2.0,
+/// see NOTICE.md), painted via GPUI's tintable `svg()` element.
+#[derive(Clone, Copy)]
+pub(crate) enum MaterialIcon {
+    Close,
+    Minimize,
+    Maximize,
+    Accounts,
+    Palette,
+    Settings,
+}
+
+pub(crate) fn material_icon(icon: MaterialIcon, size: f32, color: u32) -> gpui::Svg {
+    let bytes: &[u8] = match icon {
+        MaterialIcon::Close => include_bytes!("../assets/icons/close.svg"),
+        MaterialIcon::Minimize => include_bytes!("../assets/icons/minimize.svg"),
+        MaterialIcon::Maximize => include_bytes!("../assets/icons/maximize.svg"),
+        MaterialIcon::Accounts => include_bytes!("../assets/icons/accounts.svg"),
+        MaterialIcon::Palette => include_bytes!("../assets/icons/palette.svg"),
+        MaterialIcon::Settings => include_bytes!("../assets/icons/settings.svg"),
+    };
+    gpui::svg()
+        .data(bytes)
+        .w(px(size))
+        .h(px(size))
+        .text_color(rgb(color))
 }
 
 pub(crate) struct PanelView {
@@ -43,6 +87,7 @@ pub(crate) struct PanelView {
     locales: Locales,
     detail: Option<ProviderId>,
     message: Option<String>,
+    content_scroll: gpui::ScrollHandle,
 }
 
 impl PanelView {
@@ -444,10 +489,12 @@ impl PanelView {
 }
 
 impl Render for PanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme_info = crate::themes::theme(&current_settings(&self.shell.service).theme);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_started = std::time::Instant::now();
+        let s = current_settings(&self.shell.service);
+        window.set_rem_size(px(s.font_size));
+        let theme_info = crate::themes::theme(&s.theme);
         let t = theme_info.tokens;
-        let scene_active = theme_info.scene.is_some();
         let panel = configured_panel_snapshots(&self.snapshots);
 
         if self.detail.is_some() && !panel.iter().any(|s| Some(s.provider) == self.detail) {
@@ -456,7 +503,15 @@ impl Render for PanelView {
         let detail_snap = self
             .detail
             .and_then(|pid| panel.iter().find(|s| s.provider == pid).cloned());
-        let mut content = div().flex().flex_1().flex_col().gap_3().p_3();
+        let mut content = div()
+            .id(SharedString::from("panel-content"))
+            .flex()
+            .flex_1()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .overflow_y_scroll()
+            .track_scroll(&self.content_scroll);
         if let Some(snap) = &detail_snap {
             content = content.child(self.detail_view(snap, cx));
         } else if panel.is_empty() {
@@ -518,25 +573,30 @@ impl Render for PanelView {
             );
         }
 
-        let mut root = div()
+        use gpui_component::scroll::ScrollableElement;
+        let content = if f32::from(self.content_scroll.max_offset().y) < 0.0 {
+            content.vertical_scrollbar(&self.content_scroll)
+        } else {
+            content
+        };
+
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
             .relative()
-            .bg(if scene_active {
-                gpui::transparent_black()
-            } else {
-                rgb(t.bg).into()
-            })
+            // Always opaque: the scene canvas paints over this, and any
+            // pixel it leaves (or a sky-less theme) must not show through.
+            .bg(rgb(t.bg))
             .text_color(rgb(t.text))
             .font_family(SharedString::from(crate::themes::resolve_font_family(
-                &current_settings(&self.shell.service).font,
-                false,
+                &s.font, false,
             )))
             .rounded(px(8.0))
             .overflow_hidden()
             .border_1()
             .border_color(rgb(t.surface_edge));
+        let mut root = crate::themes::styled_text(root, &s);
         if theme_info.scene.is_some() {
             root = root.child(crate::backdrop::backdrop_canvas(
                 "panel",
@@ -547,26 +607,21 @@ impl Render for PanelView {
                 )),
             ));
         }
-        root.child(
-            div()
-                .h(px(36.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .px_3()
-                .border_b_1()
-                .border_color(rgb(t.surface_edge))
-                .child(div().text_sm().child(format!(
-                    "{} - {}",
-                    self.locales.t(&self.lang, "app.title"),
-                    self.locales.t(&self.lang, "nav.overview")
-                )))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
+        let element = root
+            .child(
+                div()
+                    .h(px(36.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .child(div().text_sm().child(format!(
+                        "{} - {}",
+                        self.locales.t(&self.lang, "app.title"),
+                        self.locales.t(&self.lang, "nav.overview")
+                    )))
+                    .child(
+                        div().flex().items_center().gap_1().child(
                             div()
                                 .id(SharedString::from("open-settings"))
                                 .px_2()
@@ -575,58 +630,71 @@ impl Render for PanelView {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(rgb(t.surface_edge)))
                                 .on_click(cx.listener(|this, _event, _window, cx| {
-                                    open_settings_window(cx, &this.shell);
+                                    toggle_settings_window(cx, &this.shell);
                                 }))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .child(self.locales.t(&self.lang, "settings.title")),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from("panel-close"))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(t.critical)))
-                                .on_click(cx.listener(|this, _event, _window, cx| {
-                                    toggle_panel(cx, &this.shell, None);
-                                }))
-                                .child(div().text_sm().child("✕")),
+                                .child(material_icon(MaterialIcon::Settings, 14.0, t.text)),
                         ),
-                ),
-        )
-        .child(content)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_1()
-                .px_3()
-                .pb_2()
-                .child(dots)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(t.text_dim))
-                        .child(self.locales.t(&self.lang, "app.footer")),
-                ),
-        )
+                    ),
+            )
+            .child(content)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .px_3()
+                    .pb_2()
+                    .child(dots)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.text_dim))
+                            .child(self.locales.t(&self.lang, "app.footer")),
+                    ),
+            );
+        tracing::debug!(
+            surface = "panel",
+            ms = render_started.elapsed().as_millis() as u64,
+            "render done"
+        );
+        element
     }
 }
 
-pub(crate) fn panel_entity(cx: &mut App, shell: &Arc<Shell>) -> gpui::Entity<PanelView> {
+/// Whether the Settings window currently holds focus (counts as
+/// "interacting with OmniBar" for panel auto-dismiss).
+fn settings_window_active<C: gpui::AppContext>(cx: &mut C, shell: &Shell) -> bool {
+    let Some(any) = shell.settings.lock().ok().and_then(|g| *g) else {
+        return false;
+    };
+    let Some(handle) = any.downcast::<gpui_component::Root>() else {
+        return false;
+    };
+    handle
+        .update(cx, |_root, window, _cx| window.is_window_active())
+        .unwrap_or(false)
+}
+
+pub(crate) fn panel_entity(
+    window: &mut Window,
+    cx: &mut App,
+    shell: &Arc<Shell>,
+) -> gpui::Entity<PanelView> {
+    let panel_handle = window.window_handle().downcast::<gpui_component::Root>();
     let lang = current_settings(&shell.service).language;
     let view = cx.new(|_| PanelView {
-        snapshots: Vec::new(),
+        snapshots: shell
+            .last_snapshots
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default(),
         shell: shell.clone(),
         lang,
         locales: Locales::load(),
         detail: None,
         message: None,
+        content_scroll: gpui::ScrollHandle::new(),
     });
     let task_state = shell.service.clone();
     let anim_shell = shell.clone();
@@ -644,18 +712,50 @@ pub(crate) fn panel_entity(cx: &mut App, shell: &Arc<Shell>) -> gpui::Entity<Pan
         .detach();
         // Animation tick for painted scenes (aurora): no-op cost when the
         // active theme has no animated scene (checked per tick, cheap).
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(33))
-                .await;
-            let _ = this.update(cx, |_view, cx| {
-                if themes::theme(&current_settings(&anim_shell.service).theme)
-                    .scene
-                    .is_some()
-                {
-                    cx.notify();
+        // Also drives popup auto-dismiss: the panel closes itself once
+        // focus has left OmniBar entirely (panel AND settings inactive),
+        // like a tray popup. Interacting with the panel or Settings
+        // (both OmniBar windows) keeps it open.
+        cx.spawn(async move |this, cx| {
+            let mut seen_active = false;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(33))
+                    .await;
+                let mut should_close = false;
+                if let Some(handle) = &panel_handle {
+                    if let Ok(active) =
+                        handle.update(cx, |_root, window, _cx| window.is_window_active())
+                    {
+                        if active {
+                            seen_active = true;
+                        } else if seen_active && !settings_window_active(cx, &anim_shell) {
+                            should_close = true;
+                        }
+                    }
                 }
-            });
+                if should_close {
+                    tracing::debug!("panel auto-dismiss: focus left OmniBar");
+                    let shell_close = anim_shell.clone();
+                    let _ = this.update(cx, |_view, cx| {
+                        crate::shell::toggle_panel(cx, &shell_close, None)
+                    });
+                    break;
+                }
+                if this
+                    .update(cx, |_view, cx| {
+                        if themes::theme(&current_settings(&anim_shell.service).theme)
+                            .scene
+                            .is_some()
+                        {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break; // view dropped (window closed): stop the tick
+                }
+            }
         })
         .detach();
     });

@@ -112,6 +112,7 @@ pub fn refresh_tray() {
 pub fn init(shell: Arc<Shell>, cx: &mut App) {
     let _ = SHELL.set(shell.clone());
     match TrayIconBuilder::new()
+        .with_menu_on_left_click(false)
         .with_menu(Box::new(build_menu(&shell)))
         .with_tooltip(tooltip(&shell))
         .with_icon(load_icon())

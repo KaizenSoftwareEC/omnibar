@@ -12,7 +12,6 @@ mod i18n;
 mod panel;
 mod settings;
 mod shell;
-mod text_input;
 mod themes;
 mod tray;
 mod widget;
@@ -51,10 +50,51 @@ pub(crate) fn tokio_runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// Dev diagnostics: tracing to `<config_dir>/omnibar.log`.
+/// Level from `OMNIBAR_LOG` (or `RUST_LOG`), else debug in dev builds
+/// and info in release. Set `OMNIBAR_LOG=trace` for component-level noise.
+fn init_logging() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    let directive = std::env::var("OMNIBAR_LOG")
+        .ok()
+        .or_else(|| std::env::var("RUST_LOG").ok());
+    let filter = match directive.as_deref() {
+        Some(d) => tracing_subscriber::EnvFilter::new(d),
+        None if cfg!(debug_assertions) => {
+            tracing_subscriber::EnvFilter::new("gpui=debug,service=debug,core=debug")
+        }
+        None => tracing_subscriber::EnvFilter::new("info"),
+    };
+    let file = config_dir().and_then(|dir| {
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("omnibar.log"))
+            .ok()
+    });
+    let file_layer = file.map(|f| {
+        tracing_subscriber::fmt::layer()
+            .with_writer(f)
+            .with_ansi(false)
+    });
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(file_layer)
+        .try_init();
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        "OmniBar starting; logs at <config_dir>/omnibar.log (OMNIBAR_LOG to change level)"
+    );
+}
+
 fn main() {
+    init_logging();
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx: &mut App| {
+            gpui_component::init(cx);
             // One instance only (a second launch exits; the tray owns the UI).
             claim_single_instance();
             // Shared backend service: settings/history live in the OS
@@ -65,6 +105,10 @@ fn main() {
                 state.load_from_config_dir(&dir);
             }
             let shell = Arc::new(Shell::new(state));
+            {
+                let s = current_settings(&shell.service);
+                crate::themes::apply_kit_theme(cx, &crate::themes::theme_tokens(&s.theme), &s);
+            }
             tray::init(shell.clone(), cx);
             // Periodic refresh (interval re-read each cycle so changes
             // apply live): warms the cache, updates open surfaces + tray.

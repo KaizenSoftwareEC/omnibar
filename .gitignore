@@ -1,7 +1,5 @@
-node_modules/
-dist/
 target/
-src-tauri/gen/
+.atl/
 *.log
 .env
 .DS_Store

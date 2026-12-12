@@ -6,7 +6,8 @@ OmniBar displays the official provider logomarks for identification only
 (nominative fair use in a quota dashboard). Trademarks belong to their
 respective owners; no endorsement is implied.
 
-Provider marks are rasterized in `crates/gpui/assets/` from
+Provider marks are vendored as SVG in `crates/gpui/assets/providers/`
+(rendered by GPUI via resvg, authored fills preserved) from
 artwork vendored from standard icon libraries:
 
 | Provider    | Mark source                                                              | Brand color |
@@ -19,6 +20,15 @@ artwork vendored from standard icon libraries:
 Simple Icons artwork is CC0-1.0. theSVG collection artwork is distributed
 under MIT by that project; the underlying trademarks remain property of
 Anthropic, OpenAI, Moonshot AI and Google respectively.
+
+## UI icons
+
+Monochrome UI icons in `crates/gpui/assets/icons/` are Material Icons
+(packaged by MUI as `@mui/icons-material`, `@mui/icons-material@7.3.0`:
+Close, Minimize, CropSquare, AccountCircle, Palette, Settings), path
+data extracted and vendored as SVG. Material Icons are licensed under
+the Apache License 2.0 (Google LLC); MUI packages are MIT. GPUI paints
+them through its tintable `svg()` element in the active theme's color.
 
 ## Backdrop scenes
 

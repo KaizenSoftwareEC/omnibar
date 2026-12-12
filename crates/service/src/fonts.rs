@@ -11,78 +11,65 @@ pub fn list_fonts() -> Vec<String> {
     }
 }
 
+/// Font families from the Windows system font collection via DirectWrite
+/// (no subprocesses). Names are the default-locale family names; the set
+/// is deduplicated and sorted.
 #[cfg(windows)]
-fn font_family_from_value_name(raw: &str) -> Option<String> {
-    let mut name = raw.trim().to_string();
-    for suffix in [" (TrueType)", " (OpenType)"] {
-        if let Some(stripped) = name.strip_suffix(suffix) {
-            name = stripped.to_string();
+fn windows_list_fonts() -> Vec<String> {
+    use std::collections::BTreeSet;
+    use windows::Win32::Graphics::DirectWrite::{
+        DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED,
+    };
+    let mut families = BTreeSet::new();
+    unsafe {
+        let Ok(factory) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) else {
+            return Vec::new();
+        };
+        let mut collection = None;
+        if factory
+            .GetSystemFontCollection(&mut collection, false)
+            .is_err()
+        {
+            return Vec::new();
         }
-    }
-    loop {
-        let mut changed = false;
-        for style in [
-            " Negrita Cursiva",
-            " Negrita",
-            " Cursiva",
-            " Bold Italic",
-            " Bold",
-            " Italic",
-            " Oblique",
-            " Semibold",
-            " Extralight",
-            " Ultralight",
-            " Light",
-            " Medium",
-            " Regular",
-            " Thin",
-            " Heavy",
-            " Condensed",
-            " Narrow",
-            " Roman",
-            " Book",
-        ] {
-            if let Some(stripped) = name.strip_suffix(style) {
-                if !stripped.is_empty() {
-                    name = stripped.to_string();
-                    changed = true;
+        let Some(collection) = collection else {
+            return Vec::new();
+        };
+        for index in 0..collection.GetFontFamilyCount() {
+            let Ok(family) = collection.GetFontFamily(index) else {
+                continue;
+            };
+            let Ok(names) = family.GetFamilyNames() else {
+                continue;
+            };
+            if let Some(name) = localized_name(&names) {
+                let name = name.trim().to_string();
+                if !name.is_empty() {
+                    families.insert(name);
                 }
             }
         }
-        if !changed {
-            break;
-        }
-    }
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
+        families.into_iter().collect()
     }
 }
 
+/// Default-locale name from a DirectWrite localized-strings table
+/// (index 0 fallback when no default-locale entry exists).
 #[cfg(windows)]
-fn windows_list_fonts() -> Vec<String> {
-    let mut families = std::collections::BTreeSet::new();
-    for hive in [
-        r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
-        r"HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
-    ] {
-        if let Ok(out) = std::process::Command::new("reg.exe")
-            .args(["query", hive])
-            .output()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            for line in text.lines() {
-                let Some(idx) = line.find("REG_SZ") else {
-                    continue;
-                };
-                if let Some(family) = font_family_from_value_name(line[..idx].trim()) {
-                    families.insert(family);
-                }
-            }
+fn localized_name(
+    names: &windows::Win32::Graphics::DirectWrite::IDWriteLocalizedStrings,
+) -> Option<String> {
+    unsafe {
+        let (mut index, mut exists) = (0u32, windows::core::BOOL::default());
+        let _ = names.FindLocaleName(windows::core::w!("en-US"), &mut index, &mut exists);
+        if !exists.as_bool() {
+            index = 0;
         }
+        let len = names.GetStringLength(index).ok()? as usize;
+        let mut buf = vec![0u16; len + 1];
+        names.GetString(index, &mut buf).ok()?;
+        Some(String::from_utf16_lossy(&buf[..len]))
     }
-    families.into_iter().collect()
 }
 
 #[cfg(not(windows))]

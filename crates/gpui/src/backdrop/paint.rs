@@ -209,6 +209,7 @@ pub(crate) fn paint_frame(
     commands: &[f64],
     points: &[f64],
     origin: Point<Pixels>,
+    scale: f32,
     window: &mut Window,
     family: &SharedString,
 ) {
@@ -219,7 +220,7 @@ pub(crate) fn paint_frame(
         }
     });
     let (ox, oy) = (f32::from(origin.x), f32::from(origin.y));
-    let at = |x: f64, y: f64| point(px(ox + x as f32), px(oy + y as f32));
+    let at = |x: f64, y: f64| point(px(ox + x as f32 * scale), px(oy + y as f32 * scale));
     for c in commands.as_chunks::<STRIDE>().0 {
         match c[0] as u32 {
             // rect: x, y, w, h, radius, color, alpha
@@ -227,8 +228,13 @@ pub(crate) fn paint_frame(
                 if c[7] < 0.005 {
                     continue;
                 }
-                let bounds = Bounds::new(at(c[1], c[2]), size(px(c[3] as f32), px(c[4] as f32)));
-                window.paint_quad(fill(bounds, color(c[6], c[7])).corner_radii(px(c[5] as f32)));
+                let bounds = Bounds::new(
+                    at(c[1], c[2]),
+                    size(px(c[3] as f32 * scale), px(c[4] as f32 * scale)),
+                );
+                window.paint_quad(
+                    fill(bounds, color(c[6], c[7])).corner_radii(px(c[5] as f32 * scale)),
+                );
             }
             // ellipse: x, y, rx, ry, color, alpha
             2 => {
@@ -236,9 +242,13 @@ pub(crate) fn paint_frame(
                     continue;
                 }
                 let (rx, ry) = (c[3] as f32, c[4] as f32);
-                let bounds =
-                    Bounds::new(at(c[1] - c[3], c[2] - c[4]), size(px(rx * 2.), px(ry * 2.)));
-                window.paint_quad(fill(bounds, color(c[5], c[6])).corner_radii(px(rx.min(ry))));
+                let bounds = Bounds::new(
+                    at(c[1] - c[3], c[2] - c[4]),
+                    size(px(rx * 2. * scale), px(ry * 2. * scale)),
+                );
+                window.paint_quad(
+                    fill(bounds, color(c[5], c[6])).corner_radii(px(rx.min(ry) * scale)),
+                );
             }
             // glyph: x (center), y (middle), size, code point, color, alpha, bold
             3 => {
@@ -248,13 +258,15 @@ pub(crate) fn paint_frame(
                 let Some(ch) = char::from_u32(c[4] as u32) else {
                     continue;
                 };
-                let size = (c[3] as f32).clamp(4., 200.);
+                let size = (c[3] as f32).clamp(4., 200.) * scale;
                 let Some(g) = glyph(ch, size, c[7] != 0., family, window) else {
                     continue;
                 };
-                let baseline = at(
-                    c[1] - f64::from(g.width) / 2.,
-                    c[2] + f64::from(g.ascent - g.descent) / 2.,
+                // Glyph was laid out at the scaled size, so its metrics
+                // are already in screen space: center it directly.
+                let baseline = point(
+                    px(ox + c[1] as f32 * scale - f32::from(g.width) / 2.),
+                    px(oy + c[2] as f32 * scale + f32::from(g.ascent - g.descent) / 2.),
                 );
                 let _ = if g.emoji {
                     window.paint_emoji(baseline, g.font, g.id, px(size))
@@ -271,13 +283,16 @@ pub(crate) fn paint_frame(
                 };
                 let bounds = Bounds::new(
                     at(c[1] - r, c[2] - r),
-                    size(px(r as f32 * 2.), px(r as f32 * 2.)),
+                    size(px(r as f32 * scale * 2.), px(r as f32 * scale * 2.)),
                 );
                 let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
             }
             // gradient: x, y, w, h, angle, from, to, from alpha, to alpha
             5 => {
-                let bounds = Bounds::new(at(c[1], c[2]), size(px(c[3] as f32), px(c[4] as f32)));
+                let bounds = Bounds::new(
+                    at(c[1], c[2]),
+                    size(px(c[3] as f32 * scale), px(c[4] as f32 * scale)),
+                );
                 let gradient = gpui::linear_gradient(
                     c[5] as f32,
                     gpui::linear_color_stop(color(c[6], c[8]), 0.),
@@ -287,7 +302,7 @@ pub(crate) fn paint_frame(
             }
             // line: x1, y1, x2, y2, width, color, alpha
             6 => {
-                let mut path = PathBuilder::stroke(px((c[5] as f32).max(0.5)));
+                let mut path = PathBuilder::stroke(px((c[5] as f32 * scale).max(0.5)));
                 path.move_to(at(c[1], c[2]));
                 path.line_to(at(c[3], c[4]));
                 if let Ok(path) = path.build() {
@@ -298,7 +313,7 @@ pub(crate) fn paint_frame(
             // path gradient: start, count, angle, from, to, from alpha, to alpha
             7 | 8 => {
                 let gradient = c[0] as u32 == 8;
-                let width = if gradient { 0. } else { c[3] as f32 };
+                let width = if gradient { 0. } else { c[3] as f32 * scale };
                 if !gradient && c[5] < 0.005 {
                     continue;
                 }

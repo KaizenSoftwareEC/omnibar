@@ -13,12 +13,14 @@ impl SettingsView {
                 div()
                     .flex()
                     .gap_2()
-                    .child(btn(
-                        cx,
-                        "lang-en".to_string(),
-                        "English".to_string(),
-                        self.lang == "en",
-                        |this, cx| {
+                    .child({
+                        let mut b = Button::new("lang-en").label("English").small().compact();
+                        b = if self.lang == "en" {
+                            b.primary()
+                        } else {
+                            b.secondary()
+                        };
+                        b.on_click(cx.listener(|this, _event, _window, cx| {
                             this.apply(
                                 SettingsPatch {
                                     language: Some("en".to_string()),
@@ -26,14 +28,16 @@ impl SettingsView {
                                 },
                                 cx,
                             )
-                        },
-                    ))
-                    .child(btn(
-                        cx,
-                        "lang-es".to_string(),
-                        "Español".to_string(),
-                        self.lang == "es",
-                        |this, cx| {
+                        }))
+                    })
+                    .child({
+                        let mut b = Button::new("lang-es").label("Español").small().compact();
+                        b = if self.lang == "es" {
+                            b.primary()
+                        } else {
+                            b.secondary()
+                        };
+                        b.on_click(cx.listener(|this, _event, _window, cx| {
                             this.apply(
                                 SettingsPatch {
                                     language: Some("es".to_string()),
@@ -41,60 +45,70 @@ impl SettingsView {
                                 },
                                 cx,
                             )
-                        },
-                    )),
+                        }))
+                    }),
             )
             .child(div().text_base().child(self.t("settings.refreshInterval")))
-            .child(div().flex().gap_2().child(self.interval.clone()).child(btn(
-                cx,
-                "apply-interval".to_string(),
-                self.t("settings.apply"),
-                true,
-                |this, cx| {
-                    let parsed = this.interval.read(cx).text.trim().parse::<u64>().ok();
-                    match parsed {
-                        Some(minutes) => this.apply(
-                            SettingsPatch {
-                                refresh_interval_minutes: Some(minutes),
-                                ..Default::default()
-                            },
-                            cx,
-                        ),
-                        None => {
-                            this.message = Some(this.t("settings.configFailed"));
-                            cx.notify();
-                        }
-                    }
-                },
-            )))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(Input::new(&self.interval).flex_1())
+                    .child(
+                        Button::new("apply-interval")
+                            .label(self.t("settings.apply"))
+                            .small()
+                            .compact()
+                            .primary()
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                let parsed =
+                                    this.interval.read(cx).value().trim().parse::<u64>().ok();
+                                match parsed {
+                                    Some(minutes) => this.apply(
+                                        SettingsPatch {
+                                            refresh_interval_minutes: Some(minutes),
+                                            ..Default::default()
+                                        },
+                                        cx,
+                                    ),
+                                    None => {
+                                        this.message = Some(this.t("settings.configFailed"));
+                                        cx.notify();
+                                    }
+                                }
+                            })),
+                    ),
+            )
             .child(div().text_base().child(self.t("settings.alertThreshold")))
             .child(
                 div()
                     .flex()
                     .gap_2()
-                    .child(self.threshold.clone())
-                    .child(btn(
-                        cx,
-                        "apply-threshold".to_string(),
-                        self.t("settings.apply"),
-                        true,
-                        |this, cx| {
-                            let parsed = this.threshold.read(cx).text.trim().parse::<f64>().ok();
-                            match parsed {
-                                Some(percent) => this.apply(
-                                    SettingsPatch {
-                                        alert_threshold_percent: Some(percent),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                ),
-                                None => {
-                                    this.message = Some(this.t("settings.configFailed"));
-                                    cx.notify();
+                    .child(Input::new(&self.threshold).flex_1())
+                    .child(
+                        Button::new("apply-threshold")
+                            .label(self.t("settings.apply"))
+                            .small()
+                            .compact()
+                            .primary()
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                let parsed =
+                                    this.threshold.read(cx).value().trim().parse::<f64>().ok();
+                                match parsed {
+                                    Some(percent) => this.apply(
+                                        SettingsPatch {
+                                            alert_threshold_percent: Some(percent),
+                                            ..Default::default()
+                                        },
+                                        cx,
+                                    ),
+                                    None => {
+                                        this.message = Some(this.t("settings.configFailed"));
+                                        cx.notify();
+                                    }
                                 }
-                            }
-                        },
-                    )),
+                            })),
+                    ),
             )
             .child(div().text_base().child(self.t("settings.surfaces")))
             .child(
@@ -104,26 +118,19 @@ impl SettingsView {
                     .justify_between()
                     .gap_2()
                     .child(div().text_sm().child(self.t("settings.widgetOnStartup")))
-                    .child(btn(
-                        cx,
-                        "toggle-widget-startup".to_string(),
-                        self.t(if settings.widget_on_startup {
-                            "settings.autostartOn"
-                        } else {
-                            "settings.autostartOff"
-                        }),
-                        settings.widget_on_startup,
-                        move |this, cx| {
-                            let current = current_settings(&this.state).widget_on_startup;
-                            this.apply(
-                                SettingsPatch {
-                                    widget_on_startup: Some(!current),
-                                    ..Default::default()
-                                },
-                                cx,
-                            )
-                        },
-                    )),
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-widget-startup")
+                            .checked(settings.widget_on_startup)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        widget_on_startup: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
             )
             .child(
                 div()
@@ -132,26 +139,19 @@ impl SettingsView {
                     .justify_between()
                     .gap_2()
                     .child(div().text_sm().child(self.t("settings.panelOnStartup")))
-                    .child(btn(
-                        cx,
-                        "toggle-panel-startup".to_string(),
-                        self.t(if settings.panel_on_startup {
-                            "settings.autostartOn"
-                        } else {
-                            "settings.autostartOff"
-                        }),
-                        settings.panel_on_startup,
-                        move |this, cx| {
-                            let current = current_settings(&this.state).panel_on_startup;
-                            this.apply(
-                                SettingsPatch {
-                                    panel_on_startup: Some(!current),
-                                    ..Default::default()
-                                },
-                                cx,
-                            )
-                        },
-                    )),
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-panel-startup")
+                            .checked(settings.panel_on_startup)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        panel_on_startup: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
             )
             .child(
                 div()
@@ -160,27 +160,21 @@ impl SettingsView {
                     .justify_between()
                     .gap_2()
                     .child(div().text_sm().child(self.t("settings.autostart")))
-                    .child(btn(
-                        cx,
-                        "toggle-autostart".to_string(),
-                        self.t(if self.autostart_on {
-                            "settings.autostartOn"
-                        } else {
-                            "settings.autostartOff"
-                        }),
-                        self.autostart_on,
-                        move |this, cx| {
-                            match crate::autostart::set_enabled(!this.autostart_on) {
-                                Ok(()) => {
-                                    this.autostart_on = !this.autostart_on;
-                                    this.message = Some(this.t("settings.configSaved"));
-                                    crate::tray::refresh_tray();
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-autostart")
+                            .checked(self.autostart_on)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                match crate::autostart::set_enabled(*checked) {
+                                    Ok(()) => {
+                                        this.autostart_on = *checked;
+                                        this.message = Some(this.t("settings.configSaved"));
+                                        crate::tray::refresh_tray();
+                                    }
+                                    Err(_) => this.message = Some(this.t("settings.configFailed")),
                                 }
-                                Err(_) => this.message = Some(this.t("settings.configFailed")),
-                            }
-                            cx.notify()
-                        },
-                    )),
+                                cx.notify()
+                            })),
+                    ),
             );
         pane
     }

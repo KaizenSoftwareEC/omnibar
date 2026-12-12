@@ -48,8 +48,10 @@ gradient for now.
   New theme = full token entry in `themes.json` (+ category in settings).
 - **Frameless panel/widget**: transparent window background, custom
   titlebar (panel closeOnly = hide to tray via tray toggle), 8px themed
-  radius; the visible contour is the themed border. Settings keeps native
-  decorations (it is the resizable surface).
+  radius; the visible contour is the themed border. Settings is frameless
+  too (custom titlebar, native resize frame kept); on Windows `shell.rs`
+  clears the DWM border (`hide_native_border`) — roots must paint an
+  opaque theme bg under the scene canvas or the desktop shows through.
 - Conventional Commits, no AI-attribution trailers.
 
 ## Where things live

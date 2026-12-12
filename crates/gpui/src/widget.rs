@@ -9,8 +9,8 @@ use crate::shell::Shell;
 use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot};
 use gpui::{
     div, px, rgb, App, AppContext, Context, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, WindowControlArea,
+    MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString, Styled,
+    Window, WindowControlArea,
 };
 use service::{compute_snapshots, current_settings, AppState};
 use std::sync::Arc;
@@ -26,11 +26,16 @@ pub struct WidgetView {
 
 impl WidgetView {
     pub fn new(shell: Arc<Shell>, lang: String, locales: Locales) -> Self {
+        let snapshots = shell
+            .last_snapshots
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
         Self {
             shell,
             lang,
             locales,
-            snapshots: Vec::new(),
+            snapshots,
             down_pos: None,
             dragged: false,
         }
@@ -52,8 +57,11 @@ impl WidgetView {
 }
 
 impl Render for WidgetView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = crate::themes::theme_tokens(&current_settings(&self.shell.service).theme);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_started = std::time::Instant::now();
+        let s = current_settings(&self.shell.service);
+        window.set_rem_size(px(s.font_size));
+        let t = crate::themes::theme_tokens(&s.theme);
         let configured = configured_panel_snapshots(&self.snapshots);
         let mut segments = div().flex().gap_2();
         let mut worst: Option<(String, String, f64)> = None;
@@ -148,7 +156,7 @@ impl Render for WidgetView {
             None => Vec::new(),
         };
 
-        div()
+        let element = div()
             .id(SharedString::from("widget-root"))
             .size_full()
             .flex()
@@ -160,8 +168,7 @@ impl Render for WidgetView {
             .overflow_hidden()
             .bg(rgb(t.bg))
             .font_family(SharedString::from(crate::themes::resolve_font_family(
-                &current_settings(&self.shell.service).font,
-                false,
+                &s.font, false,
             )))
             .border_1()
             .border_color(rgb(t.surface_edge))
@@ -177,7 +184,10 @@ impl Render for WidgetView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _window, _cx| {
+                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                    // Toggle on mouse-up, not on_click: the root is a Drag
+                    // control area, and the platform window-move loop
+                    // consumes the click event, so on_click never fires.
                     if let Some(down) = this.down_pos {
                         let dx = (event.position.x - down.x).abs();
                         let dy = (event.position.y - down.y).abs();
@@ -185,16 +195,19 @@ impl Render for WidgetView {
                             this.dragged = true;
                         }
                     }
+                    let was_drag = this.dragged;
                     this.down_pos = None;
+                    this.dragged = false;
+                    if was_drag {
+                        // Position persistence runs in widget_entity's
+                        // watcher loop: after a platform move-loop drag,
+                        // GPUI never delivers this mouse_up, so saving
+                        // here would never happen.
+                    } else {
+                        crate::shell::toggle_panel(cx, &this.shell, None);
+                    }
                 }),
             )
-            .on_click(cx.listener(|this, _event, _window, cx| {
-                if this.dragged {
-                    this.dragged = false;
-                    return;
-                }
-                crate::shell::toggle_panel(cx, &this.shell, None);
-            }))
             .child(segments)
             .child(
                 div()
@@ -215,17 +228,73 @@ impl Render for WidgetView {
                     } else {
                         div()
                     }),
-            )
+            );
+        tracing::debug!(
+            surface = "widget",
+            ms = render_started.elapsed().as_millis() as u64,
+            "render done"
+        );
+        element
     }
 }
 
 pub(crate) fn widget_entity(
+    window: &mut Window,
     cx: &mut App,
     shell: &Arc<crate::shell::Shell>,
 ) -> gpui::Entity<WidgetView> {
     let lang = current_settings(&shell.service).language;
     let view = cx.new(|_| WidgetView::new(shell.clone(), lang, Locales::load()));
     let task_state = shell.service.clone();
-    view.update(cx, |_, cx| WidgetView::spawn_refresh(task_state, cx));
+    let pos_shell = shell.clone();
+    let window_handle = window.window_handle();
+    view.update(cx, |_, cx| {
+        WidgetView::spawn_refresh(task_state, cx);
+        // Position watcher: after a platform move-loop drag GPUI never
+        // delivers mouse_up, so persistence polls the window origin and
+        // saves once it stays put (250ms x2). Baseline is the spawn
+        // position, so nothing is written until the user actually moves it.
+        cx.spawn(async move |_this, cx| {
+            let mut saved = current_settings(&pos_shell.service).widget_position;
+            let mut pending: Option<(i32, i32)> = None;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let pos = window_handle.update(cx, |_view, window, _cx| {
+                    let origin = window.bounds().origin;
+                    (f32::from(origin.x) as i32, f32::from(origin.y) as i32)
+                });
+                let Ok(pos) = pos else {
+                    tracing::debug!("widget position watcher: window update failed, stopping");
+                    break; // widget window closed: stop watching
+                };
+                tracing::trace!(?pos, saved = ?saved, "widget position poll");
+                if saved.is_none() && pending.is_none() {
+                    saved = Some(pos);
+                    continue;
+                }
+                if Some(pos) == saved {
+                    pending = None;
+                    continue;
+                }
+                if pending == Some(pos) {
+                    let _ = service::settings_update(
+                        &pos_shell.service,
+                        service::SettingsPatch {
+                            widget_position: Some(Some(pos)),
+                            ..Default::default()
+                        },
+                    );
+                    tracing::debug!(?pos, "widget position saved");
+                    saved = Some(pos);
+                    pending = None;
+                } else {
+                    pending = Some(pos);
+                }
+            }
+        })
+        .detach();
+    });
     view
 }

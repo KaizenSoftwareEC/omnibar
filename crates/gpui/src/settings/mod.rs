@@ -10,13 +10,18 @@
 //!   interval, alert threshold, per-surface startup toggles.
 
 use crate::i18n::Locales;
-use crate::text_input::TextField;
 use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SecretStore};
 use gpui::{
     div, px, rgb, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
     WindowControlArea,
 };
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputState};
+use gpui_component::searchable_list::SearchableVec;
+use gpui_component::select::{Select, SelectEvent, SelectState};
+use gpui_component::IndexPath;
+use gpui_component::Sizable;
 use service::{
     auth_login_status, cancel_login, complete_claude_login, compute_snapshots, current_settings,
     list_fonts, settings_update, start_antigravity_login, start_claude_login, start_codex_login,
@@ -24,13 +29,6 @@ use service::{
 };
 use std::sync::Arc;
 use std::time::Duration;
-
-const BG: u32 = 0x06080f;
-const SURFACE: u32 = 0x0d0f14;
-const SURFACE_EDGE: u32 = 0x313342;
-const TEXT: u32 = 0xf3f6f9;
-const TEXT_DIM: u32 = 0x5c6170;
-const ACCENT: u32 = 0x7fb4ca;
 
 /// Core Gentle Shell themes with their real `themes.css` tokens
 /// (bg, surface, text, accent) for preview cards. T11 generalizes this
@@ -96,20 +94,30 @@ enum Section {
     General,
 }
 
+type FontSelectState = SelectState<SearchableVec<appearance::FontItem>>;
+
 pub struct SettingsView {
+    shell: Arc<crate::shell::Shell>,
     state: Arc<AppState>,
     locales: Locales,
     lang: String,
     section: Section,
-    search: Entity<TextField>,
+    search: Entity<InputState>,
     snapshots: Vec<ProviderSnapshot>,
     fonts: Vec<String>,
+    ui_font_select: Entity<FontSelectState>,
+    mono_font_select: Entity<FontSelectState>,
+    weight_select: Entity<SelectState<SearchableVec<String>>>,
+    style_select: Entity<SelectState<SearchableVec<String>>>,
+    /// Appearance pane sub-tab: false = Themes, true = Fonts.
+    appearance_fonts_tab: bool,
+    content_scroll: gpui::ScrollHandle,
     adding: bool,
     selected: Option<ProviderId>,
-    secret: Entity<TextField>,
-    claude_code: Entity<TextField>,
-    interval: Entity<TextField>,
-    threshold: Entity<TextField>,
+    secret: Entity<InputState>,
+    claude_code: Entity<InputState>,
+    interval: Entity<InputState>,
+    threshold: Entity<InputState>,
     message: Option<String>,
     login_status: Option<String>,
     kimi_code: Option<String>,
@@ -119,81 +127,161 @@ pub mod appearance;
 pub mod general;
 pub mod providers;
 
-pub(super) fn btn(
-    cx: &mut Context<SettingsView>,
-    id: String,
-    label: String,
-    primary: bool,
-    f: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(SharedString::from(id))
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .cursor_pointer()
-        .bg(rgb(if primary { ACCENT } else { 0x161d2e }))
-        .hover(|s| s.bg(rgb(0x313342)))
-        .on_click(cx.listener(move |this, _event, _window, cx| f(this, cx)))
-        .child(
-            div()
-                .text_sm()
-                .text_color(rgb(if primary { BG } else { TEXT }))
-                .child(label),
-        )
-}
-
 impl SettingsView {
-    pub fn new(state: Arc<AppState>, cx: &mut Context<Self>) -> Self {
+    /// Tokens of the currently active theme — every control styles itself
+    /// from these, never from fixed colors.
+    fn tokens(&self) -> crate::themes::ThemeTokens {
+        crate::themes::theme_tokens(&current_settings(&self.state).theme)
+    }
+
+    pub fn new(
+        shell: Arc<crate::shell::Shell>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let state = shell.service.clone();
         let locales = Locales::load();
         let settings = current_settings(&state);
         let lang = settings.language.clone();
-        let search = cx.new(|cx| {
-            TextField::new(
-                cx,
-                "settings-search",
-                locales.t(&lang, "settings.search"),
-                String::new(),
-                false,
-            )
-        });
+        let search = cx
+            .new(|cx| InputState::new(window, cx).placeholder(locales.t(&lang, "settings.search")));
         let secret = cx.new(|cx| {
-            TextField::new(
-                cx,
-                "provider-secret",
-                locales.t(&lang, "settings.placeholderEmpty"),
-                String::new(),
-                true,
-            )
+            let mut state = InputState::new(window, cx)
+                .placeholder(locales.t(&lang, "settings.placeholderEmpty"));
+            state.set_masked(true, window, cx);
+            state
         });
-        let claude_code =
-            cx.new(|cx| TextField::new(cx, "claude-code", String::new(), String::new(), false));
+        let claude_code = cx.new(|cx| InputState::new(window, cx));
         let interval = cx.new(|cx| {
-            TextField::new(
-                cx,
-                "refresh-interval",
-                String::new(),
-                settings.refresh_interval_minutes.to_string(),
-                false,
-            )
+            InputState::new(window, cx).default_value(settings.refresh_interval_minutes.to_string())
         });
         let threshold = cx.new(|cx| {
-            TextField::new(
+            InputState::new(window, cx).default_value(settings.alert_threshold_percent.to_string())
+        });
+        let ui_font_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(Vec::<appearance::FontItem>::new()),
+                None,
+                window,
                 cx,
-                "alert-threshold",
-                String::new(),
-                settings.alert_threshold_percent.to_string(),
-                false,
+            )
+            .searchable(true)
+        });
+        cx.subscribe(&ui_font_select, |this, _state, event, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                this.apply(
+                    SettingsPatch {
+                        font: Some(value.clone()),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
+        })
+        .detach();
+        let mono_font_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(Vec::<appearance::FontItem>::new()),
+                None,
+                window,
+                cx,
+            )
+            .searchable(true)
+        });
+        cx.subscribe(&mono_font_select, |this, _state, event, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                this.apply(
+                    SettingsPatch {
+                        mono_font: Some(value.clone()),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
+        })
+        .detach();
+        let weight_items: Vec<String> = [
+            "Light 300",
+            "Regular 400",
+            "Medium 500",
+            "Semibold 600",
+            "Bold 700",
+            "Extrabold 800",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let weight_ix = weight_items
+            .iter()
+            .position(|l| {
+                l.rsplit(' ').next().and_then(|n| n.parse::<u16>().ok())
+                    == Some(settings.font_weight)
+            })
+            .unwrap_or(1);
+        let weight_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(weight_items),
+                Some(IndexPath::new(weight_ix)),
+                window,
+                cx,
             )
         });
+        cx.subscribe(&weight_select, |this, _state, event, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                if let Some(weight) = value.rsplit(' ').next().and_then(|n| n.parse::<u16>().ok()) {
+                    this.apply(
+                        SettingsPatch {
+                            font_weight: Some(weight),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
+                }
+            }
+        })
+        .detach();
+        let style_ix = if settings.font_style == "italic" {
+            1
+        } else {
+            0
+        };
+        let style_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(vec!["Normal".to_string(), "Italic".to_string()]),
+                Some(IndexPath::new(style_ix)),
+                window,
+                cx,
+            )
+        });
+        cx.subscribe(&style_select, |this, _state, event, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                this.apply(
+                    SettingsPatch {
+                        font_style: Some(value.to_lowercase()),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            }
+        })
+        .detach();
         Self {
+            shell,
             state,
             locales,
             lang,
             section: Section::Providers,
             search,
             snapshots: Vec::new(),
-            fonts: list_fonts(),
+            // Loaded in the background by settings_entity: spawning
+            // reg.exe here blocked the window's first frame.
+            fonts: Vec::new(),
+            ui_font_select,
+            mono_font_select,
+            weight_select,
+            style_select,
+            appearance_fonts_tab: false,
+            content_scroll: gpui::ScrollHandle::new(),
             adding: false,
             selected: None,
             secret,
@@ -221,14 +309,34 @@ impl SettingsView {
     }
 
     fn apply(&mut self, patch: SettingsPatch, cx: &mut Context<Self>) {
+        tracing::debug!(
+            theme = ?patch.theme,
+            language = ?patch.language,
+            font = ?patch.font,
+            mono_font = ?patch.mono_font,
+            refresh_interval_minutes = patch.refresh_interval_minutes,
+            alert_threshold_percent = patch.alert_threshold_percent,
+            widget_on_startup = patch.widget_on_startup,
+            panel_on_startup = patch.panel_on_startup,
+            "settings apply"
+        );
         let old_lang = self.lang.clone();
         match settings_update(&self.state, patch) {
             Ok(updated) => {
                 let lang_changed = updated.language != old_lang;
-                self.lang = updated.language;
+                self.lang = updated.language.clone();
                 if lang_changed {
                     crate::tray::refresh_tray();
                 }
+                // Kit controls follow the global kit theme: re-apply it so
+                // inputs/buttons/selects repaint with the active theme.
+                let tokens = crate::themes::theme_tokens(&updated.theme);
+                crate::themes::apply_kit_theme(cx, &tokens, &updated);
+                // Other surfaces render from the same settings but have no
+                // reason to repaint on their own: without this the widget
+                // (no tick, no canvas) stays stale until hover/refresh,
+                // and rapid theme switches leave surfaces desynced.
+                crate::shell::repaint_surfaces(cx, &self.shell);
                 self.message = Some(self.t("settings.configSaved"));
             }
             Err(_) => self.message = Some(self.t("settings.configFailed")),
@@ -315,7 +423,7 @@ impl SettingsView {
     }
 
     fn complete_claude(&mut self, cx: &mut Context<Self>) {
-        let code = self.claude_code.read(cx).text.trim().to_string();
+        let code = self.claude_code.read(cx).value().trim().to_string();
         if code.is_empty() {
             return;
         }
@@ -342,8 +450,8 @@ impl SettingsView {
         .detach();
     }
 
-    fn save_secret(&mut self, provider: ProviderId, cx: &mut Context<Self>) {
-        let secret = self.secret.read(cx).text.trim().to_string();
+    fn save_secret(&mut self, provider: ProviderId, window: &mut Window, cx: &mut Context<Self>) {
+        let secret = self.secret.read(cx).value().trim().to_string();
         if secret.is_empty() {
             self.message = Some(self.t("settings.saveFailed"));
             cx.notify();
@@ -356,8 +464,9 @@ impl SettingsView {
                     "settings.saved",
                     &[("provider", provider.display_name())],
                 ));
-                self.secret
-                    .update(cx, |field, cx| field.set_text(String::new(), cx));
+                self.secret.update(cx, |field, cx| {
+                    field.set_value("", window, cx);
+                });
                 self.adding = false;
                 self.selected = None;
                 self.refresh(cx);
@@ -381,7 +490,7 @@ impl SettingsView {
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
         let theme_info = crate::themes::theme(&current_settings(&self.state).theme);
         let t = theme_info.tokens;
-        let needle = self.search.read(cx).text.trim().to_lowercase();
+        let needle = self.search.read(cx).value().trim().to_lowercase();
         let mut col = div()
             .w(px(190.0))
             .h_full()
@@ -389,16 +498,9 @@ impl SettingsView {
             .flex_col()
             .gap_1()
             .p_3()
-            .bg({
-                let mut c = rgb(t.surface);
-                if theme_info.scene.is_some() {
-                    c.a = 0.85;
-                }
-                c
-            })
             .border_r_1()
-            .border_color(rgb(SURFACE_EDGE))
-            .child(div().child(self.search.clone()))
+            .border_color(rgb(t.surface_edge))
+            .child(div().child(Input::new(&self.search).w_full()))
             .child(
                 div()
                     .text_xs()
@@ -413,9 +515,9 @@ impl SettingsView {
         ] {
             let label = self.t(key);
             let glyph = match section {
-                Section::Providers => "◉",
-                Section::Appearance => "✦",
-                Section::General => "⚙",
+                Section::Providers => crate::panel::MaterialIcon::Accounts,
+                Section::Appearance => crate::panel::MaterialIcon::Palette,
+                Section::General => crate::panel::MaterialIcon::Settings,
             };
             if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
                 continue;
@@ -429,8 +531,8 @@ impl SettingsView {
                     .py_1()
                     .rounded_md()
                     .cursor_pointer()
-                    .bg(rgb(if active { ACCENT } else { SURFACE }))
-                    .hover(|s| s.bg(rgb(0x161d2e)))
+                    .bg(rgb(if active { t.accent } else { t.surface }))
+                    .hover(|s| s.bg(rgb(t.bar_track)))
                     .on_click(cx.listener(move |this, _e, _w, cx| {
                         this.section = section;
                         cx.notify();
@@ -444,12 +546,11 @@ impl SettingsView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(if active { t.bg } else { t.text_dim }))
-                                            .child(glyph),
-                                    )
+                                    .child(crate::panel::material_icon(
+                                        glyph,
+                                        16.0,
+                                        if active { t.bg } else { t.text_dim },
+                                    ))
                                     .child(label),
                             ),
                     ),
@@ -460,8 +561,11 @@ impl SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme_info = crate::themes::theme(&current_settings(&self.state).theme);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let render_started = std::time::Instant::now();
+        let s = current_settings(&self.state);
+        window.set_rem_size(px(s.font_size));
+        let theme_info = crate::themes::theme(&s.theme);
         let t = theme_info.tokens;
         let title_key = match self.section {
             Section::Providers => "settings.tabAccounts",
@@ -471,18 +575,12 @@ impl Render for SettingsView {
         let mut content = div()
             .id(SharedString::from("settings-content"))
             .overflow_y_scroll()
+            .track_scroll(&self.content_scroll)
             .flex_1()
             .flex()
             .flex_col()
             .gap_3()
             .p_4()
-            .bg({
-                let mut c = rgb(t.surface);
-                if theme_info.scene.is_some() {
-                    c.a = 0.72;
-                }
-                c
-            })
             .child(div().text_lg().child(self.t(title_key)));
         content = content.child(match self.section {
             Section::Providers => self.providers_pane(cx),
@@ -493,25 +591,31 @@ impl Render for SettingsView {
             content = content.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(ACCENT))
+                    .text_color(rgb(t.accent))
                     .child(message.clone()),
             );
         }
-        let mut root = div()
+        use gpui_component::scroll::ScrollableElement;
+        let content = if f32::from(self.content_scroll.max_offset().y) < 0.0 {
+            content.vertical_scrollbar(&self.content_scroll)
+        } else {
+            content
+        };
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
             .relative()
-            .bg(if theme_info.scene.is_some() {
-                gpui::transparent_black()
-            } else {
-                rgb(t.bg).into()
-            })
+            // Always opaque: the scene canvas paints over this, and any
+            // pixel it leaves (or a sky-less theme) must not show through.
+            .bg(rgb(t.bg))
+            .border_1()
+            .border_color(rgb(t.surface_edge))
             .text_color(rgb(t.text))
             .font_family(SharedString::from(crate::themes::resolve_font_family(
-                &current_settings(&self.state).font,
-                false,
+                &s.font, false,
             )));
+        let mut root = crate::themes::styled_text(root, &s);
         if theme_info.scene.is_some() {
             root = root.child(crate::backdrop::backdrop_canvas(
                 "settings",
@@ -522,103 +626,179 @@ impl Render for SettingsView {
                 )),
             ));
         }
-        let body = div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .child(self.sidebar(cx))
-            .child(content);
-        root.child(
+        // One card holds the whole body (sidebar + content) over the scene.
+        let body = div().flex().flex_1().min_h_0().p_3().child(
             div()
-                .h(px(36.0))
                 .flex()
-                .items_center()
-                .justify_between()
-                .px_3()
-                .border_b_1()
+                .size_full()
+                .min_h_0()
+                .bg({
+                    let mut c = rgb(t.surface);
+                    if theme_info.scene.is_some() {
+                        c.a = 0.85;
+                    }
+                    c
+                })
+                .border_1()
                 .border_color(rgb(t.surface_edge))
-                .child(
-                    div()
-                        .window_control_area(WindowControlArea::Drag)
-                        .text_sm()
-                        .child(self.locales.t(&self.lang, "app.title")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            div()
-                                .id(SharedString::from("settings-min"))
-                                .w(px(28.0))
-                                .h(px(24.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(t.surface_edge)))
-                                .on_click(
-                                    cx.listener(|_, _e, window, _cx| window.minimize_window()),
-                                )
-                                .child("–"),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from("settings-max"))
-                                .w(px(28.0))
-                                .h(px(24.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(t.surface_edge)))
-                                .on_click(cx.listener(|_, _e, window, _cx| window.zoom_window()))
-                                .child("▢"),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from("settings-close"))
-                                .w(px(28.0))
-                                .h(px(24.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(t.critical)))
-                                .on_click(cx.listener(|_, _e, window, _cx| window.remove_window()))
-                                .child("✕"),
-                        ),
-                ),
-        )
-        .child(body)
+                .rounded_lg()
+                .overflow_hidden()
+                .child(self.sidebar(cx))
+                .child(content),
+        );
+        let element = root
+            .child(
+                div()
+                    .h(px(36.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .child(
+                        div()
+                            .window_control_area(WindowControlArea::Drag)
+                            .text_sm()
+                            .child(self.locales.t(&self.lang, "app.title")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id(SharedString::from("settings-min"))
+                                    .w(px(28.0))
+                                    .h(px(24.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(t.surface_edge)))
+                                    .on_click(
+                                        cx.listener(|_, _e, window, _cx| window.minimize_window()),
+                                    )
+                                    .child(crate::panel::material_icon(
+                                        crate::panel::MaterialIcon::Minimize,
+                                        16.0,
+                                        t.text,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from("settings-max"))
+                                    .w(px(28.0))
+                                    .h(px(24.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(t.surface_edge)))
+                                    .on_click(cx.listener(|_, _e, window, _cx| {
+                                        crate::shell::toggle_zoom(window)
+                                    }))
+                                    .child(crate::panel::material_icon(
+                                        crate::panel::MaterialIcon::Maximize,
+                                        13.0,
+                                        t.text,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from("settings-close"))
+                                    .w(px(28.0))
+                                    .h(px(24.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(t.critical)))
+                                    .on_click(
+                                        cx.listener(|_, _e, window, _cx| window.remove_window()),
+                                    )
+                                    .child(crate::panel::material_icon(
+                                        crate::panel::MaterialIcon::Close,
+                                        16.0,
+                                        t.text,
+                                    )),
+                            ),
+                    ),
+            )
+            .child(body);
+        tracing::debug!(
+            surface = "settings",
+            ms = render_started.elapsed().as_millis() as u64,
+            "render done"
+        );
+        element
     }
 }
 
 pub(crate) fn settings_entity(
+    window: &mut Window,
     cx: &mut App,
     shell: &Arc<crate::shell::Shell>,
 ) -> gpui::Entity<SettingsView> {
-    let view = cx.new(|cx| SettingsView::new(shell.service.clone(), cx));
+    let view = cx.new(|cx| SettingsView::new(shell.clone(), window, cx));
     let task_state = shell.service.clone();
     let anim_state = shell.service.clone();
-    view.update(cx, |_, cx| {
+    let last_snapshots = shell
+        .last_snapshots
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    // The window root is the kit Root wrapper, not SettingsView itself:
+    // downcast to Root and reach the view through it (same pattern as
+    // shell::with_inner). Downcasting to SettingsView silently gave None
+    // and the font selects stayed empty forever.
+    let fonts_handle = window.window_handle().downcast::<gpui_component::Root>();
+    view.update(cx, |view, cx| {
+        view.snapshots = last_snapshots;
         SettingsView::spawn_refresh(task_state, cx);
+        cx.spawn(async move |_this, cx| {
+            let fonts_started = std::time::Instant::now();
+            let fonts = cx
+                .background_executor()
+                .spawn(async move { list_fonts() })
+                .await;
+            tracing::debug!(
+                count = fonts.len(),
+                ms = fonts_started.elapsed().as_millis() as u64,
+                "fonts loaded"
+            );
+            if let Some(handle) = fonts_handle {
+                let _ = handle.update(cx, |root, window, cx| {
+                    if let Ok(view) = root.view().clone().downcast::<SettingsView>() {
+                        view.update(cx, |view, cx| {
+                            view.fonts = fonts;
+                            view.sync_font_selects(window, cx);
+                            cx.notify();
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(33))
                 .await;
-            let _ = this.update(cx, |_view, cx| {
-                if crate::themes::theme(&current_settings(&anim_state).theme)
-                    .scene
-                    .is_some()
-                {
-                    cx.notify();
-                }
-            });
+            if this
+                .update(cx, |_view, cx| {
+                    if crate::themes::theme(&current_settings(&anim_state).theme)
+                        .scene
+                        .is_some()
+                    {
+                        cx.notify();
+                    }
+                })
+                .is_err()
+            {
+                break; // view dropped (window closed): stop the tick
+            }
         })
         .detach();
     });

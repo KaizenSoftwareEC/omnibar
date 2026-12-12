@@ -3,12 +3,12 @@
 //! guard, and snapshot publishing to open surfaces + tray.
 
 use crate::panel::{panel_entity, PanelView};
-use crate::settings::{settings_entity, SettingsView};
+use crate::settings::settings_entity;
 use crate::tokio_runtime;
 use crate::widget::{widget_entity, WidgetView};
 use gpui::{
-    point, px, size, AnyWindowHandle, App, AsyncApp, Bounds, SharedString, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    point, px, size, AnyWindowHandle, App, AppContext, AsyncApp, Bounds, SharedString,
+    TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 use service::{compute_snapshots, current_settings, AppState};
 use std::sync::{Arc, Mutex};
@@ -18,6 +18,9 @@ use std::sync::{Arc, Mutex};
 /// tray, widget clicks and startup toggles agree on identity.
 pub(crate) struct Shell {
     pub service: Arc<AppState>,
+    /// Last published snapshots: surfaces opened later seed themselves
+    /// from this instead of staring empty until a fresh network fetch.
+    pub(crate) last_snapshots: Mutex<Vec<core::ProviderSnapshot>>,
     pub(crate) panel: Mutex<Option<AnyWindowHandle>>,
     pub(crate) widget: Mutex<Option<AnyWindowHandle>>,
     pub(crate) settings: Mutex<Option<AnyWindowHandle>>,
@@ -30,6 +33,7 @@ impl Shell {
     pub(crate) fn new(service: Arc<AppState>) -> Self {
         Self {
             service,
+            last_snapshots: Mutex::new(Vec::new()),
             panel: Mutex::new(None),
             widget: Mutex::new(None),
             settings: Mutex::new(None),
@@ -40,7 +44,7 @@ impl Shell {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum TrayAction {
     TogglePanel,
     ToggleWidget,
@@ -56,6 +60,7 @@ pub(crate) fn dispatch_tray_action(
     action: TrayAction,
     rect: Option<(i32, i32)>,
 ) {
+    tracing::debug!(action = ?action, ?rect, "tray action");
     match action {
         TrayAction::TogglePanel => toggle_panel(cx, shell, rect),
         TrayAction::ToggleWidget => toggle_widget(cx, shell),
@@ -158,10 +163,218 @@ fn frameless(title: &'static str) -> TitlebarOptions {
     }
 }
 
+/// Native HWND of a GPUI window (Windows only).
+#[cfg(windows)]
+fn hwnd_of(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND> {
+    use raw_window_handle::HasWindowHandle;
+    use windows::Win32::Foundation::HWND;
+    // UFCS: `Window::window_handle` (inherent) returns GPUI's own handle
+    // type and shadows the raw-window-handle trait method.
+    if let Ok(handle) = <gpui::Window as HasWindowHandle>::window_handle(window) {
+        if let raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw() {
+            return Some(HWND(handle.hwnd.get() as *mut std::ffi::c_void));
+        }
+    }
+    None
+}
+
+/// Clear the native Windows border DWM draws around overlapped windows.
+/// GPUI only does this for popup windows; our `Normal` windows keep the
+/// grey system border. The views draw their own themed 1px contour, so
+/// the native one must go (mirrors GPUI's popup fix).
+#[cfg(windows)]
+fn hide_native_border(window: &gpui::Window) {
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+    };
+    if let Some(hwnd) = hwnd_of(window) {
+        let color = DWMWA_COLOR_NONE;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &color as *const _ as *const _,
+                std::mem::size_of_val(&color) as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_native_border(_window: &gpui::Window) {}
+
+/// Keep panel/widget out of the Windows taskbar and Alt-Tab: they are tray
+/// surfaces, only Settings earns a taskbar button while open.
+#[cfg(windows)]
+fn exclude_from_taskbar(window: &gpui::Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    };
+    if let Some(hwnd) = hwnd_of(window) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let ex = (ex | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn exclude_from_taskbar(_window: &gpui::Window) {}
+
+/// Snap a freshly placed window flush against the nearest work-area edge
+/// (taskbar side). GPUI's placement math goes through its internal frame
+/// offsets, which can leave a visible gap (or overlap) at the taskbar;
+/// aligning the physical window rect removes the discrepancy at any DPI.
+#[cfg(windows)]
+fn snap_to_workarea(window: &gpui::Window) {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    let Some(hwnd) = hwnd_of(window) else {
+        return;
+    };
+    unsafe {
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return;
+        }
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO::default();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return;
+        }
+        let wa = info.rcWork;
+        let mut dx = 0;
+        let mut dy = 0;
+        let gap_r = wa.right - rect.right;
+        if (-50..=50).contains(&gap_r) {
+            dx = gap_r;
+        }
+        let gap_b = wa.bottom - rect.bottom;
+        if (-50..=50).contains(&gap_b) {
+            dy = gap_b;
+        }
+        let gap_l = rect.left - wa.left;
+        if dx == 0 && (-50..=50).contains(&gap_l) {
+            dx = -gap_l;
+        }
+        let gap_t = rect.top - wa.top;
+        if dy == 0 && (-50..=50).contains(&gap_t) {
+            dy = -gap_t;
+        }
+        tracing::debug!(?rect, ?wa, dx, dy, "snap_to_workarea");
+        if dx != 0 || dy != 0 {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                rect.left + dx,
+                rect.top + dy,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn snap_to_workarea(_window: &gpui::Window) {}
+
+/// Clip a fixed-size window to an 8px rounded rect region (the same
+/// radius the roots paint). GPUI's D3D11 clear color is opaque in the
+/// corners outside the painted radius, so instead of relying on window
+/// transparency the HWND itself is shaped — corners outside the region
+/// simply don't exist and the desktop shows through.
+#[cfg(windows)]
+fn apply_rounded_region(window: &gpui::Window) {
+    use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateRoundRectRgn, SetWindowRgn};
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
+    let Some(hwnd) = hwnd_of(window) else {
+        return;
+    };
+    unsafe {
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return;
+        }
+        let mut client = windows::Win32::Foundation::RECT::default();
+        if GetClientRect(hwnd, &mut client).is_err() {
+            return;
+        }
+        let mut origin = windows::Win32::Foundation::POINT::default();
+        if !ClientToScreen(hwnd, &mut origin).as_bool() {
+            return;
+        }
+        let off_x = origin.x - rect.left;
+        let off_y = origin.y - rect.top;
+        let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
+        let ellipse = (2.0 * 8.0 * scale).round() as i32;
+        let rgn = CreateRoundRectRgn(
+            off_x,
+            off_y,
+            off_x + (client.right - client.left) + 1,
+            off_y + (client.bottom - client.top) + 1,
+            ellipse,
+            ellipse,
+        );
+        if SetWindowRgn(hwnd, Some(rgn), true.into()) == 0 {
+            tracing::warn!("apply_rounded_region: SetWindowRgn failed");
+            let _ = windows::Win32::Graphics::Gdi::DeleteObject(rgn.into());
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_rounded_region(_window: &gpui::Window) {}
+
+/// Maximize/restore toggle. GPUI's Windows `zoom_window` always maximizes
+/// and never restores, so un-maximize goes through Win32 directly.
+pub(crate) fn toggle_zoom(window: &mut gpui::Window) {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd_of(window) {
+        use windows::Win32::UI::WindowsAndMessaging::{IsZoomed, ShowWindowAsync, SW_RESTORE};
+        if unsafe { IsZoomed(hwnd) }.as_bool() {
+            tracing::debug!("toggle_zoom: restoring");
+            unsafe {
+                let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+            }
+            return;
+        }
+    }
+    tracing::debug!("toggle_zoom: maximizing");
+    window.zoom_window();
+}
+
+/// Log the first presented frame (diagnostic probe for the open flash:
+/// the gap between "window shown" and this line is any remaining blink).
+fn log_first_frame(window: &mut gpui::Window, surface: &'static str) {
+    window.on_next_frame(move |_window, _cx| {
+        tracing::debug!(surface, "first frame presented");
+    });
+}
+
 pub(crate) fn open_panel_at(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32, i32)>) {
+    tracing::debug!(?rect, "open_panel_at");
     if shell.panel.lock().map(|g| g.is_some()).unwrap_or(false)
         || shell.panel_opening.lock().map(|g| *g).unwrap_or(false)
     {
+        tracing::debug!("open_panel_at ignored: already open or opening");
         return;
     }
     if let Ok(mut opening) = shell.panel_opening.lock() {
@@ -187,7 +400,25 @@ pub(crate) fn open_panel_at(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32,
                     is_movable: false,
                     ..Default::default()
                 },
-                move |_, cx| panel_entity(cx, &builder_shell),
+                move |window, cx| {
+                    let started = std::time::Instant::now();
+                    tracing::debug!(surface = "panel", "builder enter");
+                    exclude_from_taskbar(window);
+                    snap_to_workarea(window);
+                    apply_rounded_region(window);
+                    // Last: setting the region/frame may make DWM redraw
+                    // its border, so the border-color clear must win last.
+                    hide_native_border(window);
+                    log_first_frame(window, "panel");
+                    let view = panel_entity(window, cx, &builder_shell);
+                    let root = cx.new(|cx| gpui_component::Root::new(view, window, cx));
+                    tracing::debug!(
+                        surface = "panel",
+                        ms = started.elapsed().as_millis() as u64,
+                        "builder exit"
+                    );
+                    root
+                },
             )
             .await;
         match opened {
@@ -196,7 +427,7 @@ pub(crate) fn open_panel_at(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32,
                     *slot = Some(AnyWindowHandle::from(handle));
                 }
             }
-            Err(error) => eprintln!("OmniBar: panel window failed to open: {error:?}"),
+            Err(error) => tracing::error!(?error, "panel window failed to open"),
         }
         if let Ok(mut opening) = shell_c.panel_opening.lock() {
             *opening = false;
@@ -205,12 +436,49 @@ pub(crate) fn open_panel_at(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32,
     .detach();
 }
 
+/// Every surface window's root entity is the kit `Root` wrapper; the
+/// concrete view (panel/widget/settings) lives inside it.
+fn root_handle(any: AnyWindowHandle) -> Option<gpui::WindowHandle<gpui_component::Root>> {
+    any.downcast()
+}
+
+/// Update the concrete view inside a surface's kit Root wrapper.
+/// Returns false when the window is gone (stale handle).
+fn with_inner<V, C, F>(any: AnyWindowHandle, cx: &mut C, f: F) -> bool
+where
+    V: 'static + gpui::Render,
+    C: AppContext,
+    F: FnOnce(&mut V, &mut gpui::Context<V>),
+{
+    if let Some(handle) = root_handle(any) {
+        return handle
+            .update(cx, |root, _w, cx| {
+                if let Ok(view) = root.view().clone().downcast::<V>() {
+                    view.update(cx, |view, cx| f(view, cx));
+                }
+            })
+            .is_ok();
+    }
+    false
+}
+
 pub(crate) fn toggle_panel(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32, i32)>) {
+    tracing::debug!("toggle_panel");
     let existing = shell.panel.lock().ok().and_then(|mut g| g.take());
+    tracing::debug!(had_handle = existing.is_some(), "toggle_panel slot");
     match existing {
         Some(any) => {
-            if let Some(handle) = any.downcast::<PanelView>() {
-                let _ = handle.update(cx, |_view, window, _cx| window.remove_window());
+            if let Some(handle) = root_handle(any) {
+                // Deferred: toggle_panel is often called from inside the
+                // panel's own update (its close button, auto-dismiss tick);
+                // GPUI cannot update a window nested inside its own update
+                // ("window not found"), so removal runs after this update.
+                cx.defer(move |cx| {
+                    let result = handle.update(cx, |_root, window, _cx| window.remove_window());
+                    tracing::debug!(?result, "toggle_panel: deferred remove_window result");
+                });
+            } else {
+                tracing::warn!("toggle_panel: stored handle did not downcast to Root");
             }
             crate::tray::refresh_tray();
         }
@@ -227,12 +495,18 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
     if let Ok(mut opening) = shell.widget_opening.lock() {
         *opening = true;
     }
-    let bounds = match spawn_position(None, 288, 72) {
+    let bounds = match current_settings(&shell.service).widget_position {
         Some((x, y)) => WindowBounds::Windowed(Bounds {
             origin: point(px(x as f32), px(y as f32)),
             size: size(px(288.0), px(72.0)),
         }),
-        None => WindowBounds::Windowed(Bounds::centered(None, size(px(288.0), px(72.0)), cx)),
+        None => match spawn_position(None, 288, 72) {
+            Some((x, y)) => WindowBounds::Windowed(Bounds {
+                origin: point(px(x as f32), px(y as f32)),
+                size: size(px(288.0), px(72.0)),
+            }),
+            None => WindowBounds::Windowed(Bounds::centered(None, size(px(288.0), px(72.0)), cx)),
+        },
     };
     let shell_c = shell.clone();
     cx.spawn(async move |cx| {
@@ -247,7 +521,23 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
                     is_movable: true,
                     ..Default::default()
                 },
-                move |_, cx| widget_entity(cx, &builder_shell),
+                move |window, cx| {
+                    let started = std::time::Instant::now();
+                    tracing::debug!(surface = "widget", "builder enter");
+                    exclude_from_taskbar(window);
+                    snap_to_workarea(window);
+                    apply_rounded_region(window);
+                    hide_native_border(window);
+                    log_first_frame(window, "widget");
+                    let view = widget_entity(window, cx, &builder_shell);
+                    let root = cx.new(|cx| gpui_component::Root::new(view, window, cx));
+                    tracing::debug!(
+                        surface = "widget",
+                        ms = started.elapsed().as_millis() as u64,
+                        "builder exit"
+                    );
+                    root
+                },
             )
             .await;
         match opened {
@@ -256,7 +546,7 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
                     *slot = Some(AnyWindowHandle::from(handle));
                 }
             }
-            Err(error) => eprintln!("OmniBar: widget window failed to open: {error:?}"),
+            Err(error) => tracing::error!(?error, "widget window failed to open"),
         }
         if let Ok(mut opening) = shell_c.widget_opening.lock() {
             *opening = false;
@@ -270,8 +560,8 @@ pub(crate) fn toggle_widget(cx: &mut App, shell: &Arc<Shell>) {
     let existing = shell.widget.lock().ok().and_then(|mut g| g.take());
     match existing {
         Some(any) => {
-            if let Some(handle) = any.downcast::<WidgetView>() {
-                let _ = handle.update(cx, |_view, window, _cx| window.remove_window());
+            if let Some(handle) = root_handle(any) {
+                let _ = handle.update(cx, |_root, window, _cx| window.remove_window());
             }
             crate::tray::refresh_tray();
         }
@@ -279,11 +569,36 @@ pub(crate) fn toggle_widget(cx: &mut App, shell: &Arc<Shell>) {
     }
 }
 
-pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
+/// Panel gear button: open Settings, or close it when already open.
+pub(crate) fn toggle_settings_window(cx: &mut App, shell: &Arc<Shell>) {
+    tracing::debug!("toggle_settings_window");
     if let Some(any) = shell.settings.lock().ok().and_then(|g| *g) {
-        if let Some(handle) = any.downcast::<SettingsView>() {
+        if let Some(handle) = root_handle(any) {
             if handle
-                .update(cx, |_view, window, _cx| window.activate_window())
+                .update(cx, |_root, window, _cx| window.remove_window())
+                .is_ok()
+            {
+                tracing::debug!("toggle_settings_window: closing settings");
+                if let Ok(mut slot) = shell.settings.lock() {
+                    *slot = None;
+                }
+                return;
+            }
+        }
+        if let Ok(mut slot) = shell.settings.lock() {
+            *slot = None;
+        }
+    }
+    open_settings_window(cx, shell);
+}
+
+pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
+    tracing::debug!("open_settings_window");
+    if let Some(any) = shell.settings.lock().ok().and_then(|g| *g) {
+        tracing::debug!("open_settings_window: activating existing window");
+        if let Some(handle) = root_handle(any) {
+            if handle
+                .update(cx, |_root, window, _cx| window.activate_window())
                 .is_ok()
             {
                 return;
@@ -313,7 +628,20 @@ pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
                     is_resizable: true,
                     ..Default::default()
                 },
-                move |_, cx| settings_entity(cx, &builder_shell),
+                move |window, cx| {
+                    let started = std::time::Instant::now();
+                    tracing::debug!(surface = "settings", "builder enter");
+                    hide_native_border(window);
+                    log_first_frame(window, "settings");
+                    let view = settings_entity(window, cx, &builder_shell);
+                    let root = cx.new(|cx| gpui_component::Root::new(view, window, cx));
+                    tracing::debug!(
+                        surface = "settings",
+                        ms = started.elapsed().as_millis() as u64,
+                        "builder exit"
+                    );
+                    root
+                },
             )
             .await;
         match opened {
@@ -322,7 +650,7 @@ pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
                     *slot = Some(AnyWindowHandle::from(handle));
                 }
             }
-            Err(error) => eprintln!("OmniBar: settings window failed to open: {error:?}"),
+            Err(error) => tracing::error!(?error, "settings window failed to open"),
         }
         if let Ok(mut opening) = shell_c.settings_opening.lock() {
             *opening = false;
@@ -331,48 +659,77 @@ pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
     .detach();
 }
 
+/// Repaint the panel and widget after a settings change (theme, language,
+/// font). Surfaces render from shared settings but nothing else notifies
+/// them: the widget has no tick/canvas, so without this it stays on the old
+/// theme until hover or the next snapshot refresh. Settings repaints itself.
+pub(crate) fn repaint_surfaces<C: AppContext>(cx: &mut C, shell: &Shell) {
+    let lang = current_settings(&shell.service).language;
+    if let Some(any) = shell.panel.lock().ok().and_then(|g| *g) {
+        let lang = lang.clone();
+        with_inner::<PanelView, _, _>(any, cx, |view, cx| {
+            view.lang = lang;
+            cx.notify();
+        });
+    }
+    if let Some(any) = shell.widget.lock().ok().and_then(|g| *g) {
+        with_inner::<WidgetView, _, _>(any, cx, |view, cx| {
+            view.lang = lang;
+            cx.notify();
+        });
+    }
+}
+
 /// Fetch fresh snapshots and push them to every open surface + tray.
 pub(crate) async fn fetch_and_publish(cx: &mut AsyncApp, shell: &Arc<Shell>) {
+    let started = std::time::Instant::now();
+    tracing::debug!("fetch_and_publish: start");
     let state = shell.service.clone();
     let snaps = cx
         .background_executor()
         .spawn(async move { tokio_runtime().block_on(compute_snapshots(&state)) })
         .await;
+    for snap in &snaps {
+        tracing::debug!(
+            provider = ?snap.provider,
+            status = ?snap.status,
+            windows = snap.windows.len(),
+            stale = snap.stale,
+            "snapshot ready"
+        );
+    }
+    tracing::debug!(
+        ms = started.elapsed().as_millis() as u64,
+        "fetch_and_publish: done"
+    );
     let lang = current_settings(&shell.service).language;
+    if let Ok(mut slot) = shell.last_snapshots.lock() {
+        *slot = snaps.clone();
+    }
     if let Some(any) = shell.panel.lock().ok().and_then(|g| *g) {
-        if let Some(handle) = any.downcast::<PanelView>() {
-            let s = snaps.clone();
-            let l = lang.clone();
-            if handle
-                .update(cx, |view, _w, cx| {
-                    view.snapshots = s;
-                    view.lang = l;
-                    cx.notify();
-                })
-                .is_err()
-            {
-                if let Ok(mut slot) = shell.panel.lock() {
-                    *slot = None;
-                }
-            }
+        let s = snaps.clone();
+        let l = lang.clone();
+        if !with_inner::<PanelView, _, _>(any, cx, |view, cx| {
+            view.snapshots = s;
+            view.lang = l;
+            cx.notify();
+        }) {
+            // Keep the handle: a failed update here is usually transient
+            // (window still being created). Clearing the slot made the
+            // next toggle_panel miss the live window and open a duplicate
+            // instead of closing it. Stale handles are cleared on toggle.
+            tracing::warn!("fetch_and_publish: panel update failed, handle kept");
         }
     }
     if let Some(any) = shell.widget.lock().ok().and_then(|g| *g) {
-        if let Some(handle) = any.downcast::<WidgetView>() {
-            let s = snaps.clone();
-            let l = lang.clone();
-            if handle
-                .update(cx, |view, _w, cx| {
-                    view.snapshots = s;
-                    view.lang = l;
-                    cx.notify();
-                })
-                .is_err()
-            {
-                if let Ok(mut slot) = shell.widget.lock() {
-                    *slot = None;
-                }
-            }
+        let s = snaps.clone();
+        let l = lang.clone();
+        if !with_inner::<WidgetView, _, _>(any, cx, |view, cx| {
+            view.snapshots = s;
+            view.lang = l;
+            cx.notify();
+        }) {
+            tracing::warn!("fetch_and_publish: widget update failed, handle kept");
         }
     }
     crate::tray::refresh_tray();
