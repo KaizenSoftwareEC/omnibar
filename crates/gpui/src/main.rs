@@ -10,6 +10,7 @@ mod backdrop;
 mod charts;
 mod i18n;
 mod notify;
+mod overlay;
 mod panel;
 mod settings;
 mod shell;
@@ -131,7 +132,7 @@ fn main() {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(60))
                     .await;
-                crate::shell::alert_tick(&tick_shell);
+                crate::shell::alert_tick(cx, &tick_shell);
             })
             .detach();
             // Per-surface startup visibility (Settings toggles).

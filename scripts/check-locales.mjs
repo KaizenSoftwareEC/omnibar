@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "crates", "omnibar-gpui", "locales");
+const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "crates", "gpui", "locales");
 
 function flatten(obj, prefix = "", out = new Set()) {
   for (const [k, v] of Object.entries(obj)) {

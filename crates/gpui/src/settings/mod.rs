@@ -25,8 +25,9 @@ use gpui_component::Sizable;
 use service::{
     auth_login_status, cancel_login, complete_claude_login, compute_snapshots, current_settings,
     list_fonts, settings_update, start_antigravity_login, start_claude_login, start_codex_login,
-    start_kimi_login, AppState, SettingsPatch,
+    start_kimi_login, AppState, ProviderAlertSetting, SettingsPatch,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -118,6 +119,10 @@ pub struct SettingsView {
     claude_code: Entity<InputState>,
     interval: Entity<InputState>,
     threshold: Entity<InputState>,
+    session_threshold: Entity<InputState>,
+    weekly_threshold: Entity<InputState>,
+    /// Per-provider custom alert threshold inputs (Providers pane).
+    provider_threshold_inputs: HashMap<ProviderId, Entity<InputState>>,
     message: Option<String>,
     login_status: Option<String>,
     kimi_code: Option<String>,
@@ -158,6 +163,38 @@ impl SettingsView {
         let threshold = cx.new(|cx| {
             InputState::new(window, cx).default_value(settings.alert_threshold_percent.to_string())
         });
+        let session_threshold = cx.new(|cx| {
+            InputState::new(window, cx).default_value(
+                settings
+                    .alert_session_threshold_percent
+                    .map(|v| v.to_string())
+                    .unwrap_or_default(),
+            )
+        });
+        let weekly_threshold = cx.new(|cx| {
+            InputState::new(window, cx).default_value(
+                settings
+                    .alert_weekly_threshold_percent
+                    .map(|v| v.to_string())
+                    .unwrap_or_default(),
+            )
+        });
+        let provider_threshold_inputs: HashMap<ProviderId, Entity<InputState>> =
+            ProviderId::all_ordered()
+                .into_iter()
+                .map(|p| {
+                    let seeded = settings
+                        .provider_thresholds
+                        .get(p.vault_id())
+                        .and_then(|s| s.custom_percent)
+                        .map(|v| v.to_string())
+                        .unwrap_or_default();
+                    (
+                        p,
+                        cx.new(|cx| InputState::new(window, cx).default_value(seeded)),
+                    )
+                })
+                .collect();
         let ui_font_select = cx.new(|cx| {
             SelectState::new(
                 SearchableVec::new(Vec::<appearance::FontItem>::new()),
@@ -288,6 +325,9 @@ impl SettingsView {
             claude_code,
             interval,
             threshold,
+            session_threshold,
+            weekly_threshold,
+            provider_threshold_inputs,
             message: None,
             login_status: None,
             kimi_code: None,

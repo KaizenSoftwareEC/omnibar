@@ -83,6 +83,17 @@
     "configuration": "More options",
     "refreshInterval": "Update every (minutes)",
     "alertThreshold": "Warn me when less than (%) remains",
+    "alertSessionThreshold": "Short window (5h) threshold (%)",
+    "alertWeeklyThreshold": "Weekly window threshold (%)",
+    "alertThresholdHint": "Leave empty to use the main threshold above.",
+    "notifications": "Notifications",
+    "alertToast": "System notifications",
+    "alertSound": "Sound",
+    "alertOverlay": "On-screen alert",
+    "alertMode": "Alerts",
+    "alertModeGlobal": "Global",
+    "alertModeCustom": "Custom",
+    "alertModeOff": "Off",
     "apply": "Apply",
     "configSaved": "Configuration saved.",
     "configFailed": "Could not save configuration.",
@@ -147,6 +158,7 @@
     "resetSoonTitle": "{{provider}} quota refills soon",
     "resetSoonBody": "The {{window}} window resets in about {{minutes}} minutes.",
     "credentialTitle": "Your {{provider}} sign-in expires soon",
-    "credentialBody": "We will refresh it automatically, but you may need to sign in again."
+    "credentialBody": "We will refresh it automatically, but you may need to sign in again.",
+    "overlayDismiss": "Tap to dismiss"
   }
 }

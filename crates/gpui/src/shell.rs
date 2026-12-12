@@ -24,6 +24,9 @@ pub(crate) struct Shell {
     pub(crate) last_snapshots: Mutex<Vec<core::ProviderSnapshot>>,
     /// Edge-triggered alert transition memory across refreshes (ROADMAP §1).
     pub(crate) alerts: Mutex<AlertState>,
+    pub(crate) overlay: Mutex<Option<AnyWindowHandle>>,
+    /// Bumped on every overlay show so stale auto-dismiss timers no-op.
+    pub(crate) overlay_gen: Mutex<u64>,
     pub(crate) panel: Mutex<Option<AnyWindowHandle>>,
     pub(crate) widget: Mutex<Option<AnyWindowHandle>>,
     pub(crate) settings: Mutex<Option<AnyWindowHandle>>,
@@ -38,6 +41,8 @@ impl Shell {
             service,
             last_snapshots: Mutex::new(Vec::new()),
             alerts: Mutex::new(AlertState::default()),
+            overlay: Mutex::new(None),
+            overlay_gen: Mutex::new(0),
             panel: Mutex::new(None),
             widget: Mutex::new(None),
             settings: Mutex::new(None),
@@ -713,7 +718,7 @@ pub(crate) async fn fetch_and_publish(cx: &mut AsyncApp, shell: &Arc<Shell>) {
     // Alert transitions (threshold/exhausted/restored/reset-soon/credential)
     // evaluate against the freshly stored snapshots, before tray refresh
     // picks up the new critical state.
-    evaluate_and_dispatch_alerts(shell, &snaps);
+    evaluate_and_dispatch_alerts(cx, shell, &snaps);
     if let Some(any) = shell.panel.lock().ok().and_then(|g| *g) {
         let s = snaps.clone();
         let l = lang.clone();
@@ -749,7 +754,11 @@ const CREDENTIAL_WARN_SECS: i64 = 7 * 86_400;
 /// Evaluate quota + credential alerts for one snapshot set and dispatch any
 /// transition events through the enabled channels. Runs on the main thread
 /// (fetch publish and the 60 s alert tick both end up here).
-pub(crate) fn evaluate_and_dispatch_alerts(shell: &Arc<Shell>, snaps: &[core::ProviderSnapshot]) {
+pub(crate) fn evaluate_and_dispatch_alerts(
+    cx: &mut AsyncApp,
+    shell: &Arc<Shell>,
+    snaps: &[core::ProviderSnapshot],
+) {
     let settings = current_settings(&shell.service);
     let now = service::now_unix();
     let mut events = Vec::new();
@@ -767,28 +776,102 @@ pub(crate) fn evaluate_and_dispatch_alerts(shell: &Arc<Shell>, snaps: &[core::Pr
     }
     if !events.is_empty() {
         tracing::debug!(count = events.len(), "dispatching alert events");
-        crate::notify::dispatch(&events, &settings, snaps, now);
+        crate::notify::dispatch(&events, &settings, snaps, now, cx, shell);
     }
 }
 
 /// Minute tick: reset-soon and credential warnings must fire on time even
 /// when the refresh interval is far longer than 15 minutes.
-pub(crate) fn alert_tick(shell: &Arc<Shell>) {
+pub(crate) fn alert_tick(cx: &mut AsyncApp, shell: &Arc<Shell>) {
     let snaps = shell
         .last_snapshots
         .lock()
         .map(|g| g.clone())
         .unwrap_or_default();
     if !snaps.is_empty() {
-        evaluate_and_dispatch_alerts(shell, &snaps);
+        evaluate_and_dispatch_alerts(cx, shell, &snaps);
     }
 }
 
-/// On-screen alert overlay entry point (channel implemented with the
-/// notifications Settings UI; until then the toast/sound channels carry
-/// the alert and this only logs).
-pub(crate) fn show_alert_overlay(title: &str, body: &str, _settings: &service::AppSettings) {
-    tracing::info!(%title, %body, "alert overlay");
+/// Dismiss the alert overlay if one is showing. Deferred removal: callers
+/// include the overlay's own click update, where a nested window update
+/// would fail ("window not found").
+pub(crate) fn close_alert_overlay(cx: &mut App, shell: &Arc<Shell>) {
+    let existing = shell.overlay.lock().ok().and_then(|mut g| g.take());
+    if let Some(any) = existing {
+        if let Some(handle) = root_handle(any) {
+            cx.defer(move |app| {
+                let _ = handle.update(app, |_root, window, _cx| window.remove_window());
+            });
+        }
+    }
+}
+
+/// Show the transient on-screen alert overlay (frameless card flush at the
+/// taskbar corner, auto-dismiss after 8 s). Replaces any visible overlay.
+pub(crate) fn show_alert_overlay(cx: &mut AsyncApp, shell: &Arc<Shell>, title: &str, body: &str) {
+    cx.update(|app| close_alert_overlay(app, shell));
+    let gen = match shell.overlay_gen.lock() {
+        Ok(mut g) => {
+            *g += 1;
+            *g
+        }
+        Err(_) => 0,
+    };
+    let bounds = match spawn_position(None, 320, 112) {
+        Some((x, y)) => WindowBounds::Windowed(Bounds {
+            origin: point(px(x as f32), px(y as f32)),
+            size: size(px(320.0), px(112.0)),
+        }),
+        None => WindowBounds::Windowed(
+            cx.update(|app| Bounds::centered(None, size(px(320.0), px(112.0)), app)),
+        ),
+    };
+    let shell_c = shell.clone();
+    let title = title.to_string();
+    let body = body.to_string();
+    cx.spawn(async move |cx| {
+        let builder_shell = shell_c.clone();
+        let opened = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(bounds),
+                    titlebar: Some(frameless("OmniBar")),
+                    window_background: WindowBackgroundAppearance::Transparent,
+                    is_resizable: false,
+                    is_movable: false,
+                    ..Default::default()
+                },
+                move |window, cx| {
+                    exclude_from_taskbar(window);
+                    snap_to_workarea(window);
+                    apply_rounded_region(window);
+                    hide_native_border(window);
+                    log_first_frame(window, "overlay");
+                    let view =
+                        crate::overlay::overlay_entity(window, cx, &builder_shell, title, body);
+                    cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                },
+            )
+            .await;
+        match opened {
+            Ok(handle) => {
+                if let Ok(mut slot) = shell_c.overlay.lock() {
+                    *slot = Some(AnyWindowHandle::from(handle));
+                }
+            }
+            Err(error) => tracing::error!(?error, "alert overlay window failed to open"),
+        }
+        // Auto-dismiss, unless a newer alert replaced this overlay meanwhile.
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(8))
+            .await;
+        let current = shell_c.overlay_gen.lock().map(|g| *g).unwrap_or(0);
+        if current == gen {
+            cx.update(|app| close_alert_overlay(app, &shell_c));
+        }
+    })
+    .detach();
 }
 
 pub(crate) fn refresh_now(cx: &mut App, shell: &Arc<Shell>) {

@@ -8,7 +8,9 @@
 
 use core::alerts::AlertEvent;
 use core::ProviderSnapshot;
+use gpui::AsyncApp;
 use service::AppSettings;
+use std::sync::Arc;
 
 const APP_ID: &str = "dev.omnibar.app";
 
@@ -18,12 +20,16 @@ pub(crate) fn dispatch(
     settings: &AppSettings,
     snaps: &[ProviderSnapshot],
     now_unix: i64,
+    cx: &mut AsyncApp,
+    shell: &Arc<crate::shell::Shell>,
 ) {
     if events.is_empty() {
         return;
     }
     let locales = crate::i18n::Locales::load();
     let lang = &settings.language;
+    // One overlay per batch (the first event); toast/sound still cover all.
+    let mut overlay_shown = false;
     for event in events {
         tracing::info!(event = ?event, "alert event");
         let (title, body, sound_worthy) = copy_of(event, &locales, lang, snaps, now_unix);
@@ -33,10 +39,9 @@ pub(crate) fn dispatch(
         if settings.alerts_sound_enabled && sound_worthy {
             sound();
         }
-        // Overlay channel is wired in shell.rs (show_alert_overlay) so the
-        // window lifecycle stays with the other surfaces.
-        if settings.alerts_overlay_enabled {
-            crate::shell::show_alert_overlay(&title, &body, settings);
+        if settings.alerts_overlay_enabled && !overlay_shown {
+            crate::shell::show_alert_overlay(cx, shell, &title, &body);
+            overlay_shown = true;
         }
     }
 }

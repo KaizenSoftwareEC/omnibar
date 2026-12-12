@@ -4,6 +4,31 @@
 use super::*;
 
 impl SettingsView {
+    /// Persist one provider's alert threshold mode (None = back to Global).
+    fn apply_provider_alert(
+        &mut self,
+        provider: ProviderId,
+        setting: Option<ProviderAlertSetting>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut map = current_settings(&self.state).provider_thresholds;
+        match setting {
+            Some(s) => {
+                map.insert(provider.vault_id().to_string(), s);
+            }
+            None => {
+                map.remove(provider.vault_id());
+            }
+        }
+        self.apply(
+            SettingsPatch {
+                provider_thresholds: Some(map),
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
     pub(super) fn providers_pane(&self, cx: &mut Context<Self>) -> Div {
         let t = self.tokens();
         let mut pane = div().flex().flex_col().gap_3();
@@ -18,6 +43,103 @@ impl SettingsView {
         }
         for snap in &configured {
             let provider = snap.provider;
+            // Per-provider alert mode: Global / Custom % / Off (ROADMAP §1).
+            let current = current_settings(&self.state);
+            let setting = current
+                .provider_thresholds
+                .get(provider.vault_id())
+                .copied();
+            let mode_off = setting.is_some_and(|s| s.disabled);
+            let mode_custom = setting.is_some_and(|s| !s.disabled && s.custom_percent.is_some());
+            let mut mode_row = div().flex().items_center().gap_2().mt_1().child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.text_dim))
+                    .child(self.t("settings.alertMode")),
+            );
+            for (key, active, label_key) in [
+                (
+                    "global",
+                    !mode_custom && !mode_off,
+                    "settings.alertModeGlobal",
+                ),
+                ("custom", mode_custom, "settings.alertModeCustom"),
+                ("off", mode_off, "settings.alertModeOff"),
+            ] {
+                let mut b = Button::new(SharedString::from(format!(
+                    "alertmode-{key}-{}",
+                    provider.vault_id()
+                )))
+                .label(self.t(label_key))
+                .small()
+                .compact();
+                b = if active { b.primary() } else { b.secondary() };
+                mode_row =
+                    mode_row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
+                        let settings_now = current_settings(&this.state);
+                        let existing = settings_now
+                            .provider_thresholds
+                            .get(provider.vault_id())
+                            .copied();
+                        let next = match key {
+                            "global" => None,
+                            "off" => Some(ProviderAlertSetting {
+                                custom_percent: existing.and_then(|s| s.custom_percent),
+                                disabled: true,
+                            }),
+                            _ => {
+                                let typed = this
+                                    .provider_threshold_inputs
+                                    .get(&provider)
+                                    .and_then(|i| i.read(cx).value().trim().parse::<f64>().ok());
+                                let percent = typed
+                                    .or_else(|| existing.and_then(|s| s.custom_percent))
+                                    .unwrap_or(settings_now.alert_threshold_percent);
+                                Some(ProviderAlertSetting {
+                                    custom_percent: Some(percent),
+                                    disabled: false,
+                                })
+                            }
+                        };
+                        this.apply_provider_alert(provider, next, cx);
+                    })));
+            }
+            if mode_custom {
+                if let Some(input) = self.provider_threshold_inputs.get(&provider) {
+                    mode_row = mode_row.child(Input::new(input).w(px(72.0))).child(
+                        Button::new(SharedString::from(format!(
+                            "alertapply-{}",
+                            provider.vault_id()
+                        )))
+                        .label(self.t("settings.apply"))
+                        .small()
+                        .compact()
+                        .primary()
+                        .on_click(cx.listener(
+                            move |this, _event, _window, cx| {
+                                let parsed = this
+                                    .provider_threshold_inputs
+                                    .get(&provider)
+                                    .and_then(|i| i.read(cx).value().trim().parse::<f64>().ok());
+                                match parsed {
+                                    Some(percent) => this.apply_provider_alert(
+                                        provider,
+                                        Some(ProviderAlertSetting {
+                                            custom_percent: Some(percent),
+                                            disabled: false,
+                                        }),
+                                        cx,
+                                    ),
+                                    None => {
+                                        this.message = Some(this.t("settings.configFailed"));
+                                        cx.notify();
+                                    }
+                                }
+                            },
+                        )),
+                    );
+                }
+            }
             pane = pane.child(
                 div()
                     .flex()
@@ -49,7 +171,8 @@ impl SettingsView {
                                     .text_sm()
                                     .text_color(rgb(t.text_dim))
                                     .child(self.detail_text(snap)),
-                            ),
+                            )
+                            .child(mode_row),
                     )
                     .child(
                         Button::new(SharedString::from(format!(
