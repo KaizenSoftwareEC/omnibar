@@ -1,6 +1,6 @@
 import { PROVIDER_NAMES, type ProviderId } from "../api";
 import { PROVIDER_BRANDS } from "./providers/branding";
-import anthropicSvg from "../assets/providers/anthropic.svg?raw";
+import claudeSvg from "../assets/providers/claude.svg?raw";
 import openaiSvg from "../assets/providers/openai.svg?raw";
 import kimiSvg from "../assets/providers/kimi.svg?raw";
 import antigravitySvg from "../assets/providers/antigravity.svg?raw";
@@ -10,7 +10,7 @@ import "./ProviderIcon.css";
 // Trusted static assets only — never user-provided SVG.
 const RAW_SVG: Record<ProviderId, string> = {
   antigravity: antigravitySvg,
-  claude: anthropicSvg,
+  claude: claudeSvg,
   codex: openaiSvg,
   kimi: kimiSvg,
 };

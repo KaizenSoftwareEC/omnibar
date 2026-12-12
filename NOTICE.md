@@ -11,7 +11,7 @@ libraries, pinned in `src/components/providers/branding.ts`:
 
 | Provider    | Mark source                                                              | Brand color |
 | ----------- | ------------------------------------------------------------------------ | ----------- |
-| Anthropic   | Simple Icons (`anthropic` slug, CC0), recolored to brand clay           | `#D97757`   |
+| Claude      | Simple Icons (`claude` slug, CC0 — product starburst mark)               | `#D97757`   |
 | OpenAI      | Official blossom mark via theSVG collection (MIT mirror of brand assets) | `#10A37F`   |
 | Kimi        | Official logomark via LobeHub Icons (transparent K + blue droplet)       | `#1783FF`   |
 | Antigravity | Official color app icon via LobeHub Icons (masked Google gradient)       | `#3186FF`   |
