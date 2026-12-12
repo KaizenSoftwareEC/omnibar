@@ -1,0 +1,11 @@
+# Keep line endings LF in the repo; Windows tools handle LF fine and
+# scripts must not churn between CRLF/LF across contributor machines.
+* text=auto eol=lf
+
+# Binaries — never normalize
+*.png binary
+*.ico binary
+*.icns binary
+*.exe binary
+*.dll binary
+*.zip binary

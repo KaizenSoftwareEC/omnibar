@@ -32,6 +32,12 @@ jobs:
       - name: Core tests (parsers, model, auth helpers)
         run: cargo test -p omnibar-core
 
+      - name: Locale parity (en/es keys)
+        run: npm run i18n:check
+
+      - name: Theme token contract
+        run: npm run themes:check
+
       - name: Format check
         run: cargo fmt --all -- --check
         continue-on-error: true

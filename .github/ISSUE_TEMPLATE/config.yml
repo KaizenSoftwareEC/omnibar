@@ -1,0 +1,5 @@
+# Blank issues disabled: bugs and features go through the forms so reports
+# always include version, Windows build, surface, and provider.
+# (Add contact_links here once the public remote URL exists — e.g. link the
+# SECURITY.md policy for private vulnerability reporting.)
+blank_issues_enabled: false

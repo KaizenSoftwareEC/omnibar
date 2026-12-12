@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in OmniBar is broken or behaves wrong.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never attach tokens, API keys, cookies, or raw provider responses** — percentages and the sanitized status shown in the panel are enough.
+  - type: input
+    id: version
+    attributes:
+      label: OmniBar version
+      placeholder: e.g. v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: e.g. Windows 11 24H2 (build 26100)
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where does it happen?
+      options:
+        - Tray icon / tray menu
+        - Panel (Resumen)
+        - Widget bar (barrita)
+        - Settings window
+        - Login / provider connection
+        - Installer / startup
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider affected (if any)
+      options:
+        - Antigravity
+        - Claude
+        - Codex
+        - Kimi
+        - None / multiple
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Steps to reproduce, what you expected, and what you saw instead. Include the sanitized status chip text if relevant (e.g. "SESSION EXPIRED").
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or diagnostics (optional)
+      description: Redact secrets/tokens before pasting. Percentages only.
+    render: text
