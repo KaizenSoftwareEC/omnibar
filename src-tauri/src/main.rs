@@ -858,11 +858,13 @@ fn set_visible_position(window: &tauri::WebviewWindow, visible_x: i32, visible_y
         .outer_position()
         .unwrap_or(tauri::PhysicalPosition { x: 0, y: 0 });
     let inner_pos = window.inner_position().unwrap_or(outer_pos);
+    // outer_pos is up-left of inner_pos by the shadow inset (shx/shy <= 0),
+    // so the outer position must be shifted by that same (negative) offset.
     let shx = outer_pos.x - inner_pos.x;
     let shy = outer_pos.y - inner_pos.y;
     let _ = window.set_position(tauri::PhysicalPosition {
-        x: visible_x - shx,
-        y: visible_y - shy,
+        x: visible_x + shx,
+        y: visible_y + shy,
     });
 }
 
@@ -884,25 +886,44 @@ fn visible_size(window: &tauri::WebviewWindow) -> (i32, i32) {
 /// tray lives), for any taskbar edge: bottom→bottom-right, top→top-right,
 /// left→bottom-left, right→bottom-right. The occupied edge is detected by
 /// comparing the monitor's work area against its full area (largest inset).
-fn taskbar_corner_spawn(monitor: &tauri::Monitor, w: i32, h: i32) -> (i32, i32) {
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TaskbarSide {
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+fn taskbar_side(monitor: &tauri::Monitor) -> TaskbarSide {
     let wa = monitor.work_area();
     let mp = monitor.position();
     let ms = monitor.size();
+    let left = wa.position.x - mp.x;
+    let top = wa.position.y - mp.y;
+    let right = (mp.x + ms.width as i32) - (wa.position.x + wa.size.width as i32);
+    let bottom = (mp.y + ms.height as i32) - (wa.position.y + wa.size.height as i32);
+    if left > 0 && left >= top && left >= right && left >= bottom {
+        TaskbarSide::Left
+    } else if top > 0 && top >= right && top >= bottom {
+        TaskbarSide::Top
+    } else if right > bottom {
+        TaskbarSide::Right
+    } else {
+        TaskbarSide::Bottom
+    }
+}
+
+fn taskbar_corner_spawn(monitor: &tauri::Monitor, w: i32, h: i32) -> (i32, i32) {
+    let wa = monitor.work_area();
     let x0 = wa.position.x;
     let y0 = wa.position.y;
     let x1 = x0 + wa.size.width as i32;
     let y1 = y0 + wa.size.height as i32;
-    let left = wa.position.x - mp.x;
-    let top = wa.position.y - mp.y;
-    let right = (mp.x + ms.width as i32) - x1;
-    let bottom = (mp.y + ms.height as i32) - y1;
-    const M: i32 = 0; // flush against the taskbar edge
-    if left > 0 && left >= top && left >= right && left >= bottom {
-        (x0 + M, y1 - h - M)
-    } else if top > 0 && top >= right && top >= bottom {
-        (x1 - w - M, y0 + M)
-    } else {
-        (x1 - w - M, y1 - h - M)
+    // Flush (0px) against the taskbar edge, at the end where the tray lives.
+    match taskbar_side(monitor) {
+        TaskbarSide::Left => (x0, y1 - h),
+        TaskbarSide::Top => (x1 - w, y0),
+        TaskbarSide::Right | TaskbarSide::Bottom => (x1 - w, y1 - h),
     }
 }
 
@@ -921,7 +942,20 @@ fn show_panel_positioned(
     let Ok(outer) = window.outer_size() else {
         return;
     };
-    let monitor = window.current_monitor().ok().flatten();
+    // Monitor containing the tray icon rect (never the click point's guess):
+    // spawn is anchored to the icon's own rectangle, then clamped on-screen.
+    let monitor = anchor
+        .as_ref()
+        .and_then(|(pos, size)| {
+            window.monitor_from_point(
+                pos.x + size.width as f64 / 2.0,
+                pos.y + size.height as f64 / 2.0,
+            )
+                .ok()
+                .flatten()
+        })
+        .or_else(|| window.primary_monitor().ok().flatten())
+        .or_else(|| window.current_monitor().ok().flatten());
     let (area_pos, area_size) = monitor
         .as_ref()
         .map(|m| {
@@ -940,12 +974,21 @@ fn show_panel_positioned(
     let (pw, ph) = visible_size(&window);
     let _ = outer;
     let (mut x, mut y) = if let Some((pos, size)) = anchor {
-        let ax = pos.x as i32 + (size.width as i32) / 2 - pw / 2;
-        let mut ay = pos.y as i32 - ph - 8;
-        if ay < area_pos.y {
-            ay = pos.y as i32 + size.height as i32 + 8;
+        // Anchor is the tray ICON RECT (not the click point): align the
+        // panel's tray-side edge with the icon's own edge, flush to the
+        // taskbar, then clamp fully inside the work area below.
+        let tray_right = pos.x as i32 + size.width as i32;
+        let tray_bottom = pos.y as i32 + size.height as i32;
+        match monitor
+            .as_ref()
+            .map(taskbar_side)
+            .unwrap_or(TaskbarSide::Bottom)
+        {
+            TaskbarSide::Left => (area_pos.x, tray_bottom - ph),
+            TaskbarSide::Right => (area_pos.x + area_size.width as i32 - pw, tray_bottom - ph),
+            TaskbarSide::Top => (tray_right - pw, area_pos.y),
+            TaskbarSide::Bottom => (tray_right - pw, area_pos.y + area_size.height as i32 - ph),
         }
-        (ax, ay)
     } else if let Some(m) = monitor.as_ref() {
         taskbar_corner_spawn(m, pw, ph)
     } else {
@@ -1568,7 +1611,7 @@ fn main() {
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
-                        position,
+                        position: _click_position,
                         rect,
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
@@ -1602,7 +1645,18 @@ fn main() {
                                     height: (s.height * scale) as u32,
                                 },
                             };
-                            show_panel_positioned(app, Some((position, size)));
+                            let rect_pos = match rect.position {
+                                tauri::Position::Physical(p) => tauri::PhysicalPosition {
+                                    x: p.x as f64,
+                                    y: p.y as f64,
+                                },
+                                tauri::Position::Logical(p) => tauri::PhysicalPosition {
+                                    x: p.x * scale,
+                                    y: p.y * scale,
+                                },
+                            };
+                            // Anchor on the icon rect itself, not the click point.
+                            show_panel_positioned(app, Some((rect_pos, size)));
                         }
                     }
                 })
