@@ -156,3 +156,18 @@ main.app > header.app-head { z-index: 20; }
   z-index: 0; pointer-events: none;
 }
 .app > :not(.animated-bg) { position: relative; z-index: 1; }
+
+/* Narrow fixed panel (<=400px viewport): components adapt, no wasted width. */
+@media (max-width: 400px) {
+  .app { padding: 10px; }
+  .controls > span { display: none; }
+  .controls .ui-select { flex: 1 1 132px; min-width: 0; }
+  .controls .ui-select-trigger { min-width: 0; width: 100%; }
+  .overview-row { flex-wrap: wrap; }
+  .ov-meter { flex: 1 1 100%; order: 3; min-width: 0; }
+  .mini-label { display: none; }
+  .qrow-head { flex-wrap: wrap; gap: 2px 8px; }
+  .secret-row { flex-wrap: wrap; }
+  .secret-row label { min-width: 0; }
+  .trend-head { flex-wrap: wrap; }
+}

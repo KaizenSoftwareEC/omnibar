@@ -67,6 +67,8 @@ export function WindowTitleBar({
       onMouseDown={(e) => {
         // Manual drag (docs pattern): left-button press on the bar drags the
         // window; double-click toggles maximize. Buttons are excluded.
+        // closeOnly (panel): the window stays fixed at its spawn corner.
+        if (variant === "closeOnly") return;
         if (e.button !== 0) return;
         if ((e.target as HTMLElement).closest("button")) return;
         void (async () => {
