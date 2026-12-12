@@ -38,14 +38,17 @@
         "label": "widget",
         "title": "OmniBar",
         "url": "index.html?window=widget",
-        "width": 360,
-        "height": 82,
+        "width": 288,
+        "height": 72,
         "visible": false,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
-        "resizable": false
+        "resizable": false,
+        "minimizable": false,
+        "maximizable": false,
+        "closable": false
       }
     ],
     "security": { "csp": null }

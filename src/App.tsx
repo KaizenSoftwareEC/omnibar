@@ -22,7 +22,7 @@ import { Card } from "./components/ui/Card";
 import { Chip } from "./components/ui/Chip";
 import { Input } from "./components/ui/Input";
 import { Select } from "./components/ui/Select";
-import { QuotaBar, fmtReset, windowLabel } from "./components/QuotaBar";
+import { QuotaBar, windowLabel } from "./components/QuotaBar";
 import { UsageTrendChart } from "./components/UsageTrendChart";
 import { DailyUsageBars } from "./components/DailyUsageBars";
 import { ProviderIcon } from "./components/ProviderIcon";
@@ -750,7 +750,6 @@ export default function App() {
                   <span className="mini-bar widget-mini">
                     <span className={`mini-fill${crit ? " critical" : ""}`} style={{ width: `${tightest ? Math.min(100, Math.max(0, tightest.used_percent)) : 0}%` }} />
                   </span>
-                  <span>{Math.round(left)}%</span>
                 </span>
               );
             })}
@@ -768,7 +767,6 @@ export default function App() {
                   <polyline points={spark} />
                 </svg>
               )}
-              <span className="widget-reset">{fmtReset(t, worstEntry.w.resets_at_unix, nowSec)}</span>
             </>
           ) : (
             <span>{t("widget.noData")}</span>
