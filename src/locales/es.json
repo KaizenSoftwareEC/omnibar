@@ -54,7 +54,8 @@
     "waiting": "Esperando a que termine el inicio en el navegador…",
     "kimiInstruction": "Abre la página de verificación e ingresa este código:",
     "cancel": "Cancelar",
-    "failed": "El inicio falló. Puedes pegar un token en su lugar."
+    "failed": "El inicio falló. Puedes pegar un token en su lugar.",
+    "desktopOnly": "El inicio de sesión solo funciona en la aplicación de escritorio. Ábrela con: cargo tauri dev"
   },
   "nav": {
     "overview": "Resumen",

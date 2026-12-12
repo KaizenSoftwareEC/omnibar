@@ -54,7 +54,8 @@
     "waiting": "Waiting for the browser login to finish…",
     "kimiInstruction": "Open the verification page and enter this code:",
     "cancel": "Cancel",
-    "failed": "Login failed. You can paste a token instead."
+    "failed": "Login failed. You can paste a token instead.",
+    "desktopOnly": "Login only works in the desktop app. Run it with: cargo tauri dev"
   },
   "nav": {
     "overview": "Overview",

@@ -285,16 +285,18 @@ function SettingsContent(props: SettingsContentProps) {
           )}
           {props.loginInfo.kind === "waiting" && <p className="detail">{t("auth.waiting")}</p>}
           {props.loginInfo.url && props.loginInfo.kind !== "kimi" && (
-            <span className="login-url">{props.loginInfo.url}</span>
+            <a className="login-url" href={props.loginInfo.url} target="_blank" rel="noreferrer">
+              {props.loginInfo.url}
+            </a>
           )}
           <div className="login-actions">
             <Button variant="ghost" onClick={() => props.onCancelLogin()}>
               {t("auth.cancel")}
             </Button>
           </div>
-          {props.loginMsg && <p className="detail">{props.loginMsg}</p>}
         </div>
       )}
+      {props.loginMsg && <p className="detail">{props.loginMsg}</p>}
       <h2 className="settings-sub">{t("settings.configuration")}</h2>
       <div className="secret-row">
         <label>{t("app.language")}</label>
@@ -528,7 +530,7 @@ export default function App() {
     setLoginMsg("");
     setLoginCode("");
     if (!isTauri) {
-      setLoginMsg(t("auth.failed"));
+      setLoginMsg(t("auth.desktopOnly"));
       return;
     }
     try {
