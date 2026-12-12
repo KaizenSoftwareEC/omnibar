@@ -38,9 +38,7 @@ const VAULT_SERVICE: &str = "OmniBar";
 pub struct AppSettings {
     /// "en" | "es"
     pub language: String,
-    /// Theme ids from src/themes/registry.ts (glass | eva | terminal | vapor |
-    /// paper | clay | clay-light | gentle | gentleman-cute | gentleman-sexy |
-    /// studio | studio-light)
+    /// Theme ids from src/themes/registry.ts (the Gentle Shell themes)
     pub theme: String,
     /// UI font option id (src/fonts/registry.ts UI_FONT_OPTIONS)
     #[serde(default)]
@@ -56,7 +54,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             language: "en".into(),
-            theme: "glass".into(),
+            theme: "gentle".into(),
             font: "system".into(),
             mono_font: "consolas".into(),
             refresh_interval_minutes: 5,
@@ -72,12 +70,7 @@ impl AppSettings {
         }
         if !matches!(
             self.theme.as_str(),
-            "glass"
-                | "eva"
-                | "terminal"
-                | "vapor"
-                | "paper"
-                | "clay"
+            "clay"
                 | "clay-light"
                 | "gentle"
                 | "gentleman-cute"
@@ -85,7 +78,7 @@ impl AppSettings {
                 | "studio"
                 | "studio-light"
         ) {
-            self.theme = "glass".into();
+            self.theme = "gentle".into();
         }
         if !matches!(
             self.font.as_str(),

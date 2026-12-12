@@ -336,7 +336,7 @@ function SettingsContent(props: SettingsContentProps) {
         <label>{t("app.theme")}</label>
         <Select
           ariaLabel={t("app.theme")}
-          value={isThemeId(props.settings.theme) ? props.settings.theme : "glass"}
+          value={isThemeId(props.settings.theme) ? props.settings.theme : "gentle"}
           options={THEMES.map((th) => ({ value: th.id, label: th.label }))}
           onChange={(v) => props.onUpdate({ theme: v })}
         />
@@ -897,7 +897,7 @@ export default function App() {
           <span>{t("app.theme")}</span>
           <Select
             ariaLabel={t("app.theme")}
-            value={isThemeId(theme) ? theme : "glass"}
+            value={isThemeId(theme) ? theme : "gentle"}
             options={THEMES.map((th) => ({ value: th.id, label: th.label }))}
             onChange={(v) => void updateSettings({ theme: v })}
           />

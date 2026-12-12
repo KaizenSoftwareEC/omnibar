@@ -27,175 +27,32 @@
   --p-paper: #f5efe2;
   --p-ink: #171512;
 
-  /* semantic defaults (glass-midnight) */
-  --bg: var(--p-black);
-  --surface: rgb(16 22 38 / 0.78);
-  --surface-edge: rgb(148 197 255 / 0.18);
-  --text: var(--p-white);
-  --text-dim: rgb(226 238 255 / 0.62);
-  --accent: var(--p-cyan);
-  --accent-2: var(--p-magenta);
-  --ok: #34d399;
-  --warn: var(--p-amber);
-  --critical: var(--p-red);
-  --bar-track: rgb(255 255 255 / 0.09);
+  /* semantic defaults (gentle — the default theme) */
+  --bg: #06080f;
+  --surface: #0d0f14;
+  --surface-edge: #313342;
+  --text: #f3f6f9;
+  --text-dim: #5c6170;
+  --accent: #7fb4ca;
+  --accent-2: #a3b5d6;
+  --ok: #b7cc85;
+  --warn: #deba87;
+  --critical: #cb7c94;
+  --bar-track: #161d2e;
 
   /* component */
-  --radius: 18px;
-  --bar-h: 10px;
-  --bar-shape: 999px;
-  --card-clip: none;
-  --font: "Segoe UI", system-ui, sans-serif;
-  --font-display: var(--font);
-  --deco: none;
-}
-
-[data-theme="glass"] {
-  --bg: radial-gradient(120% 140% at 20% 0%, #12325c 0%, var(--p-black) 55%);
-  --surface: rgb(16 22 38 / 0.78);
-  --surface-edge: rgb(148 197 255 / 0.18);
-  --text: var(--p-white);
-  --text-dim: rgb(226 238 255 / 0.62);
-  --accent: var(--p-cyan);
-  --accent-2: var(--p-magenta);
-  --ok: #34d399;
-  --warn: var(--p-amber);
-  --critical: var(--p-red);
-  --bar-track: rgb(255 255 255 / 0.09);
-  --radius: 18px;
-  --bar-h: 10px;
-  --bar-shape: 999px;
-  --card-clip: none;
-  --font: "Segoe UI", system-ui, sans-serif;
-  --font-display: var(--font);
-  --mono: "Consolas", "Lucida Console", monospace;
-}
-
-[data-theme="eva"] {
-  /* Classic segmented HUD: near-black, hazard lime, angular cuts, mono type. */
-  --bg: repeating-linear-gradient(0deg, #0a0d05 0 3px, #0d1107 3px 6px);
-  --surface: #111508;
-  --surface-edge: #3f6212;
-  --text: #ecfccb;
-  --text-dim: #a3b18a;
-  --accent: var(--p-lime);
-  --accent-2: var(--p-amber);
-  --ok: var(--p-lime);
-  --warn: var(--p-amber);
-  --critical: var(--p-red);
-  --bar-track: #1a2410;
-  --radius: 2px;
-  --bar-h: 10px;
-  --bar-shape: 0;
-  --card-clip: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
-  --font: "Consolas", "SF Mono", monospace;
-  --font-display: var(--font);
-  --mono: "Consolas", "Lucida Console", monospace;
-}
-
-[data-theme="vapor"] {
-  /* Vapor slabs: sunset gradient surfaces, oversized rounded bars, magenta/cyan split. */
-  --bg: linear-gradient(160deg, #2b1055 0%, #7597de 130%);
-  --surface: linear-gradient(135deg, rgb(240 171 252 / 0.32), rgb(34 211 238 / 0.22));
-  --surface-edge: rgb(255 255 255 / 0.45);
-  --text: #fff7ff;
-  --text-dim: rgb(255 247 255 / 0.72);
-  --accent: var(--p-magenta);
-  --accent-2: var(--p-cyan);
-  --ok: #6ee7b7;
-  --warn: var(--p-amber);
-  --critical: var(--p-red);
-  --bar-track: rgb(43 16 85 / 0.45);
-  --radius: 26px;
-  --bar-h: 16px;
-  --bar-shape: 999px;
-  --card-clip: none;
-  --font: "Segoe UI", system-ui, sans-serif;
-  --font-display: var(--font);
-  --mono: "Consolas", "Lucida Console", monospace;
-}
-
-[data-theme="terminal"] {
-  /* Terminal console: black CRT, phosphor green, scanlines, block bars, blinking cursor. */
-  --bg:
-    radial-gradient(120% 100% at 50% 0%, rgb(0 255 136 / 0.07) 0%, transparent 55%),
-    repeating-linear-gradient(0deg, #020604 0 2px, #04150b 2px 4px);
-  --surface: #04140a;
-  --surface-edge: #166534;
-  --text: #c9ffdd;
-  --text-dim: #5da87c;
-  --accent: #00e676;
-  --accent-2: #00ffc8;
-  --ok: #00ff88;
-  --warn: #ffb000;
-  --critical: #ff3131;
-  --bar-track: #062012;
-  --radius: 0;
+  --radius: 16px;
   --bar-h: 12px;
-  --bar-shape: 0;
+  --bar-shape: 999px;
   --card-clip: none;
-  --font: "Consolas", "Lucida Console", "Courier New", monospace;
+  --font: "Segoe UI", system-ui, sans-serif;
   --font-display: var(--font);
   --mono: "Consolas", "Lucida Console", monospace;
 }
 
-html[data-theme="terminal"] .app,
-html[data-theme="terminal"] .widget-bar {
-  text-shadow: 0 0 6px rgb(0 255 136 / 0.45);
-}
-html[data-theme="terminal"] .ui-card,
-html[data-theme="terminal"] .settings {
-  border-style: double;
-  border-width: 3px;
-  box-shadow: inset 0 0 0 1px rgb(0 255 136 / 0.12), 0 0 14px rgb(0 255 136 / 0.14);
-}
-html[data-theme="terminal"] .app-head h1::before {
-  content: ">_ ";
-  color: var(--accent);
-}
-html[data-theme="terminal"] .card-head h2::before {
-  content: "▸ ";
-  color: var(--accent);
-}
-html[data-theme="terminal"] .qbar-fill {
-  box-shadow: 0 0 8px var(--accent);
-}
-html[data-theme="terminal"] .app-head h1,
-html[data-theme="terminal"] .card-head h2 {
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-}
-html[data-theme="terminal"] .app-head h1::after {
-  content: "▋";
-  margin-left: 8px;
-  color: var(--accent);
-  animation: omnibar-terminal-blink 1s steps(1) infinite;
-}
-@keyframes omnibar-terminal-blink {
-  50% { opacity: 0; }
-}
 
-[data-theme="paper"] {
-  /* Brutalist paper: flat cream, thick ink borders, hard shadows, no gradients. */
-  --bg: var(--p-paper);
-  --surface: #fffdf4;
-  --surface-edge: var(--p-ink);
-  --text: var(--p-ink);
-  --text-dim: #57534e;
-  --accent: #dc2626;
-  --accent-2: #1d4ed8;
-  --ok: #15803d;
-  --warn: #b45309;
-  --critical: #dc2626;
-  --bar-track: #e7e0c8;
-  --radius: 0;
-  --bar-shape: 0;
-  --bar-h: 14px;
-  --card-clip: none;
-  --font: Georgia, "Times New Roman", serif;
-  --font-display: var(--font);
-  --mono: "Consolas", "Lucida Console", monospace;
-}
+
+
 
 /* --- Themes imported from Gentle Shell (gentle-shell-gpui) --- */
 

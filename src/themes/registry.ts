@@ -8,13 +8,8 @@
  * 3. Run `npm run themes:check` (fails if registry/CSS drift or tokens miss).
  * Components never change: they only consume var(--…) tokens.
  */
+// All themes come from Gentle Shell (gentle-shell-gpui/crates/app/themes/*.json).
 export const THEMES = [
-  { id: "glass", label: "Glass Midnight" },
-  { id: "eva", label: "EVA Segmented" },
-  { id: "terminal", label: "Terminal Console" },
-  { id: "vapor", label: "Vapor Slabs" },
-  { id: "paper", label: "Paper Brutalist" },
-  // Imported from Gentle Shell (gentle-shell-gpui/crates/app/themes/*.json).
   { id: "clay", label: "Clay" },
   { id: "clay-light", label: "Clay Light" },
   { id: "gentle", label: "Gentle" },

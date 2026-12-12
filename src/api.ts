@@ -58,7 +58,7 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   language: "en",
-  theme: "glass",
+  theme: "gentle",
   font: "system",
   mono_font: "consolas",
   refresh_interval_minutes: 5,
