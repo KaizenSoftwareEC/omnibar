@@ -12,7 +12,7 @@ libraries, pinned in `src/components/providers/branding.ts`:
 | Provider    | Mark source                                                              | Brand color |
 | ----------- | ------------------------------------------------------------------------ | ----------- |
 | Claude      | Simple Icons (`claude` slug, CC0 — product starburst mark)               | `#D97757`   |
-| OpenAI      | Official blossom mark via theSVG collection (MIT mirror of brand assets) | `#10A37F`   |
+| Codex       | Official product icon via LobeHub Icons (white squircle, gradient)       | `#7A9DFF`   |
 | Kimi        | Official logomark via LobeHub Icons (transparent K + blue droplet)       | `#1783FF`   |
 | Antigravity | Official color app icon via LobeHub Icons (masked Google gradient)       | `#3186FF`   |
 

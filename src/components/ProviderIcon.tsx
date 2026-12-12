@@ -1,7 +1,7 @@
 import { PROVIDER_NAMES, type ProviderId } from "../api";
 import { PROVIDER_BRANDS } from "./providers/branding";
 import claudeSvg from "../assets/providers/claude.svg?raw";
-import openaiSvg from "../assets/providers/openai.svg?raw";
+import codexSvg from "../assets/providers/codex.svg?raw";
 import kimiSvg from "../assets/providers/kimi.svg?raw";
 import antigravitySvg from "../assets/providers/antigravity.svg?raw";
 import "./ProviderIcon.css";
@@ -11,7 +11,7 @@ import "./ProviderIcon.css";
 const RAW_SVG: Record<ProviderId, string> = {
   antigravity: antigravitySvg,
   claude: claudeSvg,
-  codex: openaiSvg,
+  codex: codexSvg,
   kimi: kimiSvg,
 };
 

@@ -5,7 +5,8 @@ import type { ProviderId } from "../../api";
  * Sources are pinned standard icon libraries (see NOTICE.md):
  * - Claude: Simple Icons (claude slug — the product starburst, not the
  *   Anthropic company "A" mark), brand clay #D97757
- * - OpenAI: official blossom mark (theSVG mirror of OpenAI assets), brand green
+ * - Codex: official product app icon via LobeHub icons (white squircle,
+ *   violet→blue gradient blossom with >_ prompt) — not the OpenAI knot
  * - Kimi: official logomark from the Kimi brand assets via LobeHub icons
  *   (transparent K glyph + signature blue droplet; no black tile)
  * - Antigravity: official color app icon via LobeHub icons (masked Google
@@ -33,10 +34,10 @@ export const PROVIDER_BRANDS: Record<ProviderId, ProviderBrand> = {
     mono: true,
   },
   codex: {
-    color: "#10A37F",
-    source:
-      "https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/openai/default.svg",
-    mono: true,
+    // Mid-point of the official gradient #B1A7FF → #3941FF.
+    color: "#7A9DFF",
+    source: "https://unpkg.com/@lobehub/icons-static-svg@latest/icons/codex-color.svg",
+    mono: false,
   },
   kimi: {
     color: "#1783FF",
