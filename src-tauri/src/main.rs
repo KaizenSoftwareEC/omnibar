@@ -463,8 +463,10 @@ fn random_from(alphabet: &str, len: usize) -> String {
 
 fn open_url(url: &str) {
     #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
+    // NOTE: never `cmd /C start` here — cmd treats '&' in the URL as a command
+    // separator and truncates the query string (Google: missing response_type).
+    let _ = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
         .spawn();
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
