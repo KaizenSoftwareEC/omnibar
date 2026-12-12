@@ -232,9 +232,16 @@ interface SettingsContentProps {
 /** Shared by the standalone Settings window and the in-panel fallback view. */
 function SettingsContent(props: SettingsContentProps) {
   const { t } = props;
+  const [tab, setTab] = useState<"accounts" | "appearance" | "general">("accounts");
   return (
     <Card className="settings">
-      <h2>{t("settings.title")}</h2>
+      <h2>{t("nav.settings")}</h2>
+      <div className="settings-tabs" role="tablist">
+        <Button variant={tab === "accounts" ? "primary" : "ghost"} onClick={() => setTab("accounts")}>{t("settings.tabAccounts")}</Button>
+        <Button variant={tab === "appearance" ? "primary" : "ghost"} onClick={() => setTab("appearance")}>{t("settings.tabAppearance")}</Button>
+        <Button variant={tab === "general" ? "primary" : "ghost"} onClick={() => setTab("general")}>{t("settings.tabGeneral")}</Button>
+      </div>
+      {tab === "accounts" && (<>
       <p className="detail">{t("settings.description")}</p>
       {PROVIDER_ORDER.map((provider) => {
         const s = props.snaps.find((x) => x.provider === provider);
@@ -307,8 +314,9 @@ function SettingsContent(props: SettingsContentProps) {
           </div>
         </div>
       )}
+      </>)}
       {props.loginMsg && <p className="detail">{props.loginMsg}</p>}
-      <h2 className="settings-sub">{t("settings.configuration")}</h2>
+      {tab === "appearance" && (<>
       <p className="detail">{t("settings.themePreview")}</p>
       {(["core", "animated", "popular"] as const).map((cat) => (
         <div key={cat}>
@@ -375,6 +383,8 @@ function SettingsContent(props: SettingsContentProps) {
           onChange={(v) => props.onUpdate({ mono_font: v })}
         />
       </div>
+      </>)}
+      {tab === "general" && (<>
       <div className="secret-row">
         <label htmlFor="cfg-interval">{t("settings.refreshInterval")}</label>
         <Input
@@ -400,6 +410,7 @@ function SettingsContent(props: SettingsContentProps) {
         <span />
         <Button onClick={() => props.onApplyConfig()}>{t("settings.apply")}</Button>
       </div>
+      </>)}
       {props.saveMsg && <p className="detail">{props.saveMsg}</p>}
     </Card>
   );
@@ -940,33 +951,6 @@ export default function App() {
             : PROVIDER_NAMES[currentPage]
         }
       />
-      <header className="app-head controls-row">
-        <div className="controls">
-          <span>{t("app.language")}</span>
-          <Select
-            ariaLabel={t("app.language")}
-            value={isSupportedLanguage(settings.language) ? settings.language : "en"}
-            options={[
-              { value: "en", label: "English" },
-              { value: "es", label: "Español" },
-            ]}
-            onChange={(v) => void updateSettings({ language: v })}
-          />
-          <span>{t("app.theme")}</span>
-          <Select
-            ariaLabel={t("app.theme")}
-            value={isThemeId(theme) ? theme : "gentle"}
-            options={THEMES.map((th) => ({ value: th.id, label: th.label }))}
-            onChange={(v) => void updateSettings({ theme: v })}
-          />
-          <Button onClick={() => void refresh()} disabled={loading}>
-            {loading ? t("app.refreshing") : t("app.refresh")}
-          </Button>
-          <Button variant="primary" aria-label={t("nav.settings")} title={t("nav.settings")} onClick={() => void openSettings()}>
-            ⚙
-          </Button>
-        </div>
-      </header>
 
       {currentPage === "overview" ? (
         <Card className="overview">

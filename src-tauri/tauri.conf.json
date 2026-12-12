@@ -25,7 +25,8 @@
         "skipTaskbar": true,
         "minimizable": false,
         "maximizable": false,
-        "closable": false
+        "closable": false,
+        "shadow": false
       },
       {
         "label": "settings",
@@ -36,7 +37,8 @@
         "minWidth": 360,
         "visible": false,
         "resizable": true,
-        "decorations": false
+        "decorations": false,
+        "shadow": false
       },
       {
         "label": "widget",
@@ -56,16 +58,24 @@
         "closable": false
       }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "category": "Utility",
-    "shortDescription": "AI plan quota bar for Windows — Antigravity, Claude, Codex, Kimi",
+    "shortDescription": "AI plan quota bar for Windows \u2014 Antigravity, Claude, Codex, Kimi",
     "longDescription": "Tray bar with a floating panel showing AI subscription quotas and balances for Antigravity, Claude, Codex and Kimi. Log in inside OmniBar (OAuth or pasted API key); no provider CLI needs to be installed. Local-first, no telemetry.",
-    "copyright": "Copyright © 2026 OmniBar contributors",
+    "copyright": "Copyright \u00a9 2026 OmniBar contributors",
     "licenseFile": "../LICENSE",
-    "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"]
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ]
   }
 }
