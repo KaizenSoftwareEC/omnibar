@@ -3,7 +3,7 @@
 //! Generated from the source of truth — `src/themes.css` token blocks
 //! (colors resolved to solids: gradients take their first stop,
 //! `color-mix(... transparent)` blends over the theme bg) plus
-//! `src/themes/registry.ts` scene metadata — into `themes.json` at
+//! `src/themes/registry.ts` scene metadata — into `assets/themes.json` at
 //! authoring time. Runtime lookup is a parse-once map; unknown ids fall
 //! back to Gentle. Regenerate the JSON when themes.css changes.
 
@@ -60,7 +60,7 @@ fn registry() -> &'static HashMap<String, ThemeInfo> {
     static REGISTRY: OnceLock<HashMap<String, ThemeInfo>> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         let parsed: HashMap<String, serde_json::Value> =
-            serde_json::from_str(include_str!("themes.json")).unwrap_or_default();
+            serde_json::from_str(include_str!("../assets/themes.json")).unwrap_or_default();
         parsed
             .into_iter()
             .map(|(id, v)| {

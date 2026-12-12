@@ -7,7 +7,7 @@
 //! language change, autostart toggle, periodic refresh) can rebuild the
 //! menu / tooltip with [`refresh_tray`].
 
-use crate::{Shell, TrayAction};
+use crate::shell::{Shell, TrayAction};
 use gpui::App;
 use omnibar_core::configured_panel_snapshots;
 use omnibar_service::current_settings;
@@ -166,7 +166,8 @@ pub fn init(shell: Arc<Shell>, cx: &mut App) {
     cx.spawn(async move |cx| loop {
         while let Ok((action, rect)) = receiver.try_recv() {
             let shell_ref = &shell;
-            let _ = cx.update(|app| crate::dispatch_tray_action(app, shell_ref, action, rect));
+            let _ =
+                cx.update(|app| crate::shell::dispatch_tray_action(app, shell_ref, action, rect));
         }
         cx.background_executor()
             .timer(Duration::from_millis(120))

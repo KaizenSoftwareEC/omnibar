@@ -5,11 +5,11 @@
 //! T12; the bar itself is the at-a-glance surface from the Tauri app.
 
 use crate::i18n::Locales;
-use crate::Shell;
+use crate::shell::Shell;
 use gpui::{
-    div, px, rgb, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement,
-    Styled, Window, WindowControlArea,
+    div, px, rgb, App, AppContext, Context, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea,
 };
 use omnibar_core::{configured_panel_snapshots, ProviderId, ProviderSnapshot};
 use omnibar_service::{compute_snapshots, current_settings, AppState};
@@ -73,9 +73,9 @@ impl Render for WidgetView {
                     .partial_cmp(&b.remaining_percent())
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
-            let (label, remaining) = match tightest {
-                Some(w) => (w.label.clone(), w.remaining_percent()),
-                None => (String::new(), 100.0),
+            let remaining = match tightest {
+                Some(w) => w.remaining_percent(),
+                None => 100.0,
             };
             if let Some(w) = tightest {
                 let better = match &worst {
@@ -122,10 +122,12 @@ impl Render for WidgetView {
                                     .bg(rgb(fill)),
                             ),
                     )
-                    .child(div().text_xs().text_color(rgb(t.text_dim)).child({
-                        let _ = label;
-                        format!("{remaining:.0}%")
-                    })),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.text_dim))
+                            .child(format!("{remaining:.0}%")),
+                    ),
             );
         }
         if configured.is_empty() {
@@ -206,7 +208,7 @@ impl Render for WidgetView {
                     this.dragged = false;
                     return;
                 }
-                crate::toggle_panel(cx, &this.shell, None);
+                crate::shell::toggle_panel(cx, &this.shell, None);
             }))
             .child(segments)
             .child(
@@ -230,4 +232,15 @@ impl Render for WidgetView {
                     }),
             )
     }
+}
+
+pub(crate) fn widget_entity(
+    cx: &mut App,
+    shell: &Arc<crate::shell::Shell>,
+) -> gpui::Entity<WidgetView> {
+    let lang = current_settings(&shell.service).language;
+    let view = cx.new(|_| WidgetView::new(shell.clone(), lang, Locales::load()));
+    let task_state = shell.service.clone();
+    view.update(cx, |_, cx| WidgetView::spawn_refresh(task_state, cx));
+    view
 }
