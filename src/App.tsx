@@ -310,10 +310,16 @@ function SettingsContent(props: SettingsContentProps) {
       {props.loginMsg && <p className="detail">{props.loginMsg}</p>}
       <h2 className="settings-sub">{t("settings.configuration")}</h2>
       <p className="detail">{t("settings.themePreview")}</p>
-      {(["core", "animated"] as const).map((cat) => (
+      {(["core", "animated", "popular"] as const).map((cat) => (
         <div key={cat}>
           <h3 className="theme-cat-title">
-            {cat === "core" ? t("settings.themeCatCore") : t("settings.themeCatAnimated")}
+            {
+              {
+                core: t("settings.themeCatCore"),
+                animated: t("settings.themeCatAnimated"),
+                popular: t("settings.themeCatPopular"),
+              }[cat]
+            }
           </h3>
           <div className="theme-grid">
             {THEMES.filter((th) => (th as { category?: string }).category === cat).map((th) => (
@@ -515,26 +521,39 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refresh]);
 
-  // Backend pushes fresh snapshots every refresh cycle (tray menu / timer).
+  // Backend pushes fresh snapshots every refresh cycle (tray menu / timer),
+  // and settings updates whenever ANY window changes them (live sync across
+  // panel, widget and settings: theme, fonts, language, intervals…).
   useEffect(() => {
     if (!isTauri) return;
-    let unlisten: (() => void) | undefined;
+    const unlistens: (() => void)[] = [];
     let cancelled = false;
-    void import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen<ProviderSnapshot[]>("snapshots-updated", (e) => {
-          setSnaps(sortAlphabetical(e.payload));
-        }),
-      )
-      .then((fn) => {
-        if (cancelled) fn();
-        else unlisten = fn;
-      })
-      .catch(() => {});
+    void (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        const [snapListen, settingsListen] = await Promise.all([
+          listen<ProviderSnapshot[]>("snapshots-updated", (e) => {
+            setSnaps(sortAlphabetical(e.payload));
+          }),
+          listen<AppSettings>("settings-updated", (e) => {
+            applySettings(e.payload);
+          }),
+        ]);
+        if (cancelled) {
+          snapListen();
+          settingsListen();
+        } else {
+          unlistens.push(snapListen, settingsListen);
+        }
+      } catch {
+        /* offline */
+      }
+    })();
     return () => {
       cancelled = true;
-      unlisten?.();
+      unlistens.forEach((fn) => fn());
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Arrow-key paging (skipped while typing in a field).
@@ -914,6 +933,7 @@ export default function App() {
     >
       <AnimatedBackground themeDef={animatedDef} colors={animatedColors} />
       <WindowTitleBar
+        variant="closeOnly"
         title={
           currentPage === "overview"
             ? `${t("app.title")} · ${t("nav.overview")}`

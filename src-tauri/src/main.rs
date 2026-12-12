@@ -98,6 +98,26 @@ impl AppSettings {
                 | "snow-cabin"
                 | "star-voyage"
                 | "tube-amp"
+                | "oled-black"
+                | "dracula"
+                | "nord"
+                | "tokyo-night"
+                | "catppuccin-mocha"
+                | "catppuccin-macchiato"
+                | "gruvbox-dark"
+                | "one-dark"
+                | "solarized-dark"
+                | "rose-pine"
+                | "kanagawa"
+                | "everforest"
+                | "monokai"
+                | "ayu-dark"
+                | "night-owl"
+                | "github-dark"
+                | "material"
+                | "synthwave-84"
+                | "github-light"
+                | "catppuccin-latte"
         ) {
             self.theme = "gentle".into();
         }
@@ -846,6 +866,10 @@ fn update_settings(
         *guard = updated.clone();
     }
     persist_settings(&state, &updated)?;
+    {
+        use tauri::Emitter as _;
+        let _ = app.emit("settings-updated", &updated);
+    }
 
     if updated.language != old_language {
         if let Some(tray) = app.tray_by_id("omnibar-tray") {

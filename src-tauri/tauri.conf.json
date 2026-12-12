@@ -21,7 +21,10 @@
         "visible": false,
         "resizable": true,
         "decorations": false,
-        "skipTaskbar": true
+        "skipTaskbar": true,
+        "minimizable": false,
+        "maximizable": false,
+        "closable": false
       },
       {
         "label": "settings",

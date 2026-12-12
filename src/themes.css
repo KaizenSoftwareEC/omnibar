@@ -643,3 +643,443 @@
   --font-display: var(--font);
   --mono: "Consolas", "Lucida Console", monospace;
 }
+
+[data-theme="dracula"] {
+  /* Popular terminal scheme "Dracula" (via Gentle Shell builtin_themes). */
+  --bg: #282a36;
+  --surface: #3d3951;
+  --surface-edge: #5c5e65;
+  --text: #f8f8f2;
+  --text-dim: #afb0b0;
+  --accent: #bd93f9;
+  --accent-2: #cfb1f7;
+  --ok: #50fa7b;
+  --warn: #f7b876;
+  --critical: #ff5555;
+  --bar-track: #44475a;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="nord"] {
+  /* Popular terminal scheme "Nord" (via Gentle Shell builtin_themes). */
+  --bg: #2e3440;
+  --surface: #3b4854;
+  --surface-edge: #585e6a;
+  --text: #d8dee9;
+  --text-dim: #9ca2ae;
+  --accent: #88c0d0;
+  --accent-2: #a0c9d8;
+  --ok: #a3be8c;
+  --warn: #d9a17e;
+  --critical: #bf616a;
+  --bar-track: #434c5e;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="tokyo-night"] {
+  /* Popular terminal scheme "Tokyo Night" (via Gentle Shell builtin_themes). */
+  --bg: #1a1b26;
+  --surface: #272e43;
+  --surface-edge: #44475a;
+  --text: #c0caf5;
+  --text-dim: #868dad;
+  --accent: #7aa2f7;
+  --accent-2: #8faef6;
+  --ok: #9ece6a;
+  --warn: #e99877;
+  --critical: #f7768e;
+  --bar-track: #283457;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="catppuccin-mocha"] {
+  /* Popular terminal scheme "Catppuccin Mocha" (via Gentle Shell builtin_themes). */
+  --bg: #1e1e2e;
+  --surface: #36314a;
+  --surface-edge: #4a4c60;
+  --text: #cdd6f4;
+  --text-dim: #9096af;
+  --accent: #cba6f7;
+  --accent-2: #ccb4f6;
+  --ok: #a6e3a1;
+  --warn: #f7bfac;
+  --critical: #f38ba8;
+  --bar-track: #585b70;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="catppuccin-macchiato"] {
+  /* Popular terminal scheme "Catppuccin Macchiato" (via Gentle Shell builtin_themes). */
+  --bg: #24273a;
+  --surface: #3b3854;
+  --surface-edge: #4e5269;
+  --text: #cad3f5;
+  --text-dim: #9097b4;
+  --accent: #c6a0f6;
+  --accent-2: #c7aff6;
+  --ok: #a6da95;
+  --warn: #eeb59b;
+  --critical: #ed8796;
+  --bar-track: #5b6078;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="gruvbox-dark"] {
+  /* Popular terminal scheme "Gruvbox Dark" (via Gentle Shell builtin_themes). */
+  --bg: #282828;
+  --surface: #463426;
+  --surface-edge: #59554a;
+  --text: #ebdbb2;
+  --text-dim: #a79c82;
+  --accent: #fe8019;
+  --accent-2: #f89b47;
+  --ok: #98971a;
+  --warn: #d36a1f;
+  --critical: #cc241d;
+  --bar-track: #504945;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="one-dark"] {
+  /* Popular terminal scheme "One Dark" (via Gentle Shell builtin_themes). */
+  --bg: #282c34;
+  --surface: #303e4e;
+  --surface-edge: #494e57;
+  --text: #abb2bf;
+  --text-dim: #7d838e;
+  --accent: #61afef;
+  --accent-2: #77b0e1;
+  --ok: #98c379;
+  --warn: #e39e79;
+  --critical: #e06c75;
+  --bar-track: #3e4451;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="solarized-dark"] {
+  /* Popular terminal scheme "Solarized Dark" (via Gentle Shell builtin_themes). */
+  --bg: #002b36;
+  --surface: #05384c;
+  --surface-edge: #21454e;
+  --text: #839496;
+  --text-dim: #556f74;
+  --accent: #268bd2;
+  --accent-2: #428ec0;
+  --ok: #859900;
+  --warn: #c56613;
+  --critical: #dc322f;
+  --bar-track: #073642;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="ros-pine"] {
+  /* Popular terminal scheme "Rosé Pine" (via Gentle Shell builtin_themes). */
+  --bg: #191724;
+  --surface: #312b3f;
+  --surface-edge: #4b4958;
+  --text: #e0def4;
+  --text-dim: #9a98ab;
+  --accent: #c4a7e7;
+  --accent-2: #ccb8eb;
+  --ok: #31748f;
+  --warn: #f2a082;
+  --critical: #eb6f92;
+  --bar-track: #403d52;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="kanagawa"] {
+  /* Popular terminal scheme "Kanagawa" (via Gentle Shell builtin_themes). */
+  --bg: #1f1f28;
+  --surface: #2c3041;
+  --surface-edge: #4e4d4c;
+  --text: #dcd7ba;
+  --text-dim: #9a9787;
+  --accent: #7e9cd8;
+  --accent-2: #9aaecf;
+  --ok: #76946a;
+  --warn: #c17b5d;
+  --critical: #c34043;
+  --bar-track: #2d4f67;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="everforest"] {
+  /* Popular terminal scheme "Everforest" (via Gentle Shell builtin_themes). */
+  --bg: #2d353b;
+  --surface: #3e4845;
+  --surface-edge: #565957;
+  --text: #d3c6aa;
+  --text-dim: #999383;
+  --accent: #a7c080;
+  --accent-2: #b4c28d;
+  --ok: #a7c080;
+  --warn: #dfa37f;
+  --critical: #e67e80;
+  --bar-track: #543a48;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="monokai"] {
+  /* Popular terminal scheme "Monokai" (via Gentle Shell builtin_themes). */
+  --bg: #272822;
+  --surface: #30413f;
+  --surface-edge: #5b5c56;
+  --text: #f8f8f2;
+  --text-dim: #afafa9;
+  --accent: #66d9ef;
+  --accent-2: #92e2f0;
+  --ok: #a6e22e;
+  --warn: #f68274;
+  --critical: #f92672;
+  --bar-track: #49483e;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="ayu-dark"] {
+  /* Popular terminal scheme "Ayu Dark" (via Gentle Shell builtin_themes). */
+  --bg: #0b0e14;
+  --surface: #2a251c;
+  --surface-edge: #383a3c;
+  --text: #bfbdb6;
+  --text-dim: #80807d;
+  --accent: #e6b450;
+  --accent-2: #dab76f;
+  --ok: #7fd962;
+  --warn: #f3945d;
+  --critical: #ea6c73;
+  --bar-track: #273747;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="night-owl"] {
+  /* Popular terminal scheme "Night Owl" (via Gentle Shell builtin_themes). */
+  --bg: #011627;
+  --surface: #132b45;
+  --surface-edge: #364858;
+  --text: #d6deeb;
+  --text-dim: #8b98a6;
+  --accent: #82aaff;
+  --accent-2: #9bbaf9;
+  --ok: #22da6e;
+  --warn: #c7a55e;
+  --critical: #ef5350;
+  --bar-track: #1d3b53;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="github-dark"] {
+  /* Popular terminal scheme "GitHub Dark" (via Gentle Shell builtin_themes). */
+  --bg: #0d1117;
+  --surface: #182637;
+  --surface-edge: #43484e;
+  --text: #e6edf3;
+  --text-dim: #9aa0a6;
+  --accent: #58a6ff;
+  --accent-2: #83bbfb;
+  --ok: #3fb950;
+  --warn: #e48d42;
+  --critical: #ff7b72;
+  --bar-track: #264f78;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="material"] {
+  /* Popular terminal scheme "Material" (via Gentle Shell builtin_themes). */
+  --bg: #263238;
+  --surface: #33474c;
+  --surface-edge: #58656a;
+  --text: #eeffff;
+  --text-dim: #a8b7b9;
+  --accent: #80cbc4;
+  --accent-2: #a1dbd6;
+  --ok: #c3e88d;
+  --warn: #ff9b6d;
+  --critical: #ff5370;
+  --bar-track: #37474f;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="synthwave-84"] {
+  /* Popular terminal scheme "Synthwave '84" (via Gentle Shell builtin_themes). */
+  --bg: #262335;
+  --surface: #44304c;
+  --surface-edge: #585664;
+  --text: #f0eff1;
+  --text-dim: #a9a8af;
+  --accent: #ff7edb;
+  --accent-2: #faa0e2;
+  --ok: #72f1b8;
+  --warn: #fea058;
+  --critical: #fe4450;
+  --bar-track: #463465;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="github-light"] {
+  /* Popular terminal scheme "GitHub Light" (via Gentle Shell builtin_themes). */
+  --bg: #ffffff;
+  --surface: #e6f0fb;
+  --surface-edge: #c7c8c9;
+  --text: #1f2328;
+  --text-dim: #6d7073;
+  --accent: #0969da;
+  --accent-2: #1054a5;
+  --ok: #116329;
+  --warn: #812912;
+  --critical: #cf222e;
+  --bar-track: #b6e3ff;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="catppuccin-latte"] {
+  /* Popular terminal scheme "Catppuccin Latte" (via Gentle Shell builtin_themes). */
+  --bg: #eff1f5;
+  --surface: #e5dff4;
+  --surface-edge: #c6c8d2;
+  --text: #4c4f69;
+  --text-dim: #85889a;
+  --accent: #8839ef;
+  --accent-2: #7640c7;
+  --ok: #40a02b;
+  --warn: #da5b28;
+  --critical: #d20f39;
+  --bar-track: #acb0be;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}
+
+[data-theme="oled-black"] {
+  /* Popular terminal scheme "OLED Black" (via Gentle Shell builtin_themes). */
+  --bg: #000000;
+  --surface: #1a0d15;
+  --surface-edge: #3a2230;
+  --text: #dcd4d9;
+  --text-dim: #958590;
+  --accent: #f095c8;
+  --accent-2: #ffb1dd;
+  --ok: #b4e7c7;
+  --warn: #f2b86d;
+  --critical: #ff718f;
+  --bar-track: #28121e;
+  --radius: 12px;
+  --bar-h: 12px;
+  --bar-shape: 999px;
+  --card-clip: none;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font);
+  --mono: "Consolas", "Lucida Console", monospace;
+}

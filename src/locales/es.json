@@ -92,7 +92,8 @@
     "font": "Fuente del texto",
     "monoFont": "Fuente de código",
     "themeCatCore": "Temas base de Gentle Shell",
-    "themeCatAnimated": "Temas animados"
+    "themeCatAnimated": "Temas animados",
+    "themeCatPopular": "Temas populares"
   },
   "detail": {
     "loginClaude": "Toca Iniciar sesión en Ajustes para entrar con Claude, sin instalar nada más. También puedes pegar tu clave de acceso.",

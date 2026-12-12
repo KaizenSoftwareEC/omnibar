@@ -92,7 +92,8 @@
     "font": "Text font",
     "monoFont": "Code font",
     "themeCatCore": "Gentle Shell core themes",
-    "themeCatAnimated": "Animated themes"
+    "themeCatAnimated": "Animated themes",
+    "themeCatPopular": "Popular themes"
   },
   "detail": {
     "loginClaude": "Tap Sign in in Settings to enter with Claude — nothing else to install. You can also paste your access key.",

@@ -18,10 +18,10 @@ const REQUIRED = [
 ];
 
 const cssThemes = new Map();
-for (const m of css.matchAll(/\[data-theme="([a-z][a-z-]*)"\]\s*\{([^}]*)\}/g)) {
+for (const m of css.matchAll(/\[data-theme="([a-z0-9][a-z0-9-]*)"\]\s*\{([^}]*)\}/g)) {
   cssThemes.set(m[1], m[2]);
 }
-const registryIds = [...registry.matchAll(/\{\s*id:\s*"([a-z][a-z-]*)"/g)].map((m) => m[1]);
+const registryIds = [...registry.matchAll(/\{\s*id:\s*"([a-z0-9][a-z0-9-]*)"/g)].map((m) => m[1]);
 
 let failed = false;
 for (const id of registryIds) {
