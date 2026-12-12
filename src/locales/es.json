@@ -47,6 +47,15 @@
     "export": "Exportar CSV",
     "notEnough": "Historial insuficiente todavía: OmniBar guarda una muestra en cada actualización."
   },
+  "auth": {
+    "login": "Iniciar sesión",
+    "pasteCode": "Pega el código de la aprobación del navegador:",
+    "complete": "Completar inicio",
+    "waiting": "Esperando a que termine el inicio en el navegador…",
+    "kimiInstruction": "Abre la página de verificación e ingresa este código:",
+    "cancel": "Cancelar",
+    "failed": "El inicio falló. Puedes pegar un token en su lugar."
+  },
   "nav": {
     "overview": "Resumen",
     "settings": "Configuración",
@@ -76,9 +85,9 @@
     "configFailed": "No se pudo guardar la configuración."
   },
   "detail": {
-    "loginClaude": "Pega un token OAuth de Claude en Configuración: OmniBar no necesita el CLI de Claude Code instalado.",
-    "loginCodex": "Pega un token OAuth de Codex/ChatGPT (o un PAT) en Configuración: no se necesita el CLI de Codex.",
-    "loginKimi": "Pega una clave API de Kimi Code (sk-kimi-…) en Configuración, o usa el inicio por dispositivo de Kimi.",
+    "loginClaude": "Usa Iniciar sesión en Configuración para entrar con Claude, o pega un token OAuth. OmniBar no necesita el CLI de Claude Code instalado.",
+    "loginCodex": "Usa Iniciar sesión en Configuración para entrar con Codex, o pega un token OAuth de Codex/ChatGPT (o un PAT). No se necesita el CLI de Codex.",
+    "loginKimi": "Usa Iniciar sesión en Configuración (código de dispositivo) o pega una clave API de Kimi Code (sk-kimi-…).",
     "loginAntigravity": "Importa un token de acceso de Antigravity/Google en Configuración (Antigravity no tiene un cliente OAuth público para iniciar sesión directamente).",
     "sessionExpired": "La sesión expiró: pega un token nuevo en Configuración.",
     "networkError": "Error de red. Se muestran los últimos valores conocidos si están disponibles.",

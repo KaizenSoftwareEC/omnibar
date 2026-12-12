@@ -35,6 +35,17 @@ body {
 .settings { padding: 14px 16px; }
 .settings h2 { margin: 0 0 6px; font-size: 15px; font-family: var(--font-display); }
 .settings h2.settings-sub { margin-top: 16px; }
+.login-box {
+  display: grid; gap: 8px; margin: 10px 0; padding: 12px 14px;
+  border: 1px solid var(--surface-edge); border-radius: var(--radius);
+  background: var(--bar-track);
+}
+.login-code {
+  font-family: var(--font-display); font-size: 22px; font-weight: 700;
+  letter-spacing: 0.18em; color: var(--accent);
+}
+.login-url { color: var(--accent); word-break: break-all; font-size: 12px; }
+.login-actions { display: flex; gap: 8px; }
 .secret-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
 .secret-row label { min-width: 96px; }
 

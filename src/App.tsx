@@ -187,9 +187,23 @@ function AutostartRow({ t }: { t: TFunction }) {
   );
 }
 
+export interface LoginInfo {
+  provider: ProviderId;
+  kind: "code" | "waiting" | "kimi";
+  url?: string;
+  userCode?: string;
+}
+
 interface SettingsContentProps {
   t: TFunction;
   snaps: ProviderSnapshot[];
+  onLogin: (p: ProviderId) => void;
+  loginInfo: LoginInfo | null;
+  loginCode: string;
+  onLoginCode: (v: string) => void;
+  onCompleteLogin: () => void;
+  onCancelLogin: () => void;
+  loginMsg: string;
   secrets: Partial<Record<ProviderId, string>>;
   onSecretChange: (p: ProviderId, v: string) => void;
   onSaveSecret: (p: ProviderId) => void;
@@ -227,6 +241,11 @@ function SettingsContent(props: SettingsContentProps) {
               value={props.secrets[provider] ?? ""}
               onChange={(e) => props.onSecretChange(provider, e.target.value)}
             />
+            {provider !== "antigravity" && (
+              <Button variant="primary" onClick={() => props.onLogin(provider)}>
+                {t("auth.login")}
+              </Button>
+            )}
             <Button onClick={() => props.onSaveSecret(provider)}>{t("settings.save")}</Button>
             <Button variant="ghost" onClick={() => props.onRemoveSecret(provider)}>
               {t("settings.remove")}
@@ -234,6 +253,50 @@ function SettingsContent(props: SettingsContentProps) {
           </div>
         );
       })}
+      {props.loginInfo && (
+        <div className="login-box">
+          <strong>
+            {t("auth.login")} · {PROVIDER_NAMES[props.loginInfo.provider]}
+          </strong>
+          {props.loginInfo.kind === "kimi" && (
+            <>
+              <p className="detail">{t("auth.kimiInstruction")}</p>
+              <div className="login-code">{props.loginInfo.userCode}</div>
+              {props.loginInfo.url && (
+                <a className="login-url" href={props.loginInfo.url} target="_blank" rel="noreferrer">
+                  {props.loginInfo.url}
+                </a>
+              )}
+            </>
+          )}
+          {props.loginInfo.kind === "code" && (
+            <>
+              <p className="detail">{t("auth.pasteCode")}</p>
+              <Input
+                value={props.loginCode}
+                onChange={(e) => props.onLoginCode(e.target.value)}
+                placeholder="code#state"
+                aria-label={t("auth.pasteCode")}
+              />
+              <div className="login-actions">
+                <Button variant="primary" onClick={() => props.onCompleteLogin()}>
+                  {t("auth.complete")}
+                </Button>
+              </div>
+            </>
+          )}
+          {props.loginInfo.kind === "waiting" && <p className="detail">{t("auth.waiting")}</p>}
+          {props.loginInfo.url && props.loginInfo.kind !== "kimi" && (
+            <span className="login-url">{props.loginInfo.url}</span>
+          )}
+          <div className="login-actions">
+            <Button variant="ghost" onClick={() => props.onCancelLogin()}>
+              {t("auth.cancel")}
+            </Button>
+          </div>
+          {props.loginMsg && <p className="detail">{props.loginMsg}</p>}
+        </div>
+      )}
       <h2 className="settings-sub">{t("settings.configuration")}</h2>
       <div className="secret-row">
         <label>{t("app.language")}</label>
@@ -306,6 +369,9 @@ export default function App() {
   const [saveMsg, setSaveMsg] = useState("");
   const [intervalInput, setIntervalInput] = useState(String(settings.refresh_interval_minutes));
   const [thresholdInput, setThresholdInput] = useState(String(settings.alert_threshold_percent));
+  const [loginInfo, setLoginInfo] = useState<LoginInfo | null>(null);
+  const [loginCode, setLoginCode] = useState("");
+  const [loginMsg, setLoginMsg] = useState("");
   const [pageIndex, setPageIndex] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const wheelLockRef = useRef(0);
@@ -460,6 +526,88 @@ export default function App() {
     }
   };
 
+  const startLogin = async (provider: ProviderId) => {
+    setLoginMsg("");
+    setLoginCode("");
+    if (!isTauri) {
+      setLoginMsg(t("auth.failed"));
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      if (provider === "kimi") {
+        const info = await invoke<{ user_code: string; verification_url: string }>("start_kimi_login");
+        setLoginInfo({ provider, kind: "kimi", userCode: info.user_code, url: info.verification_url || undefined });
+      } else if (provider === "claude") {
+        const url = await invoke<string>("start_claude_login");
+        setLoginInfo({ provider, kind: "code", url });
+      } else if (provider === "codex") {
+        const url = await invoke<string>("start_codex_login");
+        setLoginInfo({ provider, kind: "waiting", url });
+      }
+    } catch {
+      setLoginMsg(t("auth.failed"));
+    }
+  };
+
+  const completeLogin = async () => {
+    if (!loginInfo || loginInfo.kind !== "code" || !loginCode.trim()) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("complete_claude_login", { code: loginCode.trim() });
+      setSaveMsg(t("settings.saved", { provider: PROVIDER_NAMES[loginInfo.provider] }));
+      setLoginInfo(null);
+      void refresh();
+    } catch {
+      setLoginMsg(t("auth.failed"));
+    }
+  };
+
+  const cancelLogin = async () => {
+    const provider = loginInfo?.provider;
+    setLoginInfo(null);
+    setLoginCode("");
+    setLoginMsg("");
+    if (provider && isTauri) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("cancel_login", { provider });
+      } catch {
+        /* already cleared locally */
+      }
+    }
+  };
+
+  // Poll device-code (Kimi) and loopback (Codex) logins until they settle.
+  useEffect(() => {
+    if (!loginInfo || !isTauri || loginInfo.kind === "code") return;
+    const provider = loginInfo.provider;
+    const kind = loginInfo.kind;
+    const id = window.setInterval(async () => {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const status =
+          kind === "kimi"
+            ? await invoke<string>("poll_kimi_login")
+            : await invoke<string>("auth_login_status", { provider });
+        if (status === "complete") {
+          window.clearInterval(id);
+          setSaveMsg(t("settings.saved", { provider: PROVIDER_NAMES[provider] }));
+          setLoginInfo(null);
+          void refresh();
+        } else if (status.startsWith("failed")) {
+          window.clearInterval(id);
+          setLoginMsg(t("auth.failed"));
+          setLoginInfo(null);
+        }
+      } catch {
+        /* keep polling until timeout */
+      }
+    }, kind === "kimi" ? 5000 : 3000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loginInfo?.kind, loginInfo?.provider]);
+
   const saveConfiguration = async () => {
     const minutes = Number(intervalInput);
     const pct = Number(thresholdInput);
@@ -483,6 +631,13 @@ export default function App() {
   const settingsProps: SettingsContentProps = {
     t,
     snaps,
+    onLogin: (p) => void startLogin(p),
+    loginInfo,
+    loginCode,
+    onLoginCode: setLoginCode,
+    onCompleteLogin: () => void completeLogin(),
+    onCancelLogin: () => void cancelLogin(),
+    loginMsg,
     secrets,
     onSecretChange: (p, v) => setSecrets((prev) => ({ ...prev, [p]: v })),
     onSaveSecret: (p) => void saveSecret(p),

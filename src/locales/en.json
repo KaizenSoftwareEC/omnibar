@@ -47,6 +47,15 @@
     "export": "Export CSV",
     "notEnough": "Not enough history yet — OmniBar records a sample on every refresh."
   },
+  "auth": {
+    "login": "Login",
+    "pasteCode": "Paste the code from your browser approval:",
+    "complete": "Complete login",
+    "waiting": "Waiting for the browser login to finish…",
+    "kimiInstruction": "Open the verification page and enter this code:",
+    "cancel": "Cancel",
+    "failed": "Login failed. You can paste a token instead."
+  },
   "nav": {
     "overview": "Overview",
     "settings": "Settings",
@@ -76,9 +85,9 @@
     "configFailed": "Could not save configuration."
   },
   "detail": {
-    "loginClaude": "Paste a Claude OAuth token in Settings — OmniBar does not need the Claude Code CLI installed.",
-    "loginCodex": "Paste a Codex/ChatGPT OAuth token (or PAT) in Settings — no Codex CLI required.",
-    "loginKimi": "Paste a Kimi Code API key (sk-kimi-…) in Settings, or use Kimi device login.",
+    "loginClaude": "Use Login in Settings to sign in with Claude, or paste an OAuth token. OmniBar does not need the Claude Code CLI installed.",
+    "loginCodex": "Use Login in Settings to sign in with Codex, or paste a Codex/ChatGPT OAuth token (or PAT). No Codex CLI required.",
+    "loginKimi": "Use Login in Settings (device code) or paste a Kimi Code API key (sk-kimi-…).",
     "loginAntigravity": "Import an Antigravity/Google access token in Settings (Antigravity has no public OAuth client to log in with directly).",
     "sessionExpired": "Session expired — paste a fresh token in Settings.",
     "networkError": "Network error. Showing last known values if available.",
