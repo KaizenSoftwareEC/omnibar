@@ -62,7 +62,11 @@ export function ResizeHandles() {
     void (async () => {
       try {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        await getCurrentWindow().startResizeDragging(dir);
+        const w = getCurrentWindow();
+        // A maximized window cannot be resize-dragged: restore first,
+        // then continue resizing in the same gesture (like Windows).
+        if (await w.isMaximized().catch(() => false)) await w.toggleMaximize();
+        await w.startResizeDragging(dir);
       } catch {
         /* window gone */
       }
@@ -120,7 +124,12 @@ export function WindowTitleBar({
             const w = getCurrentWindow();
             if (e.detail === 2) {
               if (variant === "full") await w.toggleMaximize();
-            } else await w.startDragging();
+            } else {
+              // Maximized windows ignore startDragging: restore first, then
+              // keep dragging in the same gesture (native Windows behavior).
+              if (await w.isMaximized().catch(() => false)) await w.toggleMaximize();
+              await w.startDragging();
+            }
           } catch {
             /* window gone */
           }
