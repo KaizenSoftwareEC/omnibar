@@ -6,6 +6,8 @@
 //! bars, honest empty state); configuration lives in the Settings
 //! window. Tray/widget surfaces land in T10; full themes/scenes in T11.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod autostart;
 mod i18n;
 mod settings;
