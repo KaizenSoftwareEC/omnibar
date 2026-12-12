@@ -9,16 +9,17 @@ alphabetically, the quota windows, plan and balances of:
 | Provider        | Quota windows shown                                   | Balance shown          | How you sign in (no CLI installed) |
 | --------------- | ----------------------------------------------------- | ---------------------- | ---------------------------------- |
 | **Antigravity** | Gemini / Claude-GPT buckets (5h, 7d…)                 | —                      | Import a Google access token (see limitations) |
-| **Claude**      | 5 hour, 7 day (Sonnet/Opus scoped when reported)      | Extra usage remaining  | Paste an OAuth token; own browser login in progress |
-| **Codex**       | 5 hour, 7 day, code-review window                     | ChatGPT credits (USD)  | Paste an OAuth token / PAT; own browser login in progress |
-| **Kimi**        | 5 hour, 7 day, monthly total quota                    | Booster wallet (CNY)   | `sk-kimi-…` API key, or device-code login (fully CLI-free) |
+| **Claude**      | 5 hour, 7 day (Sonnet/Opus scoped when reported)      | Extra usage remaining  | **Login** button (browser approval, paste code back) or paste an OAuth token |
+| **Codex**       | 5 hour, 7 day, code-review window                     | ChatGPT credits (USD)  | **Login** button (browser, loopback callback) or paste a token / PAT |
+| **Kimi**        | 5 hour, 7 day, monthly total quota                    | Booster wallet (CNY)   | **Login** button (device code, fully CLI-free) or `sk-kimi-…` API key |
 
 ## Why OmniBar?
 
 Most quota widgets only work if you already installed each vendor's CLI and
 logged in through it, because they read the CLI's local credential files.
-OmniBar keeps credentials **itself**: you paste an API key / OAuth token once
-(or sign in with its own login flow), it stores the secret in the **Windows
+OmniBar keeps credentials **itself**: you sign in with its own login buttons
+(Kimi device code / Claude approval code / Codex browser loopback) or paste
+an API key / OAuth token once, it stores the secret in the **Windows
 Credential Manager**, and the Rust backend queries each provider directly.
 If a refresh fails, the panel keeps showing the last known values marked
 `STALE` instead of going blank. One provider being down never erases the others.
@@ -106,12 +107,13 @@ again in the UI. See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 
-- **Own OAuth login**: Kimi's device-code flow payloads are implemented and
-  verified against the reference implementation. The Claude/Codex browser
-  authorize flows (PKCE builders in `crates/omnibar-core/src/auth.rs`) still
-  need end-to-end verification with a real account — until then, paste a
-  token in *Connect accounts*. Whether a plain OpenAI API key is accepted by
-  the Codex usage endpoint is unverified.
+- **Own OAuth login**: flows are implemented (Kimi device code with verified
+  payloads and poll errors; Claude manual code paste via PKCE; Codex loopback
+  callback on `localhost:1455`) and tokens auto-refresh when the provider
+  returns a refresh token. They still need a first end-to-end run with a real
+  account on Windows — until you verify yours, pasting a token/API key in
+  Settings works as the fallback. Whether a plain OpenAI API key is accepted
+  by the Codex usage endpoint is unverified.
 - **Antigravity**: Google publishes no OAuth client for third-party quota
   apps, so the adapter works from an imported access token and fails closed
   (`LOGIN REQUIRED`) until one is provided. It intentionally uses the
