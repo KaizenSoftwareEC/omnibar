@@ -1,7 +1,29 @@
 import type { ReactNode } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
 import { isTauri } from "../api";
 import { Button } from "./ui/Button";
+
+const appWindow = isTauri ? getCurrentWindow() : null;
+
+/** Drag fallback for maximized windows: restore on first real move, then retry native drag. */
+function retryDragWhenMoving(startX: number, startY: number, restart: () => Promise<void>) {
+  const onMove = async (ev: MouseEvent) => {
+    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+    cleanup();
+    if (!appWindow) return;
+    if (await appWindow.isMaximized().catch(() => false)) {
+      await appWindow.toggleMaximize().catch(() => {});
+      await restart().catch(() => {});
+    }
+  };
+  const cleanup = () => {
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", cleanup);
+  };
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", cleanup, { once: true });
+}
 
 function TitleIcon({ d, extra }: { d: string; extra?: ReactNode }) {
   return (
@@ -57,20 +79,10 @@ const RESIZE_DIRS: { dir: ResizeDir; className: string }[] = [
 export function ResizeHandles() {
   if (!isTauri) return null;
   const onDown = (dir: ResizeDir) => (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !appWindow) return;
     e.preventDefault();
-    void (async () => {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        const w = getCurrentWindow();
-        // A maximized window cannot be resize-dragged: restore first,
-        // then continue resizing in the same gesture (like Windows).
-        if (await w.isMaximized().catch(() => false)) await w.toggleMaximize();
-        await w.startResizeDragging(dir);
-      } catch {
-        /* window gone */
-      }
-    })();
+    void appWindow.startResizeDragging(dir).catch(() => {});
+    retryDragWhenMoving(e.clientX, e.clientY, () => appWindow!.startResizeDragging(dir));
   };
   return (
     <>
@@ -98,12 +110,11 @@ export function WindowTitleBar({
   const { t } = useTranslation();
   if (!isTauri) return null;
   const act = async (kind: "min" | "max" | "close") => {
+    if (!appWindow) return;
     try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
-      const w = getCurrentWindow();
-      if (kind === "min") await w.minimize();
-      else if (kind === "max") await w.toggleMaximize();
-      else await w.hide();
+      if (kind === "min") await appWindow.minimize();
+      else if (kind === "max") await appWindow.toggleMaximize();
+      else await appWindow.hide();
     } catch {
       /* window already gone */
     }
@@ -118,22 +129,13 @@ export function WindowTitleBar({
         if (variant === "closeOnly") return;
         if (e.button !== 0) return;
         if ((e.target as HTMLElement).closest("button")) return;
-        void (async () => {
-          try {
-            const { getCurrentWindow } = await import("@tauri-apps/api/window");
-            const w = getCurrentWindow();
-            if (e.detail === 2) {
-              if (variant === "full") await w.toggleMaximize();
-            } else {
-              // Maximized windows ignore startDragging: restore first, then
-              // keep dragging in the same gesture (native Windows behavior).
-              if (await w.isMaximized().catch(() => false)) await w.toggleMaximize();
-              await w.startDragging();
-            }
-          } catch {
-            /* window gone */
-          }
-        })();
+        if (!appWindow) return;
+        if (e.detail === 2) {
+          if (variant === "full") void appWindow.toggleMaximize().catch(() => {});
+          return;
+        }
+        void appWindow.startDragging().catch(() => {});
+        retryDragWhenMoving(e.clientX, e.clientY, () => appWindow!.startDragging());
       }}
     >
       <span className="window-title">{title}</span>
