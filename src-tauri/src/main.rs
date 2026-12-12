@@ -851,6 +851,32 @@ fn show_window(app: &tauri::AppHandle, label: &str) {
     }
 }
 
+/// Spawn position flush against the corner where the taskbar ends (where the
+/// tray lives), for any taskbar edge: bottom→bottom-right, top→top-right,
+/// left→bottom-left, right→bottom-right. The occupied edge is detected by
+/// comparing the monitor's work area against its full area (largest inset).
+fn taskbar_corner_spawn(monitor: &tauri::Monitor, w: i32, h: i32) -> (i32, i32) {
+    let wa = monitor.work_area();
+    let mp = monitor.position();
+    let ms = monitor.size();
+    let x0 = wa.position.x;
+    let y0 = wa.position.y;
+    let x1 = x0 + wa.size.width as i32;
+    let y1 = y0 + wa.size.height as i32;
+    let left = wa.position.x - mp.x;
+    let top = wa.position.y - mp.y;
+    let right = (mp.x + ms.width as i32) - x1;
+    let bottom = (mp.y + ms.height as i32) - y1;
+    const M: i32 = 4; // flush against the taskbar edge
+    if left > 0 && left >= top && left >= right && left >= bottom {
+        (x0 + M, y1 - h - M)
+    } else if top > 0 && top >= right && top >= bottom {
+        (x1 - w - M, y0 + M)
+    } else {
+        (x1 - w - M, y1 - h - M)
+    }
+}
+
 /// Show the panel positioned next to the tray icon (or bottom-right of the
 /// work area when there is no tray rect, e.g. single-instance callback).
 fn show_panel_positioned(
@@ -866,10 +892,9 @@ fn show_panel_positioned(
     let Ok(outer) = window.outer_size() else {
         return;
     };
-    let (area_pos, area_size) = window
-        .current_monitor()
-        .ok()
-        .flatten()
+    let monitor = window.current_monitor().ok().flatten();
+    let (area_pos, area_size) = monitor
+        .as_ref()
         .map(|m| {
             let wa = m.work_area();
             (wa.position, wa.size)
@@ -892,10 +917,12 @@ fn show_panel_positioned(
             ay = pos.y as i32 + size.height as i32 + 8;
         }
         (ax, ay)
+    } else if let Some(m) = monitor.as_ref() {
+        taskbar_corner_spawn(m, pw, ph)
     } else {
         (
-            area_pos.x + area_size.width as i32 - pw - 12,
-            area_pos.y + area_size.height as i32 - ph - 12,
+            area_pos.x + area_size.width as i32 - pw - 4,
+            area_pos.y + area_size.height as i32 - ph - 4,
         )
     };
     x = x.clamp(
@@ -924,25 +951,15 @@ fn toggle_widget(app: &tauri::AppHandle) {
     }
     let _ = window.show();
     if let Ok(outer) = window.outer_size() {
-        let area = window
+        let (x, y) = window
             .current_monitor()
             .ok()
             .flatten()
-            .map(|m| {
-                let wa = m.work_area();
-                (wa.position, wa.size)
-            })
-            .unwrap_or_else(|| {
-                (
-                    tauri::PhysicalPosition { x: 0, y: 0 },
-                    tauri::PhysicalSize {
-                        width: 1920,
-                        height: 1040,
-                    },
-                )
-            });
-        let x = area.0.x + area.1.width as i32 - outer.width as i32 - 12;
-        let y = area.0.y + area.1.height as i32 - outer.height as i32 - 12;
+            .map(|m| taskbar_corner_spawn(&m, outer.width as i32, outer.height as i32))
+            .unwrap_or((
+                1920 - outer.width as i32 - 4,
+                1040 - outer.height as i32 - 4,
+            ));
         let _ = window.set_position(tauri::PhysicalPosition { x, y });
     }
 }
