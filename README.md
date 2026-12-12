@@ -8,7 +8,7 @@ alphabetically, the quota windows, plan and balances of:
 
 | Provider        | Quota windows shown                                   | Balance shown          | How you sign in (no CLI installed) |
 | --------------- | ----------------------------------------------------- | ---------------------- | ---------------------------------- |
-| **Antigravity** | Gemini / Claude-GPT buckets (5h, 7d…)                 | —                      | Import a Google access token (see limitations) |
+| **Antigravity** | Gemini / Claude-GPT buckets (5h, 7d…)                 | —                      | **Login** button (Google loopback, no `agy` required) or import a token |
 | **Claude**      | 5 hour, 7 day (Sonnet/Opus scoped when reported)      | Extra usage remaining  | **Login** button (browser approval, paste code back) or paste an OAuth token |
 | **Codex**       | 5 hour, 7 day, code-review window                     | ChatGPT credits (USD)  | **Login** button (browser, loopback callback) or paste a token / PAT |
 | **Kimi**        | 5 hour, 7 day, monthly total quota                    | Booster wallet (CNY)   | **Login** button (device code, fully CLI-free) or `sk-kimi-…` API key |
@@ -114,10 +114,13 @@ again in the UI. See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
   account on Windows — until you verify yours, pasting a token/API key in
   Settings works as the fallback. Whether a plain OpenAI API key is accepted
   by the Codex usage endpoint is unverified.
-- **Antigravity**: Google publishes no OAuth client for third-party quota
-  apps, so the adapter works from an imported access token and fails closed
-  (`LOGIN REQUIRED`) until one is provided. It intentionally uses the
-  `daily-cloudcode-pa` host — the unprefixed host returns dummy fractions.
+- **Antigravity**: login uses the same public installed-app OAuth client,
+  loopback redirect (`localhost:51121/oauth-callback`) and scopes as the
+  official Antigravity app (client overridable via
+  `ANTIGRAVITY_OAUTH_CLIENT_ID`/`ANTIGRAVITY_OAUTH_CLIENT_SECRET`), then
+  queries `daily-cloudcode-pa` directly — no `agy` binary needed. The
+  unprefixed host returns dummy fractions, so the daily host is required.
+  Still needs one live verification run with a real Google account.
 - Installers are not code-signed yet (Windows SmartScreen may warn).
 
 ## Contributing
