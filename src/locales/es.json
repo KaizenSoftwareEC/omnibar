@@ -41,6 +41,13 @@
     "credits": "Créditos",
     "boosterWallet": "Billetera Booster"
   },
+  "stats": {
+    "title": "Tendencia 24h",
+    "dailyTitle": "Cambio de uso — últimos 7 días",
+    "todayChange": "Hoy: +{{value}} pp",
+    "export": "Exportar CSV",
+    "notEnough": "Historial insuficiente todavía: OmniBar guarda una muestra en cada actualización. (El demo del navegador usa historial sintético.)"
+  },
   "nav": {
     "overview": "Resumen",
     "settings": "Configuración",

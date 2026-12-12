@@ -41,6 +41,13 @@
     "credits": "Credits",
     "boosterWallet": "Booster wallet"
   },
+  "stats": {
+    "title": "24h trend",
+    "dailyTitle": "Usage change — last 7 days",
+    "todayChange": "Today: +{{value}} pp",
+    "export": "Export CSV",
+    "notEnough": "Not enough history yet — OmniBar records a sample on every refresh. (Browser demo uses synthetic history.)"
+  },
   "nav": {
     "overview": "Overview",
     "settings": "Settings",

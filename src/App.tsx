@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import {
   DEFAULT_SETTINGS,
   PROVIDER_NAMES,
+  fetchHistory,
   fetchSettings,
   fetchSnapshots,
   isTauri,
@@ -12,6 +13,7 @@ import {
   type AppSettings,
   type ProviderId,
   type ProviderSnapshot,
+  type UsageSample,
 } from "./api";
 import { detectLanguage, isSupportedLanguage, setLanguage } from "./i18n";
 import { THEMES, isThemeId, type ThemeId } from "./themes/registry";
@@ -21,6 +23,8 @@ import { Chip } from "./components/ui/Chip";
 import { Input } from "./components/ui/Input";
 import { Select } from "./components/ui/Select";
 import { QuotaBar, windowLabel } from "./components/QuotaBar";
+import { UsageTrendChart } from "./components/UsageTrendChart";
+import { DailyUsageBars } from "./components/DailyUsageBars";
 import "./themes.css";
 import "./app.css";
 
@@ -279,10 +283,11 @@ function browserSettings(): AppSettings {
 }
 
 export default function App() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [settings, setSettings] = useState<AppSettings>(() => browserSettings());
   const [theme, setTheme] = useState<ThemeSetting>(settings.theme);
   const [snaps, setSnaps] = useState<ProviderSnapshot[]>([]);
+  const [history, setHistory] = useState<UsageSample[]>([]);
   const [demo, setDemo] = useState(false);
   const [loading, setLoading] = useState(false);
   const [secrets, setSecrets] = useState<Partial<Record<ProviderId, string>>>({});
@@ -327,6 +332,7 @@ export default function App() {
       const { snaps: s, demo: d } = await fetchSnapshots();
       setSnaps(s);
       setDemo(d);
+      setHistory(await fetchHistory());
     } finally {
       setLoading(false);
     }
@@ -605,7 +611,11 @@ export default function App() {
             ‹ {t("nav.overview")}
           </Button>
           {providerSnap ? (
-            <ProviderCard t={t} snap={providerSnap} nowSec={nowSec} threshold={threshold} />
+            <>
+              <ProviderCard t={t} snap={providerSnap} nowSec={nowSec} threshold={threshold} />
+              <UsageTrendChart t={t} snap={providerSnap} samples={history} nowSec={nowSec} />
+              <DailyUsageBars t={t} locale={i18n.language} snap={providerSnap} samples={history} nowSec={nowSec} />
+            </>
           ) : (
             <p className="detail">{t("app.loading")}</p>
           )}
