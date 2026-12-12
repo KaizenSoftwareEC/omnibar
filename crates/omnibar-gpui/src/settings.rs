@@ -485,7 +485,18 @@ impl SettingsView {
                         div()
                             .flex()
                             .flex_col()
-                            .child(div().text_base().child(provider.display_name().to_string()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(crate::provider_icon(provider))
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .child(provider.display_name().to_string()),
+                                    ),
+                            )
                             .child(
                                 div()
                                     .text_sm()
@@ -555,9 +566,16 @@ impl SettingsView {
                 .rounded_md()
                 .child(
                     div()
-                        .text_sm()
-                        .text_color(rgb(TEXT_DIM))
-                        .child(self.t(&method_key)),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(crate::provider_icon(provider))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(TEXT_DIM))
+                                .child(self.t(&method_key)),
+                        ),
                 )
                 .child(div().flex().gap_2().child(self.secret.clone()).child(btn(
                     cx,

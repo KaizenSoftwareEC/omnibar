@@ -66,6 +66,7 @@ impl Render for WidgetView {
         let configured = configured_panel_snapshots(&self.snapshots);
         let mut segments = div().flex().gap_2();
         let mut worst: Option<(String, String, f64)> = None;
+        let mut worst_win: Option<(ProviderId, String)> = None;
         for snap in &configured {
             let tightest = snap.windows.iter().min_by(|a, b| {
                 a.remaining_percent()
@@ -87,6 +88,7 @@ impl Render for WidgetView {
                         w.label.clone(),
                         remaining,
                     ));
+                    worst_win = Some((snap.provider, w.id.clone()));
                 }
             }
             let fill = if remaining < 20.0 {
@@ -138,6 +140,30 @@ impl Render for WidgetView {
             Some((name, window, pct)) => format!("{name} {window} {pct:.0}%"),
             None => String::new(),
         };
+        let spark_points: Vec<(i64, f64)> = match &worst_win {
+            Some((provider, window_id)) => {
+                let now = omnibar_service::now_unix();
+                let mut pts: Vec<(i64, f64)> = self
+                    .shell
+                    .service
+                    .history
+                    .lock()
+                    .map(|h| {
+                        h.iter()
+                            .filter(|s| {
+                                s.provider == *provider
+                                    && &s.window_id == window_id
+                                    && s.sampled_at_unix >= now - 86_400
+                            })
+                            .map(|s| (s.sampled_at_unix, s.used_percent))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                pts.sort_by_key(|p| p.0);
+                pts
+            }
+            None => Vec::new(),
+        };
 
         div()
             .id(SharedString::from("widget-root"))
@@ -185,9 +211,23 @@ impl Render for WidgetView {
             .child(segments)
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(t.text_dim))
-                    .child(worst_line),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.text_dim))
+                            .child(worst_line),
+                    )
+                    .child(if spark_points.len() >= 2 {
+                        div()
+                            .w(px(72.0))
+                            .h(px(18.0))
+                            .child(crate::charts::sparkline(spark_points, t.accent))
+                    } else {
+                        div()
+                    }),
             )
     }
 }
