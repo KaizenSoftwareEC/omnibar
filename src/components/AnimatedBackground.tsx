@@ -28,6 +28,9 @@ export function AnimatedBackground({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
+    // Static themes have no scene: the CSS theme background must show
+    // through untouched (never paint over it with a fallback color).
+    if (!themeDef.scene) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -104,5 +107,6 @@ export function AnimatedBackground({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [themeDef.scene, themeDef.sky, themeDef.bg, themeDef.text, themeDef.accent, themeDef.veil, themeDef.cell]);
 
+  if (!themeDef.scene) return null;
   return <canvas ref={canvasRef} className="animated-bg" aria-hidden="true" />;
 }
