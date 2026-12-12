@@ -1,5 +1,5 @@
 //! ES/EN copy for the GPUI shell, loaded from the same dictionaries the
-//! React renderer uses (`src/locales/{en,es}.json`, embedded at build
+//! React renderer uses (`crates/omnibar-gpui/locales/{en,es}.json`, embedded at build
 //! time). Keys are flattened with dots (`settings.tabAccounts`); missing
 //! keys fall back to English, then to the key itself (never a panic).
 
@@ -40,8 +40,8 @@ fn load_one(source: &str) -> HashMap<String, String> {
 impl Locales {
     pub fn load() -> Self {
         Self {
-            en: load_one(include_str!("../../../src/locales/en.json")),
-            es: load_one(include_str!("../../../src/locales/es.json")),
+            en: load_one(include_str!("../locales/en.json")),
+            es: load_one(include_str!("../locales/es.json")),
         }
     }
 

@@ -25,7 +25,7 @@ thread_local! {
 static SHELL: OnceLock<Arc<Shell>> = OnceLock::new();
 
 fn load_icon() -> Icon {
-    const PNG: &[u8] = include_bytes!("../../../src-tauri/icons/icon.png");
+    const PNG: &[u8] = include_bytes!("../assets/icon.png");
     if let Ok(img) = image::load_from_memory(PNG) {
         let img = img.resize_exact(32, 32, image::imageops::FilterType::Lanczos3);
         let rgba = img.to_rgba8();

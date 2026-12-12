@@ -1,0 +1,134 @@
+{
+  "app": {
+    "title": "OmniBar",
+    "refresh": "Actualizar",
+    "refreshing": "Actualizando…",
+    "theme": "Tema",
+    "language": "Idioma",
+    "loading": "Cargando cuotas…",
+    "empty": "Aún no hay datos. Abre la app de escritorio e inicia sesión para ver tu uso.",
+    "footer": "Tus datos se quedan en tu computadora · Sin rastreo"
+  },
+  "widget": {
+    "noData": "sin datos",
+    "openPanel": "Clic para abrir el panel"
+  },
+  "status": {
+    "live": "AL DÍA",
+    "stale": "SIN ACTUALIZAR",
+    "loginRequired": "SIN INICIAR SESIÓN",
+    "sessionExpired": "SESIÓN CADUCADA",
+    "rateLimited": "EN ESPERA",
+    "unavailable": "SIN CONEXIÓN"
+  },
+  "quota": {
+    "left": "{{percent}}% restante",
+    "resetIn": "reinicio en {{when}}"
+  },
+  "window": {
+    "1h": "1 hora",
+    "5h": "5 horas",
+    "7d": "7 días",
+    "1d": "1 día",
+    "primary": "principal",
+    "secondary": "secundaria",
+    "codeReview": "revisión de código",
+    "total": "Cuota total"
+  },
+  "balance": {
+    "extraUsageLeft": "Crédito extra restante",
+    "credits": "Créditos",
+    "boosterWallet": "Billetera Booster"
+  },
+  "stats": {
+    "title": "Tendencia 24h",
+    "dailyTitle": "Cambio de uso — últimos 7 días",
+    "todayChange": "Hoy: +{{value}}%",
+    "export": "Descargar historial",
+    "notEnough": "Aún estamos juntando información: la gráfica aparece sola tras algunos minutos de uso."
+  },
+  "auth": {
+    "login": "Iniciar sesión",
+    "pasteCode": "Pega aquí el código que te dio el navegador:",
+    "complete": "Completar inicio",
+    "waiting": "Esperando a que termine el inicio en el navegador…",
+    "kimiInstruction": "Abre la página de verificación e ingresa este código:",
+    "cancel": "Cancelar",
+    "failed": "El inicio no funcionó. Puedes pegar tu clave de acceso en su lugar.",
+    "desktopOnly": "El inicio de sesión solo funciona en la app de escritorio."
+  },
+  "win": {
+    "minimize": "Minimizar",
+    "maximize": "Maximizar / restaurar",
+    "close": "Cerrar (ocultar: la app sigue en la bandeja)"
+  },
+  "nav": {
+    "overview": "Resumen",
+    "settings": "Ajustes",
+    "back": "Volver",
+    "page": "Página {{current}} de {{total}}"
+  },
+  "settings": {
+    "title": "Conectar cuentas",
+    "description": "Inicia sesión con los botones de abajo, o pega tu clave de acceso de cada servicio. Todo se guarda solo en tu computadora.",
+    "placeholderSaved": "•••• guardado — pega para reemplazarlo",
+    "placeholderEmpty": "Tu clave de acceso",
+    "save": "Guardar",
+    "remove": "Eliminar",
+    "removed": "{{provider}} eliminado de tu computadora.",
+    "autostart": "Iniciar con Windows",
+    "autostartOn": "Activado",
+    "autostartOff": "Desactivado",
+    "saved": "{{provider}} guardado de forma segura en tu computadora.",
+    "saveFailed": "No se pudo guardar {{provider}}. Inténtalo de nuevo.",
+    "desktopOnly": "Guardar solo funciona en la app de escritorio.",
+    "configuration": "Más opciones",
+    "refreshInterval": "Actualizar cada cuántos minutos",
+    "alertThreshold": "Avisarme cuando quede menos de (%)",
+    "apply": "Aplicar",
+    "configSaved": "Configuración guardada.",
+    "configFailed": "No se pudo guardar la configuración.",
+    "themePreview": "Toca una tarjeta para ver y aplicar ese tema:",
+    "font": "Fuente del texto",
+    "monoFont": "Fuente de código",
+    "themeCatCore": "Temas base de Gentle Shell",
+    "themeCatAnimated": "Temas animados",
+    "themeCatPopular": "Temas populares",
+    "widgetToggle": "Mostrar u ocultar la barra",
+    "tabAccounts": "Proveedores",
+    "tabAppearance": "Apariencia",
+    "tabGeneral": "General",
+    "categories": "Categorías",
+    "search": "Buscar un ajuste…",
+    "providersEmpty": "Todavía no hay proveedores configurados.",
+    "addProvider": "Agregar proveedor",
+    "hideUnconfigured": "Ver solo configurados",
+    "selectProvider": "Elige qué proveedor agregar:",
+    "methodAntigravity": "Inicia sesión con Google en tu navegador, sin instalar nada.",
+    "methodClaude": "Inicia sesión con Claude en tu navegador, o pega tu clave de acceso.",
+    "methodCodex": "Inicia sesión con Codex en tu navegador, o pega tu clave de acceso.",
+    "methodKimi": "Inicia sesión con un código de confirmación, sin instalar nada. También puedes pegar tu clave de Kimi.",
+    "surfaces": "Superficies e inicio",
+    "widgetOnStartup": "Mostrar la barrita al abrir la app",
+    "panelOnStartup": "Mostrar el panel al abrir la app"
+  },
+  "detail": {
+    "loginClaude": "Toca Iniciar sesión en Ajustes para entrar con Claude, sin instalar nada más. También puedes pegar tu clave de acceso.",
+    "loginCodex": "Toca Iniciar sesión en Ajustes para entrar con Codex, sin instalar nada más. También puedes pegar tu clave de acceso.",
+    "loginKimi": "Toca Iniciar sesión en Ajustes, o pega tu clave de acceso de Kimi.",
+    "loginAntigravity": "Toca Iniciar sesión en Ajustes para entrar con Google, o pega tu clave de acceso.",
+    "sessionExpired": "Tu sesión expiró. Inicia sesión de nuevo desde Ajustes.",
+    "networkError": "Sin conexión por ahora. Mostramos los últimos datos que tenemos.",
+    "httpError": "El servicio no respondió como se esperaba ({{code}}). Inténtalo de nuevo en un momento.",
+    "invalidResponse": "No pudimos leer los datos del servicio. Puede ser un cambio temporal; inténtalo más tarde.",
+    "rateLimitedFallback": "El servicio está ocupado ahora. Espera un momento e inténtalo de nuevo.",
+    "resetCreditsAvailable": "Tienes {{count}} reinicios extra disponibles"
+  },
+  "tray": {
+    "panel": "Mostrar u ocultar la barra",
+    "refresh": "Actualizar ahora",
+    "widget": "Barra flotante",
+    "settings": "Ajustes",
+    "quit": "Salir"
+  }
+}

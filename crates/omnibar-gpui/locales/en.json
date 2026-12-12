@@ -1,0 +1,134 @@
+{
+  "app": {
+    "title": "OmniBar",
+    "refresh": "Refresh",
+    "refreshing": "Refreshing…",
+    "theme": "Theme",
+    "language": "Language",
+    "loading": "Loading quotas…",
+    "empty": "No data yet. Open the desktop app and sign in to see your usage.",
+    "footer": "Your data stays on your computer · No tracking"
+  },
+  "widget": {
+    "noData": "no data",
+    "openPanel": "Click to open the panel"
+  },
+  "status": {
+    "live": "UP TO DATE",
+    "stale": "OUT OF DATE",
+    "loginRequired": "NOT SIGNED IN",
+    "sessionExpired": "SESSION EXPIRED",
+    "rateLimited": "PLEASE WAIT",
+    "unavailable": "NOT AVAILABLE"
+  },
+  "quota": {
+    "left": "{{percent}}% left",
+    "resetIn": "resets in {{when}}"
+  },
+  "window": {
+    "1h": "1 hour",
+    "5h": "5 hour",
+    "7d": "7 day",
+    "1d": "1 day",
+    "primary": "primary",
+    "secondary": "secondary",
+    "codeReview": "code review",
+    "total": "Total quota"
+  },
+  "balance": {
+    "extraUsageLeft": "Extra usage left",
+    "credits": "Credits",
+    "boosterWallet": "Booster wallet"
+  },
+  "stats": {
+    "title": "24h trend",
+    "dailyTitle": "Usage change — last 7 days",
+    "todayChange": "Today: +{{value}}%",
+    "export": "Download history",
+    "notEnough": "We're still gathering information — the chart appears after a few minutes of use."
+  },
+  "auth": {
+    "login": "Login",
+    "pasteCode": "Paste the code you got from the browser:",
+    "complete": "Complete login",
+    "waiting": "Waiting for the browser login to finish…",
+    "kimiInstruction": "Open the verification page and enter this code:",
+    "cancel": "Cancel",
+    "failed": "Sign-in did not work. You can paste your access key instead.",
+    "desktopOnly": "Sign-in only works in the desktop app."
+  },
+  "win": {
+    "minimize": "Minimize",
+    "maximize": "Maximize / restore",
+    "close": "Close (hide — the app keeps running in the tray)"
+  },
+  "nav": {
+    "overview": "Overview",
+    "settings": "Settings",
+    "back": "Back",
+    "page": "Page {{current}} of {{total}}"
+  },
+  "settings": {
+    "title": "Connect accounts",
+    "description": "Sign in with the buttons below, or paste your access key for each service. Everything is saved only on your computer.",
+    "placeholderSaved": "•••• saved — paste to replace it",
+    "placeholderEmpty": "Your access key",
+    "save": "Save",
+    "remove": "Remove",
+    "removed": "{{provider}} removed from your computer.",
+    "autostart": "Start with Windows",
+    "autostartOn": "Enabled",
+    "autostartOff": "Disabled",
+    "saved": "{{provider}} saved securely on your computer.",
+    "saveFailed": "Could not save {{provider}}. Try again.",
+    "desktopOnly": "Saving works only in the desktop app.",
+    "configuration": "More options",
+    "refreshInterval": "Update every (minutes)",
+    "alertThreshold": "Warn me when less than (%) remains",
+    "apply": "Apply",
+    "configSaved": "Configuration saved.",
+    "configFailed": "Could not save configuration.",
+    "themePreview": "Tap a card to preview and apply that theme:",
+    "font": "Text font",
+    "monoFont": "Code font",
+    "themeCatCore": "Gentle Shell core themes",
+    "themeCatAnimated": "Animated themes",
+    "themeCatPopular": "Popular themes",
+    "widgetToggle": "Show/hide floating bar",
+    "tabAccounts": "Providers",
+    "tabAppearance": "Appearance",
+    "tabGeneral": "General",
+    "categories": "Categories",
+    "search": "Search a setting…",
+    "providersEmpty": "No providers configured yet.",
+    "addProvider": "Add provider",
+    "hideUnconfigured": "Show only configured",
+    "selectProvider": "Choose the provider to add:",
+    "methodAntigravity": "Sign in with Google in your browser — nothing to install.",
+    "methodClaude": "Sign in with Claude in your browser, or paste your access key.",
+    "methodCodex": "Sign in with Codex in your browser, or paste your access key.",
+    "methodKimi": "Sign in with a confirmation code — nothing to install. You can also paste your Kimi key.",
+    "surfaces": "Surfaces & startup",
+    "widgetOnStartup": "Show the bar when the app opens",
+    "panelOnStartup": "Show the panel when the app opens"
+  },
+  "detail": {
+    "loginClaude": "Tap Sign in in Settings to enter with Claude — nothing else to install. You can also paste your access key.",
+    "loginCodex": "Tap Sign in in Settings to enter with Codex — nothing else to install. You can also paste your access key.",
+    "loginKimi": "Tap Sign in in Settings, or paste your Kimi access key.",
+    "loginAntigravity": "Tap Sign in in Settings to enter with Google, or paste your access key.",
+    "sessionExpired": "Your sign-in expired. Sign in again from Settings.",
+    "networkError": "No connection right now. Showing the last data we have.",
+    "httpError": "The service did not answer as expected ({{code}}). Please try again in a moment.",
+    "invalidResponse": "We could not read the service data. It may be a temporary change — please try again later.",
+    "rateLimitedFallback": "The service is busy right now. Wait a moment and try again.",
+    "resetCreditsAvailable": "You have {{count}} free resets available"
+  },
+  "tray": {
+    "panel": "Show/hide panel",
+    "refresh": "Refresh now",
+    "widget": "Widget bar",
+    "settings": "Settings",
+    "quit": "Quit"
+  }
+}
