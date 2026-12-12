@@ -23,7 +23,25 @@ export function WindowTitleBar({ title }: { title: string }) {
     }
   };
   return (
-    <div className="window-titlebar" data-tauri-drag-region="">
+    <div
+      className="window-titlebar"
+      onMouseDown={(e) => {
+        // Manual drag (docs pattern): left-button press on the bar drags the
+        // window; double-click toggles maximize. Buttons are excluded.
+        if (e.button !== 0) return;
+        if ((e.target as HTMLElement).closest("button")) return;
+        void (async () => {
+          try {
+            const { getCurrentWindow } = await import("@tauri-apps/api/window");
+            const w = getCurrentWindow();
+            if (e.detail === 2) await w.toggleMaximize();
+            else await w.startDragging();
+          } catch {
+            /* window gone */
+          }
+        })();
+      }}
+    >
       <span className="window-title">{title}</span>
       <div className="win-controls">
         <Button className="win-btn" aria-label={t("win.minimize")} onClick={() => void act("min")}>

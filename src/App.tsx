@@ -384,6 +384,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const wheelLockRef = useRef(0);
   const dragStartXRef = useRef<number | null>(null);
+  const widgetDragRef = useRef<{ x: number; y: number; dragging: boolean } | null>(null);
+  const suppressWidgetClickRef = useRef(false);
   const nowSec = Math.floor(Date.now() / 1000);
   const threshold = settings.alert_threshold_percent;
 
@@ -691,7 +693,40 @@ export default function App() {
         role="button"
         tabIndex={0}
         title={t("widget.openPanel")}
-        onClick={() => void openBarPanel()}
+        onClick={() => {
+          // A drag just ended: the click that follows must not open the panel.
+          if (suppressWidgetClickRef.current) {
+            suppressWidgetClickRef.current = false;
+            return;
+          }
+          void openBarPanel();
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          widgetDragRef.current = { x: e.clientX, y: e.clientY, dragging: false };
+        }}
+        onPointerMove={async (e) => {
+          const d = widgetDragRef.current;
+          if (!d || d.dragging) return;
+          if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) {
+            d.dragging = true;
+            suppressWidgetClickRef.current = true;
+            if (isTauri) {
+              try {
+                const { getCurrentWindow } = await import("@tauri-apps/api/window");
+                await getCurrentWindow().startDragging();
+              } catch {
+                /* window gone */
+              }
+            }
+          }
+        }}
+        onPointerUp={() => {
+          widgetDragRef.current = null;
+        }}
+        onPointerCancel={() => {
+          widgetDragRef.current = null;
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
@@ -777,7 +812,7 @@ export default function App() {
         goToPage(pageIndex + (e.deltaY > 0 ? 1 : -1));
       }}
       onPointerDown={(e) => {
-        if ((e.target as HTMLElement).closest("input,button,.ui-select")) return;
+        if ((e.target as HTMLElement).closest("input,button,.ui-select,.window-titlebar")) return;
         dragStartXRef.current = e.clientX;
       }}
       onPointerUp={(e) => {

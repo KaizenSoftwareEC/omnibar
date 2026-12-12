@@ -910,6 +910,43 @@ fn show_panel_positioned(
     let _ = window.set_focus();
 }
 
+/// Spawn the widget bar in the corner above the taskbar (bottom-right of the
+/// work area), like a tray accessory. Manual drags afterwards are respected
+/// until it is hidden and shown again.
+fn toggle_widget(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Some(window) = app.get_webview_window("widget") else {
+        return;
+    };
+    if window.is_visible().unwrap_or(false) {
+        let _ = window.hide();
+        return;
+    }
+    let _ = window.show();
+    if let Ok(outer) = window.outer_size() {
+        let area = window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .map(|m| {
+                let wa = m.work_area();
+                (wa.position, wa.size)
+            })
+            .unwrap_or_else(|| {
+                (
+                    tauri::PhysicalPosition { x: 0, y: 0 },
+                    tauri::PhysicalSize {
+                        width: 1920,
+                        height: 1040,
+                    },
+                )
+            });
+        let x = area.0.x + area.1.width as i32 - outer.width as i32 - 12;
+        let y = area.0.y + area.1.height as i32 - outer.height as i32 - 12;
+        let _ = window.set_position(tauri::PhysicalPosition { x, y });
+    }
+}
+
 /// Open the standalone Settings window (same navigation as reference apps).
 #[tauri::command]
 fn open_settings(app: tauri::AppHandle) {
@@ -1474,7 +1511,7 @@ fn main() {
                         show_panel_positioned(app, None);
                     }
                     "settings" => show_window(app, "settings"),
-                    "widget" => toggle_window(app, "widget"),
+                    "widget" => toggle_widget(app),
                     "autostart" => {
                         use tauri_plugin_autostart::ManagerExt as _;
                         let m = app.autolaunch();

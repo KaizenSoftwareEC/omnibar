@@ -92,7 +92,7 @@ body {
 /* Barrita view (widget window): compact strip, distinct from the extended panel. */
 .widget-bar {
   display: flex; flex-direction: column; gap: 6px;
-  height: 100%; padding: 8px 12px; cursor: pointer; user-select: none;
+  height: 100%; padding: 8px 12px; cursor: grab; user-select: none;
   font-family: var(--font); color: var(--text); font-size: 12px;
   background: var(--surface);
   border: 1px solid var(--surface-edge); border-radius: var(--radius);
