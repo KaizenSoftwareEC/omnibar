@@ -36,7 +36,7 @@
         "height": 680,
         "minWidth": 480,
         "visible": false,
-        "resizable": false,
+        "resizable": true,
         "decorations": false,
         "shadow": false,
         "transparent": true

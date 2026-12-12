@@ -1041,6 +1041,7 @@ export default function App() {
         }
       />
 
+      <div className="app-scroll">
       {currentPage === "overview" ? (
         <Card className="overview">
           {configuredSnaps.map((s) => (
@@ -1090,6 +1091,7 @@ export default function App() {
       </div>
 
       <footer className="app-foot">{t("app.footer")}</footer>
+      </div>
     </main>
   );
 }
