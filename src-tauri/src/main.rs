@@ -8,10 +8,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use omnibar_core::auth::{
-    claude_authorize_url, claude_code_payload, claude_refresh_payload, codex_authorize_url,
-    codex_code_payload, codex_refresh_payload, kimi_device_authorization_payload,
-    kimi_device_token_payload, kimi_refresh_payload, parse_stored_secret, parse_token_response,
-    pkce_challenge, TokenSet,
+    antigravity_authorize_url, claude_authorize_url, claude_code_payload, claude_refresh_payload,
+    codex_authorize_url, codex_code_payload, codex_refresh_payload,
+    kimi_device_authorization_payload, kimi_device_token_payload, kimi_refresh_payload,
+    parse_stored_secret, parse_token_response, pkce_challenge, TokenSet, ANTIGRAVITY_CLIENT_ID,
+    ANTIGRAVITY_CLIENT_SECRET,
 };
 use omnibar_core::history::{parse_history_lines, prune_old, upsert_sample, UsageSample};
 use omnibar_core::providers::{
@@ -385,7 +386,51 @@ async fn fetch_live(
         ProviderId::Kimi => parse_kimi_usage(&body, now),
         ProviderId::Antigravity => parse_antigravity_quota(&body, None, now),
     };
-    parsed.map_err(|_| FetchError::Unavailable("detail.invalidResponse", None))
+    let mut snap = parsed.map_err(|_| FetchError::Unavailable("detail.invalidResponse", None))?;
+    if provider == ProviderId::Antigravity {
+        // Best-effort plan label from loadCodeAssist (quota already parsed).
+        if let Ok(plan) = fetch_antigravity_plan(client, token).await {
+            if !plan.is_empty() {
+                snap.plan = Some(plan);
+            }
+        }
+    }
+    Ok(snap)
+}
+
+/// Google AI plan/tier label via loadCodeAssist (best-effort, never fatal).
+async fn fetch_antigravity_plan(client: &reqwest::Client, token: &str) -> Result<String, String> {
+    let resp = client
+        .post("https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")
+        .bearer_auth(token)
+        .header("user-agent", "antigravity/cli/1.5.28")
+        .json(&serde_json::json!({ "metadata": { "ideType": "ANTIGRAVITY" } }))
+        .send()
+        .await
+        .map_err(|_| "network error".to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("loadCodeAssist HTTP {}", resp.status().as_u16()));
+    }
+    let body = resp.json::<Value>().await.map_err(|e| e.to_string())?;
+    for key in ["currentTier", "paidTier"] {
+        if let Some(tier) = body.get(key) {
+            if let Some(name) = tier
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return Ok(name.to_string());
+            }
+            if let Some(id) = tier
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return Ok(id.to_string());
+            }
+        }
+    }
+    Ok(String::new())
 }
 
 fn retry_after_secs(resp: &reqwest::Response) -> Option<u64> {
@@ -497,6 +542,41 @@ fn store_tokens(state: &AppState, provider: ProviderId, tokens: &TokenSet) -> Re
         .map_err(|e| e.to_string())
 }
 
+/// Antigravity OAuth client with env overrides (ANTIGRAVITY_OAUTH_CLIENT_ID/SECRET).
+fn antigravity_client_credentials() -> (String, String) {
+    let id = std::env::var("ANTIGRAVITY_OAUTH_CLIENT_ID")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| ANTIGRAVITY_CLIENT_ID.to_string());
+    let secret = std::env::var("ANTIGRAVITY_OAUTH_CLIENT_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| ANTIGRAVITY_CLIENT_SECRET.to_string());
+    (id, secret)
+}
+
+fn antigravity_refresh_payload_env(refresh_token: &str) -> Value {
+    let (id, secret) = antigravity_client_credentials();
+    serde_json::json!({
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": id,
+        "client_secret": secret,
+    })
+}
+
+fn antigravity_code_payload_env(code: &str, verifier: &str) -> Value {
+    let (id, secret) = antigravity_client_credentials();
+    serde_json::json!({
+        "grant_type": "authorization_code",
+        "code": code,
+        "client_id": id,
+        "client_secret": secret,
+        "redirect_uri": omnibar_core::auth::ANTIGRAVITY_REDIRECT_URI,
+        "code_verifier": verifier,
+    })
+}
+
 /// Exchange a refresh token for a fresh TokenSet (Claude/Kimi/Codex endpoints).
 /// Providers that do not return a new refresh token keep the previous one.
 async fn refresh_provider(provider: ProviderId, refresh_token: &str) -> Result<TokenSet, String> {
@@ -529,7 +609,15 @@ async fn refresh_provider(provider: ProviderId, refresh_token: &str) -> Result<T
             )
             .await?
         }
-        ProviderId::Antigravity => return Err("refresh not supported".into()),
+        ProviderId::Antigravity => {
+            post_form(
+                &client,
+                "https://oauth2.googleapis.com/token",
+                &form_pairs(&antigravity_refresh_payload_env(refresh_token)),
+                &[],
+            )
+            .await?
+        }
     };
     if !(200..300).contains(&status) {
         return Err(format!("token refresh HTTP {status}"));
@@ -869,28 +957,22 @@ async fn complete_claude_login(
     Ok(())
 }
 
-#[tauri::command]
-async fn start_codex_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+/// Shared loopback OAuth callback: binds 127.0.0.1:<port>, waits up to 5 min
+/// for the provider redirect, then exchanges the code for tokens.
+async fn begin_loopback_login(
+    state: &Arc<AppState>,
+    provider: ProviderId,
+    port: u16,
+    verifier: String,
+    expected_state: String,
+    url: String,
+) -> Result<String, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let verifier = random_from(PKCE_ALPHABET, 64);
-    let state_token = random_from(PKCE_ALPHABET, 32);
-    if let Ok(mut map) = state.pending_auth.lock() {
-        map.insert(
-            ProviderId::Codex,
-            PendingAuth {
-                verifier: Some(verifier.clone()),
-                state: Some(state_token.clone()),
-                device_code: None,
-                status: "pending".into(),
-            },
-        );
-    }
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:1455")
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
-        .map_err(|e| format!("cannot bind loopback port 1455: {e}"))?;
-    let url = codex_authorize_url(&state_token, &pkce_challenge(&verifier));
+        .map_err(|e| format!("cannot bind loopback port {port}: {e}"))?;
     open_url(&url);
-    let st = state.inner().clone();
+    let st = state.clone();
     tauri::async_runtime::spawn(async move {
         let accepted = tokio::time::timeout(Duration::from_secs(300), listener.accept()).await;
         let run = async {
@@ -908,7 +990,6 @@ async fn start_codex_login(state: tauri::State<'_, Arc<AppState>>) -> Result<Str
             );
             let _ = stream.write_all(response.as_bytes()).await;
             let _ = stream.flush().await;
-            // Extract code/state from the callback request target.
             let target = request.split_whitespace().nth(1).unwrap_or("");
             let query = target.split('?').nth(1).unwrap_or("");
             let mut code: Option<String> = None;
@@ -923,43 +1004,102 @@ async fn start_codex_login(state: tauri::State<'_, Arc<AppState>>) -> Result<Str
                 }
             }
             let code = code.ok_or_else(|| "no code in callback".to_string())?;
-            let pending = {
-                let map = st.pending_auth.lock().map_err(|e| e.to_string())?;
-                map.get(&ProviderId::Codex)
-                    .cloned()
-                    .ok_or_else(|| "no pending login".to_string())?
-            };
-            if let (Some(expected), Some(got)) = (pending.state.as_deref(), state_got.as_deref()) {
-                if expected != got {
+            if let Some(got) = state_got.as_deref() {
+                if got != expected_state {
                     return Err("state mismatch".to_string());
                 }
             }
-            let verifier = pending.verifier.ok_or_else(|| "no verifier".to_string())?;
             let client = auth_http_client();
-            let (status, body) = post_form(
-                &client,
-                "https://auth.openai.com/oauth/token",
-                &form_pairs(&codex_code_payload(&code, &verifier)),
-                &[],
-            )
-            .await?;
+            let (status, body) = match provider {
+                ProviderId::Antigravity => {
+                    post_form(
+                        &client,
+                        "https://oauth2.googleapis.com/token",
+                        &form_pairs(&antigravity_code_payload_env(&code, &verifier)),
+                        &[],
+                    )
+                    .await?
+                }
+                _ => {
+                    post_form(
+                        &client,
+                        "https://auth.openai.com/oauth/token",
+                        &form_pairs(&codex_code_payload(&code, &verifier)),
+                        &[],
+                    )
+                    .await?
+                }
+            };
             if !(200..300).contains(&status) {
-                return Err(format!("Codex token exchange HTTP {status}"));
+                return Err(format!("token exchange HTTP {status}"));
             }
             let tokens = parse_token_response(&body)?;
-            store_tokens(&st, ProviderId::Codex, &tokens)?;
+            store_tokens(&st, provider, &tokens)?;
             Ok::<(), String>(())
         };
         match run.await {
-            Ok(()) => set_pending_status(&st, ProviderId::Codex, "complete"),
+            Ok(()) => set_pending_status(&st, provider, "complete"),
             Err(reason) => set_pending_status(
                 &st,
-                ProviderId::Codex,
+                provider,
                 &format!("failed:{}", reason.chars().take(80).collect::<String>()),
             ),
         }
     });
     Ok(url)
+}
+
+#[tauri::command]
+async fn start_codex_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    let verifier = random_from(PKCE_ALPHABET, 64);
+    let state_token = random_from(PKCE_ALPHABET, 32);
+    if let Ok(mut map) = state.pending_auth.lock() {
+        map.insert(
+            ProviderId::Codex,
+            PendingAuth {
+                verifier: Some(verifier.clone()),
+                state: Some(state_token.clone()),
+                device_code: None,
+                status: "pending".into(),
+            },
+        );
+    }
+    let url = codex_authorize_url(&state_token, &pkce_challenge(&verifier));
+    begin_loopback_login(&state, ProviderId::Codex, 1455, verifier, state_token, url).await
+}
+
+/// Antigravity login: Google loopback flow on the official client's port.
+/// Uses the public installed-app OAuth client (env-overridable, see
+/// antigravity_client_credentials). No agy/Antigravity install required.
+#[tauri::command]
+async fn start_antigravity_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    let verifier = random_from(PKCE_ALPHABET, 64);
+    let state_token = random_from(PKCE_ALPHABET, 32);
+    if let Ok(mut map) = state.pending_auth.lock() {
+        map.insert(
+            ProviderId::Antigravity,
+            PendingAuth {
+                verifier: Some(verifier.clone()),
+                state: Some(state_token.clone()),
+                device_code: None,
+                status: "pending".into(),
+            },
+        );
+    }
+    let mut url = antigravity_authorize_url(&state_token, &pkce_challenge(&verifier));
+    let (client_id, _) = antigravity_client_credentials();
+    if client_id != ANTIGRAVITY_CLIENT_ID {
+        url = url.replacen(ANTIGRAVITY_CLIENT_ID, &client_id, 1);
+    }
+    begin_loopback_login(
+        &state,
+        ProviderId::Antigravity,
+        51121,
+        verifier,
+        state_token,
+        url,
+    )
+    .await
 }
 
 #[derive(Debug, Serialize)]
@@ -1260,6 +1400,7 @@ fn main() {
             start_claude_login,
             complete_claude_login,
             start_codex_login,
+            start_antigravity_login,
             start_kimi_login,
             poll_kimi_login,
             auth_login_status,

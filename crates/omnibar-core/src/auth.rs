@@ -18,6 +18,15 @@ pub const CLAUDE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 pub const KIMI_CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
 /// Codex CLI public OAuth client id.
 pub const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+/// Antigravity public installed-app OAuth client (the same client id/secret
+/// shipped in Google's Antigravity app and mirrored by open-source clients;
+/// installed-app secrets are not confidential per Google's OAuth model).
+/// Callers may override both via ANTIGRAVITY_OAUTH_CLIENT_ID/SECRET env vars.
+pub const ANTIGRAVITY_CLIENT_ID: &str =
+    "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
+pub const ANTIGRAVITY_CLIENT_SECRET: &str = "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";
+pub const ANTIGRAVITY_REDIRECT_URI: &str = "http://localhost:51121/oauth-callback";
+pub const ANTIGRAVITY_SCOPES: &str = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenSet {
@@ -181,6 +190,48 @@ pub fn codex_refresh_payload(refresh_token: &str) -> Value {
 }
 
 // ---------------------------------------------------------------------------
+// Antigravity (Google loopback flow — same client/redirect the official
+// Antigravity app uses; verified against opencode-antigravity-auth sources)
+// ---------------------------------------------------------------------------
+
+pub fn antigravity_authorize_url(state: &str, code_challenge: &str) -> String {
+    format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?{}",
+        query(&[
+            ("client_id", ANTIGRAVITY_CLIENT_ID),
+            ("response_type", "code"),
+            ("redirect_uri", ANTIGRAVITY_REDIRECT_URI),
+            ("scope", ANTIGRAVITY_SCOPES),
+            ("code_challenge", code_challenge),
+            ("code_challenge_method", "S256"),
+            ("state", state),
+            ("access_type", "offline"),
+            ("prompt", "consent"),
+        ])
+    )
+}
+
+pub fn antigravity_code_payload(code: &str, code_verifier: &str) -> Value {
+    json!({
+        "grant_type": "authorization_code",
+        "code": code,
+        "client_id": ANTIGRAVITY_CLIENT_ID,
+        "client_secret": ANTIGRAVITY_CLIENT_SECRET,
+        "redirect_uri": ANTIGRAVITY_REDIRECT_URI,
+        "code_verifier": code_verifier,
+    })
+}
+
+pub fn antigravity_refresh_payload(refresh_token: &str) -> Value {
+    json!({
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+        "client_id": ANTIGRAVITY_CLIENT_ID,
+        "client_secret": ANTIGRAVITY_CLIENT_SECRET,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Kimi device OAuth (verified payloads; the only fully CLI-free login)
 // ---------------------------------------------------------------------------
 
@@ -238,6 +289,23 @@ mod tests {
         let poll = kimi_device_token_payload("DC");
         assert_eq!(poll["device_code"], "DC");
         assert!(poll["grant_type"].as_str().unwrap().contains("device_code"));
+    }
+
+    #[test]
+    fn antigravity_authorize_url_carries_loopback_pkce() {
+        let u = antigravity_authorize_url("st", "CH");
+        assert!(u.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
+        assert!(u.contains(ANTIGRAVITY_CLIENT_ID));
+        assert!(u.contains("localhost%3A51121%2Foauth-callback"));
+        assert!(u.contains("cloud-platform"));
+        assert!(u.contains("access_type=offline"));
+        let code = antigravity_code_payload("CODE", "VER");
+        assert_eq!(code["grant_type"], "authorization_code");
+        assert_eq!(code["code_verifier"], "VER");
+        assert_eq!(code["redirect_uri"], ANTIGRAVITY_REDIRECT_URI);
+        let refresh = antigravity_refresh_payload("R1");
+        assert_eq!(refresh["grant_type"], "refresh_token");
+        assert_eq!(refresh["refresh_token"], "R1");
     }
 
     #[test]
