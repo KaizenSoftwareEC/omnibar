@@ -851,6 +851,35 @@ fn show_window(app: &tauri::AppHandle, label: &str) {
     }
 }
 
+/// Set the window's VISIBLE top-left at (visible_x, visible_y), compensating
+/// for the invisible shadow frame Windows includes in outer positions.
+fn set_visible_position(window: &tauri::WebviewWindow, visible_x: i32, visible_y: i32) {
+    let outer_pos = window
+        .outer_position()
+        .unwrap_or(tauri::PhysicalPosition { x: 0, y: 0 });
+    let inner_pos = window.inner_position().unwrap_or(outer_pos);
+    let shx = outer_pos.x - inner_pos.x;
+    let shy = outer_pos.y - inner_pos.y;
+    let _ = window.set_position(tauri::PhysicalPosition {
+        x: visible_x - shx,
+        y: visible_y - shy,
+    });
+}
+
+/// Visible (inner) size in physical pixels, falling back to outer size.
+fn visible_size(window: &tauri::WebviewWindow) -> (i32, i32) {
+    if let Ok(s) = window.inner_size() {
+        if s.width > 0 && s.height > 0 {
+            return (s.width as i32, s.height as i32);
+        }
+    }
+    let o = window.outer_size().unwrap_or(tauri::PhysicalSize {
+        width: 0,
+        height: 0,
+    });
+    (o.width as i32, o.height as i32)
+}
+
 /// Spawn position flush against the corner where the taskbar ends (where the
 /// tray lives), for any taskbar edge: bottom→bottom-right, top→top-right,
 /// left→bottom-left, right→bottom-right. The occupied edge is detected by
@@ -867,7 +896,7 @@ fn taskbar_corner_spawn(monitor: &tauri::Monitor, w: i32, h: i32) -> (i32, i32) 
     let top = wa.position.y - mp.y;
     let right = (mp.x + ms.width as i32) - x1;
     let bottom = (mp.y + ms.height as i32) - y1;
-    const M: i32 = 4; // flush against the taskbar edge
+    const M: i32 = 0; // flush against the taskbar edge
     if left > 0 && left >= top && left >= right && left >= bottom {
         (x0 + M, y1 - h - M)
     } else if top > 0 && top >= right && top >= bottom {
@@ -908,8 +937,8 @@ fn show_panel_positioned(
                 },
             )
         });
-    let pw = outer.width as i32;
-    let ph = outer.height as i32;
+    let (pw, ph) = visible_size(&window);
+    let _ = outer;
     let (mut x, mut y) = if let Some((pos, size)) = anchor {
         let ax = pos.x as i32 + (size.width as i32) / 2 - pw / 2;
         let mut ay = pos.y as i32 - ph - 8;
@@ -933,7 +962,7 @@ fn show_panel_positioned(
         area_pos.y,
         (area_pos.y + area_size.height as i32 - ph).max(area_pos.y),
     );
-    let _ = window.set_position(tauri::PhysicalPosition { x, y });
+    set_visible_position(&window, x, y);
     let _ = window.set_focus();
 }
 
@@ -950,18 +979,14 @@ fn toggle_widget(app: &tauri::AppHandle) {
         return;
     }
     let _ = window.show();
-    if let Ok(outer) = window.outer_size() {
-        let (x, y) = window
-            .current_monitor()
-            .ok()
-            .flatten()
-            .map(|m| taskbar_corner_spawn(&m, outer.width as i32, outer.height as i32))
-            .unwrap_or((
-                1920 - outer.width as i32 - 4,
-                1040 - outer.height as i32 - 4,
-            ));
-        let _ = window.set_position(tauri::PhysicalPosition { x, y });
-    }
+    let (vw, vh) = visible_size(&window);
+    let (x, y) = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| taskbar_corner_spawn(&m, vw, vh))
+        .unwrap_or((1920 - vw, 1040 - vh));
+    set_visible_position(&window, x, y);
 }
 
 /// Open the standalone Settings window (same navigation as reference apps).
