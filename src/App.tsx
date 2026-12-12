@@ -26,6 +26,7 @@ import { QuotaBar, fmtReset, windowLabel } from "./components/QuotaBar";
 import { UsageTrendChart } from "./components/UsageTrendChart";
 import { DailyUsageBars } from "./components/DailyUsageBars";
 import { ProviderIcon } from "./components/ProviderIcon";
+import { WindowTitleBar } from "./components/WindowControls";
 import "./themes.css";
 import "./app.css";
 
@@ -439,18 +440,6 @@ export default function App() {
     setSettingsOpen(true);
   }, []);
 
-  const closeSettingsWindow = useCallback(async () => {
-    if (isTauri) {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        await getCurrentWindow().close();
-        return;
-      } catch {
-        /* ignore */
-      }
-    }
-    setSettingsOpen(false);
-  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -588,7 +577,8 @@ export default function App() {
     }
   };
 
-  // Poll device-code (Kimi) and loopback (Codex) logins until they settle.
+  // Poll backend login status (Kimi device / Codex+Antigravity loopback).
+  // The flows themselves run in the backend; this only observes the outcome.
   useEffect(() => {
     if (!loginInfo || !isTauri || loginInfo.kind === "code") return;
     const provider = loginInfo.provider;
@@ -596,10 +586,7 @@ export default function App() {
     const id = window.setInterval(async () => {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        const status =
-          kind === "kimi"
-            ? await invoke<string>("poll_kimi_login")
-            : await invoke<string>("auth_login_status", { provider });
+        const status = await invoke<string>("auth_login_status", { provider });
         if (status === "complete") {
           window.clearInterval(id);
           setSaveMsg(t("settings.saved", { provider: PROVIDER_NAMES[provider] }));
@@ -607,7 +594,7 @@ export default function App() {
           void refresh();
         } else if (status.startsWith("failed")) {
           window.clearInterval(id);
-          setLoginMsg(t("auth.failed"));
+          setLoginMsg(`${t("auth.failed")} (${status})`);
           setLoginInfo(null);
         }
       } catch {
@@ -760,10 +747,7 @@ export default function App() {
     // Standalone Settings window (tray menu / gear button), like references.
     return (
       <main className="app">
-        <header className="app-head">
-          <h1>{t("settings.title")}</h1>
-          <Button onClick={() => void closeSettingsWindow()}>{t("settings.close")}</Button>
-        </header>
+        <WindowTitleBar title={t("settings.title")} />
         <SettingsContent {...settingsProps} />
       </main>
     );
@@ -773,9 +757,9 @@ export default function App() {
     // In-panel fallback when there is no separate Tauri settings window.
     return (
       <main className="app">
+        <WindowTitleBar title={t("settings.title")} />
         <header className="app-head">
           <Button onClick={() => setSettingsOpen(false)}>‹ {t("nav.back")}</Button>
-          <h1>{t("settings.title")}</h1>
         </header>
         <SettingsContent {...settingsProps} />
       </main>
@@ -808,12 +792,14 @@ export default function App() {
         dragStartXRef.current = null;
       }}
     >
-      <header className="app-head">
-        <h1>
-          {currentPage === "overview"
+      <WindowTitleBar
+        title={
+          currentPage === "overview"
             ? `${t("app.title")} · ${t("nav.overview")}`
-            : PROVIDER_NAMES[currentPage]}
-        </h1>
+            : PROVIDER_NAMES[currentPage]
+        }
+      />
+      <header className="app-head controls-row">
         <div className="controls">
           <span>{t("app.language")}</span>
           <Select

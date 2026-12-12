@@ -57,6 +57,11 @@
     "failed": "El inicio no funcionó. Puedes pegar tu clave de acceso en su lugar.",
     "desktopOnly": "El inicio de sesión solo funciona en la app de escritorio."
   },
+  "win": {
+    "minimize": "Minimizar",
+    "maximize": "Maximizar / restaurar",
+    "close": "Cerrar (ocultar: la app sigue en la bandeja)"
+  },
   "nav": {
     "overview": "Resumen",
     "settings": "Ajustes",
@@ -71,7 +76,6 @@
     "save": "Guardar",
     "remove": "Eliminar",
     "removed": "{{provider}} eliminado de tu computadora.",
-    "close": "Cerrar",
     "autostart": "Iniciar con Windows",
     "autostartOn": "Activado",
     "autostartOff": "Desactivado",

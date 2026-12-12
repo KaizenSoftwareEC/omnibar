@@ -851,6 +851,65 @@ fn show_window(app: &tauri::AppHandle, label: &str) {
     }
 }
 
+/// Show the panel positioned next to the tray icon (or bottom-right of the
+/// work area when there is no tray rect, e.g. single-instance callback).
+fn show_panel_positioned(
+    app: &tauri::AppHandle,
+    anchor: Option<(tauri::PhysicalPosition<f64>, tauri::PhysicalSize<u32>)>,
+) {
+    use tauri::Manager;
+    let Some(window) = app.get_webview_window("panel") else {
+        return;
+    };
+    let _ = window.show();
+    let _ = window.set_focus();
+    let Ok(outer) = window.outer_size() else {
+        return;
+    };
+    let (area_pos, area_size) = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let wa = m.work_area();
+            (wa.position, wa.size)
+        })
+        .unwrap_or_else(|| {
+            (
+                tauri::PhysicalPosition { x: 0, y: 0 },
+                tauri::PhysicalSize {
+                    width: 1920,
+                    height: 1040,
+                },
+            )
+        });
+    let pw = outer.width as i32;
+    let ph = outer.height as i32;
+    let (mut x, mut y) = if let Some((pos, size)) = anchor {
+        let ax = pos.x as i32 + (size.width as i32) / 2 - pw / 2;
+        let mut ay = pos.y as i32 - ph - 8;
+        if ay < area_pos.y {
+            ay = pos.y as i32 + size.height as i32 + 8;
+        }
+        (ax, ay)
+    } else {
+        (
+            area_pos.x + area_size.width as i32 - pw - 12,
+            area_pos.y + area_size.height as i32 - ph - 12,
+        )
+    };
+    x = x.clamp(
+        area_pos.x,
+        (area_pos.x + area_size.width as i32 - pw).max(area_pos.x),
+    );
+    y = y.clamp(
+        area_pos.y,
+        (area_pos.y + area_size.height as i32 - ph).max(area_pos.y),
+    );
+    let _ = window.set_position(tauri::PhysicalPosition { x, y });
+    let _ = window.set_focus();
+}
+
 /// Open the standalone Settings window (same navigation as reference apps).
 #[tauri::command]
 fn open_settings(app: tauri::AppHandle) {
@@ -906,6 +965,7 @@ fn start_claude_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, 
 
 #[tauri::command]
 async fn complete_claude_login(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
     code: String,
 ) -> Result<(), String> {
@@ -956,12 +1016,18 @@ async fn complete_claude_login(
     if let Ok(mut map) = state.pending_auth.lock() {
         map.remove(&ProviderId::Claude);
     }
+    {
+        use tauri::Emitter as _;
+        let snaps = compute_snapshots(&state).await;
+        let _ = app.emit("snapshots-updated", &snaps);
+    }
     Ok(())
 }
 
 /// Shared loopback OAuth callback: binds 127.0.0.1:<port>, waits up to 5 min
 /// for the provider redirect, then exchanges the code for tokens.
 async fn begin_loopback_login(
+    app: &tauri::AppHandle,
     state: &Arc<AppState>,
     provider: ProviderId,
     port: u16,
@@ -975,7 +1041,9 @@ async fn begin_loopback_login(
         .map_err(|e| format!("cannot bind loopback port {port}: {e}"))?;
     open_url(&url);
     let st = state.clone();
+    let app_c = app.clone();
     tauri::async_runtime::spawn(async move {
+        use tauri::Emitter as _;
         let accepted = tokio::time::timeout(Duration::from_secs(300), listener.accept()).await;
         let run = async {
             let (mut stream, _) = accepted
@@ -1040,7 +1108,11 @@ async fn begin_loopback_login(
             Ok::<(), String>(())
         };
         match run.await {
-            Ok(()) => set_pending_status(&st, provider, "complete"),
+            Ok(()) => {
+                set_pending_status(&st, provider, "complete");
+                let snaps = compute_snapshots(&st).await;
+                let _ = app_c.emit("snapshots-updated", &snaps);
+            }
             Err(reason) => set_pending_status(
                 &st,
                 provider,
@@ -1052,7 +1124,10 @@ async fn begin_loopback_login(
 }
 
 #[tauri::command]
-async fn start_codex_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+async fn start_codex_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<String, String> {
     let verifier = random_from(PKCE_ALPHABET, 64);
     let state_token = random_from(PKCE_ALPHABET, 32);
     if let Ok(mut map) = state.pending_auth.lock() {
@@ -1067,14 +1142,26 @@ async fn start_codex_login(state: tauri::State<'_, Arc<AppState>>) -> Result<Str
         );
     }
     let url = codex_authorize_url(&state_token, &pkce_challenge(&verifier));
-    begin_loopback_login(&state, ProviderId::Codex, 1455, verifier, state_token, url).await
+    begin_loopback_login(
+        &app,
+        &state,
+        ProviderId::Codex,
+        1455,
+        verifier,
+        state_token,
+        url,
+    )
+    .await
 }
 
 /// Antigravity login: Google loopback flow on the official client's port.
 /// Uses the public installed-app OAuth client (env-overridable, see
 /// antigravity_client_credentials). No agy/Antigravity install required.
 #[tauri::command]
-async fn start_antigravity_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+async fn start_antigravity_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<String, String> {
     let verifier = random_from(PKCE_ALPHABET, 64);
     let state_token = random_from(PKCE_ALPHABET, 32);
     if let Ok(mut map) = state.pending_auth.lock() {
@@ -1094,6 +1181,7 @@ async fn start_antigravity_login(state: tauri::State<'_, Arc<AppState>>) -> Resu
         url = url.replacen(ANTIGRAVITY_CLIENT_ID, &client_id, 1);
     }
     begin_loopback_login(
+        &app,
         &state,
         ProviderId::Antigravity,
         51121,
@@ -1153,7 +1241,10 @@ fn kimi_identity_headers() -> Vec<(&'static str, String)> {
 }
 
 #[tauri::command]
-async fn start_kimi_login(state: tauri::State<'_, Arc<AppState>>) -> Result<KimiStartInfo, String> {
+async fn start_kimi_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<KimiStartInfo, String> {
     let client = auth_http_client();
     let owned_headers = kimi_identity_headers();
     let headers: Vec<(&str, &str)> = owned_headers
@@ -1195,6 +1286,81 @@ async fn start_kimi_login(state: tauri::State<'_, Arc<AppState>>) -> Result<Kimi
             },
         );
     }
+    // Background polling (independent of any window staying open): survives
+    // the user closing Settings after approving in the browser.
+    {
+        let device_code = state
+            .pending_auth
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&ProviderId::Kimi).and_then(|p| p.device_code.clone()));
+        if let Some(device_code) = device_code {
+            let st = state.inner().clone();
+            let app_c = app.clone();
+            let mut interval_secs = resp.interval.filter(|v| *v > 0).unwrap_or(5);
+            tauri::async_runtime::spawn(async move {
+                use tauri::Emitter as _;
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(15 * 60);
+                loop {
+                    if tokio::time::Instant::now() >= deadline {
+                        set_pending_status(&st, ProviderId::Kimi, "failed:expired");
+                        break;
+                    }
+                    let owned_headers = kimi_identity_headers();
+                    let headers: Vec<(&str, &str)> = owned_headers
+                        .iter()
+                        .map(|(k, v)| (*k, v.as_str()))
+                        .collect();
+                    let client = auth_http_client();
+                    match post_form(
+                        &client,
+                        "https://auth.kimi.com/api/oauth/token",
+                        &form_pairs(&kimi_device_token_payload(&device_code)),
+                        &headers,
+                    )
+                    .await
+                    {
+                        Ok((status, body)) if (200..300).contains(&status) => {
+                            match parse_token_response(&body) {
+                                Ok(tokens) => {
+                                    let _ = store_tokens(&st, ProviderId::Kimi, &tokens);
+                                    set_pending_status(&st, ProviderId::Kimi, "complete");
+                                    let snaps = compute_snapshots(&st).await;
+                                    let _ = app_c.emit("snapshots-updated", &snaps);
+                                }
+                                Err(_) => set_pending_status(&st, ProviderId::Kimi, "failed:api"),
+                            }
+                            break;
+                        }
+                        Ok((_, body)) => {
+                            let error = body.get("error").and_then(|v| v.as_str()).unwrap_or("");
+                            match error {
+                                "authorization_pending" => {}
+                                "slow_down" => interval_secs += 5,
+                                "expired_token" => {
+                                    set_pending_status(&st, ProviderId::Kimi, "failed:expired");
+                                    break;
+                                }
+                                "access_denied" => {
+                                    set_pending_status(&st, ProviderId::Kimi, "failed:denied");
+                                    break;
+                                }
+                                _ => {
+                                    set_pending_status(&st, ProviderId::Kimi, "failed:api");
+                                    break;
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            set_pending_status(&st, ProviderId::Kimi, "failed:network");
+                            break;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(interval_secs)).await;
+                }
+            });
+        }
+    }
     if !url_to_open.is_empty() {
         open_url(&url_to_open);
     }
@@ -1202,48 +1368,6 @@ async fn start_kimi_login(state: tauri::State<'_, Arc<AppState>>) -> Result<Kimi
         user_code: resp.user_code,
         verification_url: url_to_open,
     })
-}
-
-#[tauri::command]
-async fn poll_kimi_login(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
-    let device_code = {
-        let map = state.pending_auth.lock().map_err(|e| e.to_string())?;
-        map.get(&ProviderId::Kimi)
-            .and_then(|p| p.device_code.clone())
-            .ok_or_else(|| "no pending Kimi login".to_string())?
-    };
-    let client = auth_http_client();
-    let owned_headers = kimi_identity_headers();
-    let headers: Vec<(&str, &str)> = owned_headers
-        .iter()
-        .map(|(k, v)| (*k, v.as_str()))
-        .collect();
-    let (status, body) = post_form(
-        &client,
-        "https://auth.kimi.com/api/oauth/token",
-        &form_pairs(&kimi_device_token_payload(&device_code)),
-        &headers,
-    )
-    .await?;
-    if (200..300).contains(&status) {
-        let tokens = parse_token_response(&body)?;
-        store_tokens(&state, ProviderId::Kimi, &tokens)?;
-        if let Ok(mut map) = state.pending_auth.lock() {
-            map.remove(&ProviderId::Kimi);
-        }
-        return Ok("complete".into());
-    }
-    let error = body.get("error").and_then(|v| v.as_str()).unwrap_or("");
-    let outcome = match error {
-        "authorization_pending" | "slow_down" => "pending".to_string(),
-        "expired_token" => "failed:expired".to_string(),
-        "access_denied" => "failed:denied".to_string(),
-        _ => "failed:api".to_string(),
-    };
-    if outcome.starts_with("failed") {
-        set_pending_status(&state, ProviderId::Kimi, &outcome);
-    }
-    Ok(outcome)
 }
 
 #[tauri::command]
@@ -1292,6 +1416,9 @@ fn main() {
     });
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_panel_positioned(app, None);
+        }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -1344,7 +1471,7 @@ fn main() {
                             let snaps = compute_snapshots(&st).await;
                             let _ = handle.emit("snapshots-updated", &snaps);
                         });
-                        toggle_window(app, "panel");
+                        show_panel_positioned(app, None);
                     }
                     "settings" => show_window(app, "settings"),
                     "widget" => toggle_window(app, "widget"),
@@ -1362,12 +1489,42 @@ fn main() {
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
+                        position,
+                        rect,
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
                     } = event
                     {
-                        toggle_window(tray.app_handle(), "panel");
+                        let app = tray.app_handle();
+                        let (visible, focused) = app
+                            .get_webview_window("panel")
+                            .map(|w| {
+                                (
+                                    w.is_visible().unwrap_or(false),
+                                    w.is_focused().unwrap_or(false),
+                                )
+                            })
+                            .unwrap_or((false, false));
+                        if visible && focused {
+                            use tauri::Manager as _;
+                            if let Some(w) = app.get_webview_window("panel") {
+                                let _ = w.hide();
+                            }
+                        } else {
+                            let scale = app
+                                .get_webview_window("panel")
+                                .and_then(|w| w.scale_factor().ok())
+                                .unwrap_or(1.0);
+                            let size = match rect.size {
+                                tauri::Size::Physical(s) => s,
+                                tauri::Size::Logical(s) => tauri::PhysicalSize {
+                                    width: (s.width * scale) as u32,
+                                    height: (s.height * scale) as u32,
+                                },
+                            };
+                            show_panel_positioned(app, Some((position, size)));
+                        }
                     }
                 })
                 .build(app)?;
@@ -1404,7 +1561,6 @@ fn main() {
             start_codex_login,
             start_antigravity_login,
             start_kimi_login,
-            poll_kimi_login,
             auth_login_status,
             cancel_login
         ])

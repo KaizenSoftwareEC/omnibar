@@ -39,7 +39,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-width: 150px;
+  min-width: 124px;
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--surface-edge);

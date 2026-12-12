@@ -57,6 +57,11 @@
     "failed": "Sign-in did not work. You can paste your access key instead.",
     "desktopOnly": "Sign-in only works in the desktop app."
   },
+  "win": {
+    "minimize": "Minimize",
+    "maximize": "Maximize / restore",
+    "close": "Close (hide — the app keeps running in the tray)"
+  },
   "nav": {
     "overview": "Overview",
     "settings": "Settings",
@@ -71,7 +76,6 @@
     "save": "Save",
     "remove": "Remove",
     "removed": "{{provider}} removed from your computer.",
-    "close": "Close",
     "autostart": "Start with Windows",
     "autostartOn": "Enabled",
     "autostartOff": "Disabled",
