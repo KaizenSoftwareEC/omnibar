@@ -89,6 +89,7 @@ pub(crate) struct PanelView {
     content_scroll: gpui::ScrollHandle,
     focus_handle: gpui::FocusHandle,
     pager_drag: Option<PagerDrag>,
+    page_anim: Option<PageAnim>,
 }
 
 /// In-flight horizontal pager drag: start point plus a smoothed
@@ -103,6 +104,28 @@ struct PagerDrag {
     /// cannot compound with the paging (drag from overview across a
     /// card would otherwise open that card AND page from it).
     start_detail: Option<(ProviderId, String)>,
+}
+
+/// Release settle animation: the strip slides from the release offset
+/// to its resting position (neighbor fully in when paging, current
+/// page back when cancelled), then commits `target_detail`.
+struct PageAnim {
+    from_offset: f32,
+    to_offset: f32,
+    started_at: std::time::Instant,
+    duration_ms: f32,
+    neighbor_after: bool,
+    neighbor_idx: Option<usize>,
+    target_detail: Option<(ProviderId, String)>,
+}
+
+impl PageAnim {
+    fn elapsed_ms(&self) -> f32 {
+        self.started_at.elapsed().as_secs_f32() * 1000.0
+    }
+    fn finished(&self) -> bool {
+        self.elapsed_ms() >= self.duration_ms
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -473,10 +496,77 @@ impl PanelView {
             return;
         };
         let delta = end_x - drag.start_x;
-        let step = swipe_page(delta, drag.velocity_px_per_ms);
-        if step != 0 {
-            self.page_from(&drag.start_detail, step, cx);
+        let panel = configured_panel_snapshots(&self.snapshots);
+        if panel.is_empty() {
+            return;
         }
+        let current = drag.start_detail.as_ref().and_then(|(p, a)| {
+            panel
+                .iter()
+                .position(|s| s.provider == *p && &s.account_id == a)
+        });
+        let step = swipe_page(delta, drag.velocity_px_per_ms);
+        if delta.abs() <= 2.0 {
+            // Sub-pixel release: no visible slide was in flight, so a
+            // paging flick (velocity only) applies instantly.
+            if step != 0 {
+                self.page_from(&drag.start_detail, step, cx);
+            }
+            return;
+        }
+        // Animate the strip from the release offset to rest instead of
+        // cutting straight to the target page.
+        let (from_offset, neighbor_after) = swipe_preview(delta, PANEL_PAGE_W_PX);
+        let peek_idx = page_after_step(panel.len(), current, if neighbor_after { 1 } else { -1 });
+        let (target_idx, to_offset) = if step != 0 {
+            (
+                page_after_step(panel.len(), current, step),
+                if neighbor_after {
+                    -PANEL_PAGE_W_PX
+                } else {
+                    0.0
+                },
+            )
+        } else {
+            (
+                current,
+                if neighbor_after {
+                    0.0
+                } else {
+                    -PANEL_PAGE_W_PX
+                },
+            )
+        };
+        let target_detail = target_idx.map(|i| (panel[i].provider, panel[i].account_id.clone()));
+        self.page_anim = Some(PageAnim {
+            from_offset,
+            to_offset,
+            started_at: std::time::Instant::now(),
+            duration_ms: anim_duration_ms(from_offset, to_offset),
+            neighbor_after,
+            neighbor_idx: peek_idx,
+            target_detail,
+        });
+        // Frame ticker: repaint until the animation commits in render.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
+            let alive = this
+                .update(cx, |view, cx| {
+                    if view.page_anim.is_some() {
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if !alive {
+                break;
+            }
+        })
+        .detach();
     }
 
     fn cycle_page(&mut self, cx: &mut Context<Self>, forward: bool) {
@@ -639,11 +729,34 @@ impl PanelView {
             .as_ref()
             .map(|d| d.last_x - d.start_x)
             .unwrap_or(0.0);
+        // Live preview source: an in-flight drag follows the pointer;
+        // after release the settle animation plays the same strip
+        // from the release offset to rest.
+        let preview: Option<(f32, bool, Option<&ProviderSnapshot>)> =
+            if drag_delta.abs() > 2.0 && !panel.is_empty() {
+                let (offset, neighbor_after) = swipe_preview(drag_delta, PANEL_PAGE_W_PX);
+                let step = if neighbor_after { 1 } else { -1 };
+                Some((
+                    offset,
+                    neighbor_after,
+                    page_after_step(panel.len(), current_idx, step).map(|i| &panel[i]),
+                ))
+            } else if let Some(anim) = &self.page_anim {
+                Some((
+                    anim_offset(
+                        anim.from_offset,
+                        anim.to_offset,
+                        anim.elapsed_ms(),
+                        anim.duration_ms,
+                    ),
+                    anim.neighbor_after,
+                    anim.neighbor_idx.and_then(|i| panel.get(i)),
+                ))
+            } else {
+                None
+            };
         let mut strip = div().flex_1().relative().overflow_hidden();
-        if drag_delta.abs() > 2.0 && !panel.is_empty() {
-            let (offset, neighbor_after) = swipe_preview(drag_delta, PANEL_PAGE_W_PX);
-            let step = if neighbor_after { 1 } else { -1 };
-            let neighbor_snap = page_after_step(panel.len(), current_idx, step).map(|i| &panel[i]);
+        if let Some((offset, neighbor_after, neighbor_snap)) = preview {
             let neighbor_body = self.page_body(neighbor_snap, panel, s, t, cx);
             let cur = make_container(cur_body, true);
             let neighbor = make_container(neighbor_body, false);
@@ -1111,6 +1224,23 @@ fn swipe_preview(delta_px: f32, page_w: f32) -> (f32, bool) {
     }
 }
 
+/// Cubic ease-out: fast start, soft landing.
+fn ease_out_cubic(p: f32) -> f32 {
+    let p = p.clamp(0.0, 1.0);
+    1.0 - (1.0 - p).powi(3)
+}
+
+/// Settle-animation duration for a release slide: proportional to the
+/// remaining distance, clamped so flicks still feel snappy.
+fn anim_duration_ms(from: f32, to: f32) -> f32 {
+    ((to - from).abs() / 2.2).clamp(90.0, 260.0)
+}
+
+/// Strip offset at `elapsed_ms` into a release animation.
+fn anim_offset(from: f32, to: f32, elapsed_ms: f32, duration_ms: f32) -> f32 {
+    from + (to - from) * ease_out_cubic(elapsed_ms / duration_ms)
+}
+
 /// One localized pace line for the detail pane (state, signed pace,
 /// lasts/runs-out suffix, weekday daily target).
 pub(crate) fn pace_line(
@@ -1221,6 +1351,17 @@ impl Render for PanelView {
                 .any(|s| self.detail == Some((s.provider, s.account_id.clone())))
         {
             self.detail = None;
+        }
+        // Commit a finished settle animation before rendering so the
+        // resting page is the animation's target, seamlessly.
+        let finished_target = self
+            .page_anim
+            .as_ref()
+            .filter(|a| a.finished())
+            .map(|a| a.target_detail.clone());
+        if let Some(target) = finished_target {
+            self.detail = target;
+            self.page_anim = None;
         }
         let detail_snap = self.detail.as_ref().and_then(|(pid, aid)| {
             panel
@@ -1479,6 +1620,7 @@ pub(crate) fn panel_entity(
         content_scroll: gpui::ScrollHandle::new(),
         focus_handle: cx.focus_handle(),
         pager_drag: None,
+        page_anim: None,
     });
     let focus_handle = view.read(cx).focus_handle.clone();
     window.focus(&focus_handle, cx);
@@ -1570,8 +1712,8 @@ mod tests {
 #[cfg(test)]
 mod pace_display_tests {
     use super::{
-        card_is_critical, next_cycle_index, pace_line, page_after_step, prev_cycle_index,
-        swipe_page,
+        anim_duration_ms, anim_offset, card_is_critical, ease_out_cubic, next_cycle_index,
+        pace_line, page_after_step, prev_cycle_index, swipe_page,
     };
     use crate::i18n::Locales;
     use core::alerts::AlertConfig;
@@ -1623,6 +1765,25 @@ mod pace_display_tests {
         assert_eq!(page_after_step(3, Some(0), -1), None);
         assert_eq!(page_after_step(3, Some(1), 0), Some(1));
         assert_eq!(page_after_step(0, None, 1), None);
+    }
+
+    #[test]
+    fn page_anim_easing_and_duration() {
+        assert_eq!(ease_out_cubic(0.0), 0.0);
+        assert_eq!(ease_out_cubic(1.0), 1.0);
+        assert_eq!(ease_out_cubic(-0.5), 0.0);
+        assert_eq!(ease_out_cubic(1.5), 1.0);
+        // Ease-out: past halfway already at p=0.5.
+        assert!((ease_out_cubic(0.5) - 0.875).abs() < 1e-6);
+        // Release at -30 heading to -320: midpoint in time sits at 87.5%.
+        assert!((anim_offset(-30.0, -320.0, 50.0, 100.0) - (-283.75)).abs() < 1e-4);
+        assert_eq!(anim_offset(-30.0, -320.0, 0.0, 100.0), -30.0);
+        assert_eq!(anim_offset(-30.0, -320.0, 100.0, 100.0), -320.0);
+        assert_eq!(anim_offset(-30.0, -320.0, 250.0, 100.0), -320.0);
+        // Duration grows with distance, clamped.
+        assert_eq!(anim_duration_ms(0.0, -22.0), 90.0);
+        assert!(anim_duration_ms(-30.0, -320.0) > 90.0);
+        assert_eq!(anim_duration_ms(0.0, -3200.0), 260.0);
     }
 
     #[test]
