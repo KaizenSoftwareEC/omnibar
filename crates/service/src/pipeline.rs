@@ -3,11 +3,10 @@
 
 use crate::http::{refresh_provider, retry_after_secs, store_tokens};
 use crate::state::{record_samples, AppState};
-use core::auth::parse_stored_secret;
 use core::providers::{
     parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
 };
-use core::{sort_snapshots, ProviderId, ProviderSnapshot, SecretStore, SnapshotStatus};
+use core::{sort_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -295,14 +294,9 @@ pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
     let mut out = Vec::with_capacity(4);
 
     for provider in ProviderId::all_ordered() {
-        let secret = state
-            .store
-            .get(provider, "default")
-            .ok()
-            .flatten()
-            .filter(|s| !s.trim().is_empty());
+        let secret = crate::state::load_stored_credential(state, provider);
 
-        let Some(secret) = secret else {
+        let Some(stored) = secret else {
             out.push(empty_snapshot(
                 provider,
                 SnapshotStatus::AuthRequired,
@@ -311,7 +305,6 @@ pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
             continue;
         };
 
-        let stored = parse_stored_secret(&secret);
         let snap = resolve_snapshot(state, &client, provider, &stored).await;
         out.push(snap);
     }

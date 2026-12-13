@@ -150,11 +150,69 @@ pub(crate) fn store_tokens(
                 Some(crate::pipeline::now_unix().saturating_add(ttl.min(i64::MAX as u64) as i64));
         }
     }
-    let secret = serde_json::to_string(&stamped).map_err(|e| e.to_string())?;
+    let (entry, refresh_entry) = token_storage_parts(&stamped);
     state
         .store
-        .set(provider, "default", &secret)
-        .map_err(|e| e.to_string())
+        .set(provider, "default", &entry)
+        .map_err(|e| e.to_string())?;
+    match &refresh_entry {
+        Some(refresh_json) => {
+            state
+                .store
+                .set(provider, "default:refresh", refresh_json)
+                .map_err(|e| e.to_string())?;
+        }
+        None => {
+            let _ = state.store.delete(provider, "default:refresh");
+        }
+    }
+    Ok(())
+}
+
+/// Serialized TokenSets longer than this are split across two vault
+/// entries: the Windows credential manager rejects password blobs around
+/// the 2560 UTF-16-unit platform limit (Kimi's token pair alone is ~1.3k
+/// chars), so each entry stays well under it.
+pub(crate) const SINGLE_ENTRY_MAX_CHARS: usize = 1000;
+
+/// Decide the vault layout for a token set: (default entry, optional
+/// refresh entry). Small sets keep the legacy single-JSON layout.
+pub(crate) fn token_storage_parts(tokens: &TokenSet) -> (String, Option<String>) {
+    let serialized = serde_json::to_string(tokens).unwrap_or_default();
+    if serialized.chars().count() <= SINGLE_ENTRY_MAX_CHARS {
+        (serialized, None)
+    } else {
+        let refresh_json = serde_json::json!({
+            "refresh_token": tokens.refresh_token,
+            "expires_at_unix": tokens.expires_at_unix,
+        })
+        .to_string();
+        (tokens.access_token.clone(), Some(refresh_json))
+    }
+}
+
+/// Parse a split-layout credential (raw access token in "default",
+/// {"refresh_token","expires_at_unix"} JSON in "default:refresh").
+/// Returns None when the default entry is a legacy combined JSON instead.
+pub(crate) fn parse_split_credential(
+    default_entry: &str,
+    refresh_entry: &str,
+) -> Option<core::auth::StoredCredential> {
+    if default_entry.trim_start().starts_with('{') {
+        return None;
+    }
+    let v: Value = serde_json::from_str(refresh_entry).ok()?;
+    let refresh = v
+        .get("refresh_token")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let expires = v.get("expires_at_unix").and_then(|x| x.as_i64());
+    Some(core::auth::StoredCredential {
+        access_token: default_entry.to_string(),
+        refresh_token: refresh,
+        expires_at_unix: expires,
+    })
 }
 
 /// Antigravity OAuth client with env overrides (ANTIGRAVITY_OAUTH_CLIENT_ID/SECRET).
@@ -265,4 +323,53 @@ pub(crate) async fn refresh_provider(
         tokens.refresh_token = Some(refresh_token.to_string());
     }
     Ok(tokens)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_split_credential, token_storage_parts};
+    use core::auth::TokenSet;
+
+    fn tokens(access_len: usize, refresh_len: usize) -> TokenSet {
+        TokenSet {
+            access_token: "a".repeat(access_len),
+            refresh_token: Some("r".repeat(refresh_len)),
+            expires_in_secs: Some(900),
+            expires_at_unix: Some(1_700_000_900),
+        }
+    }
+
+    #[test]
+    fn small_tokens_stay_single_entry() {
+        let t = tokens(40, 40);
+        let (entry, refresh) = token_storage_parts(&t);
+        assert!(entry.starts_with('{'));
+        assert!(refresh.is_none());
+        let cred = core::auth::parse_stored_secret(&entry);
+        assert_eq!(cred.access_token, t.access_token);
+        assert_eq!(cred.refresh_token, t.refresh_token);
+        assert_eq!(cred.expires_at_unix, Some(1_700_000_900));
+    }
+
+    #[test]
+    fn large_tokens_split_and_round_trip() {
+        // Kimi-sized pair (~1.3k chars combined) must split so each vault
+        // entry stays well under the Windows credential size limit.
+        let t = tokens(614, 617);
+        let (entry, refresh) = token_storage_parts(&t);
+        assert!(!entry.starts_with('{'));
+        assert_eq!(entry.len(), 614);
+        let refresh = refresh.expect("split refresh entry");
+        assert!(refresh.chars().count() < 1000, "refresh entry {refresh}");
+        let cred = parse_split_credential(&entry, &refresh).expect("split parse");
+        assert_eq!(cred.access_token, t.access_token);
+        assert_eq!(cred.refresh_token, t.refresh_token);
+        assert_eq!(cred.expires_at_unix, Some(1_700_000_900));
+    }
+
+    #[test]
+    fn split_parse_rejects_legacy_combined_entry() {
+        let combined = r#"{"access_token":"a","refresh_token":"r"}"#;
+        assert!(parse_split_credential(combined, "{}").is_none());
+    }
 }

@@ -524,6 +524,7 @@ impl SettingsView {
 
     fn remove_provider(&mut self, provider: ProviderId, cx: &mut Context<Self>) {
         let _ = self.state.store.delete(provider, "default");
+        let _ = self.state.store.delete(provider, "default:refresh");
         self.message = Some(self.locales.t_repl(
             &self.lang,
             "settings.removed",

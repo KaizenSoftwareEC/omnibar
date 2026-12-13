@@ -120,15 +120,31 @@ pub fn credential_expiries(state: &AppState) -> HashMap<ProviderId, Option<i64>>
     ProviderId::all_ordered()
         .into_iter()
         .map(|p| {
-            let exp = state
-                .store
-                .get(p, "default")
-                .ok()
-                .flatten()
-                .and_then(|s| core::auth::parse_stored_secret(&s).expires_at_unix);
+            let exp = load_stored_credential(state, p).and_then(|c| c.expires_at_unix);
             (p, exp)
         })
         .collect()
+}
+
+/// Load a provider's stored credential, transparently handling the
+/// split-entry layout used when the combined token JSON exceeds the
+/// Windows credential size limit (see `http::token_storage_parts`).
+pub fn load_stored_credential(
+    state: &AppState,
+    provider: ProviderId,
+) -> Option<core::auth::StoredCredential> {
+    let default_entry = state
+        .store
+        .get(provider, "default")
+        .ok()
+        .flatten()
+        .filter(|s| !s.trim().is_empty())?;
+    if let Ok(Some(refresh_entry)) = state.store.get(provider, "default:refresh") {
+        if let Some(split) = crate::http::parse_split_credential(&default_entry, &refresh_entry) {
+            return Some(split);
+        }
+    }
+    Some(core::auth::parse_stored_secret(&default_entry))
 }
 
 impl AppState {
