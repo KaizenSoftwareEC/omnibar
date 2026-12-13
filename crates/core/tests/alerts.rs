@@ -444,3 +444,43 @@ fn pace_alert_silent_when_exhausted() {
         .evaluate_pace(std::slice::from_ref(&exhausted))
         .is_empty());
 }
+
+#[test]
+fn pace_alert_without_reset_refires_when_projection_advances() {
+    // No resets_at: dedup key is the moving projection, so each advanced
+    // projection is a new alert (pinned current semantics).
+    let mut state = AlertState::default();
+    let a = pace_report(
+        core::pace::PaceState::Behind,
+        Some(NOW + 1200),
+        Some(false),
+        None,
+    );
+    assert_eq!(state.evaluate_pace(std::slice::from_ref(&a)).len(), 1);
+    let b = pace_report(
+        core::pace::PaceState::Behind,
+        Some(NOW + 600),
+        Some(false),
+        None,
+    );
+    assert_eq!(state.evaluate_pace(std::slice::from_ref(&b)).len(), 1);
+    // Same projection again: silent.
+    assert!(state.evaluate_pace(std::slice::from_ref(&b)).is_empty());
+}
+
+#[test]
+fn pace_alert_refires_after_window_absent_one_evaluation() {
+    // pace_warned retains only windows present in the latest call: a
+    // transient absence clears the dedup, so the same cycle refires on
+    // return (pinned current semantics, mirrors the windows retain).
+    let mut state = AlertState::default();
+    let a = pace_report(
+        core::pace::PaceState::Behind,
+        Some(NOW + 1200),
+        Some(false),
+        Some(NOW + 3600),
+    );
+    assert_eq!(state.evaluate_pace(std::slice::from_ref(&a)).len(), 1);
+    assert!(state.evaluate_pace(&[]).is_empty());
+    assert_eq!(state.evaluate_pace(std::slice::from_ref(&a)).len(), 1);
+}

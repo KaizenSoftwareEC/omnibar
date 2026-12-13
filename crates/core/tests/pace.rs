@@ -291,3 +291,73 @@ fn monthly_weekdays_across_month_boundary() {
         10.0
     ));
 }
+
+#[test]
+fn samples_from_other_windows_do_not_contaminate_slope() {
+    // Interleaved foreign samples (other window/provider, wild values) must
+    // not skew the target window's slope or projection.
+    let s = snap(window("5h", 50.0, Some(NOW + 3600), Some(18_000)));
+    let mut samples = vec![
+        sample("5h", 10.0, NOW - 14_400),
+        sample("5h", 30.0, NOW - 7_200),
+        sample("5h", 40.0, NOW - 3_600),
+    ];
+    let mut foreign = sample("7d", 99.0, NOW - 7_200);
+    foreign.provider = ProviderId::Kimi;
+    samples.push(foreign);
+    samples.push(sample("7d", 1.0, NOW - 1000));
+    let r = &compute_pace(&s, &samples, NOW)[0];
+    assert!(
+        approx(r.burn_rate_per_hour.unwrap(), 10.0),
+        "rate {:?}",
+        r.burn_rate_per_hour
+    );
+    assert_eq!(r.projected_exhaustion_unix, Some(NOW + 18_000));
+}
+
+#[test]
+fn weekday_partial_today_counts_and_past_reset_has_no_target() {
+    const MON: i64 = 1_704_067_200; // Mon 2024-01-01 00:00 UTC
+    let midday = MON + 18 * 3600; // Monday 18:00 — today counts as a full weekday
+    let s = ProviderSnapshot {
+        fetched_at_unix: midday,
+        ..snap(window(
+            "monthly",
+            50.0,
+            Some(midday + 6 * 86_400),
+            Some(2_592_000),
+        ))
+    };
+    // Days Mon..Sun (reset at next Mon 18:00): weekdays Mon-Fri = 5.
+    let r = &compute_pace(&s, &[], midday)[0];
+    assert!(
+        approx(r.daily_target_percent.unwrap(), 10.0),
+        "daily {:?}",
+        r.daily_target_percent
+    );
+
+    // Reset already past: no daily target.
+    let s = snap(window("monthly", 50.0, Some(MON - 3600), Some(2_592_000)));
+    let r = &compute_pace(&s, &[], MON)[0];
+    assert_eq!(r.daily_target_percent, None);
+}
+
+#[test]
+fn far_future_reset_daily_target_uses_capped_weekday_count() {
+    // weekday_count caps its scan at 400 days, so a reset 10 years out
+    // divides remaining by the weekdays in the first 400 days (~286),
+    // inflating the daily target vs a true 10-year spread. Pin the cap.
+    let s = snap(window(
+        "monthly",
+        0.0,
+        Some(NOW + 3650 * 86_400),
+        Some(2_592_000),
+    ));
+    let r = &compute_pace(&s, &[], NOW)[0];
+    let daily = r.daily_target_percent.expect("daily target");
+    assert!(
+        daily > 100.0 / 3650.0,
+        "cap should inflate daily target, got {daily}"
+    );
+    assert!(daily < 1.0, "sanity bound, got {daily}");
+}
