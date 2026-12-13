@@ -15,7 +15,7 @@ impl SettingsView {
                     .flex()
                     .gap_2()
                     .child({
-                        let mut b = Button::new("lang-en").label("English").small().compact();
+                        let mut b = Button::new("lang-en").label("English").compact();
                         b = if self.lang == "en" {
                             b.primary()
                         } else {
@@ -32,7 +32,7 @@ impl SettingsView {
                         }))
                     })
                     .child({
-                        let mut b = Button::new("lang-es").label("Español").small().compact();
+                        let mut b = Button::new("lang-es").label("Español").compact();
                         b = if self.lang == "es" {
                             b.primary()
                         } else {
@@ -117,7 +117,6 @@ impl SettingsView {
                     let mut b =
                         Button::new(SharedString::from(format!("refresh-interval-{value}")))
                             .label(label)
-                            .small()
                             .compact();
                     b = if active { b.primary() } else { b.secondary() };
                     row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
@@ -211,7 +210,6 @@ impl SettingsView {
                     .child(
                         Button::new("apply-threshold")
                             .label(self.t("settings.apply"))
-                            .small()
                             .compact()
                             .primary()
                             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -246,7 +244,6 @@ impl SettingsView {
                     .child(
                         Button::new("apply-session-threshold")
                             .label(self.t("settings.apply"))
-                            .small()
                             .compact()
                             .primary()
                             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -288,7 +285,6 @@ impl SettingsView {
                     .child(
                         Button::new("apply-weekly-threshold")
                             .label(self.t("settings.apply"))
-                            .small()
                             .compact()
                             .primary()
                             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -409,7 +405,6 @@ impl SettingsView {
                 value.clone().unwrap_or_else(|| "default".to_string())
             )))
             .label(label)
-            .small()
             .compact();
             b = if selected { b.primary() } else { b.secondary() };
             sound_row =
@@ -435,7 +430,6 @@ impl SettingsView {
                     .child(
                         Button::new("open-sounds-folder")
                             .label(self.t("settings.openSoundsFolder"))
-                            .small()
                             .compact()
                             .secondary()
                             .on_click(cx.listener(|_this, _event, _window, _cx| {
@@ -466,7 +460,6 @@ impl SettingsView {
                     let active = settings.reset_format == value;
                     let mut b = Button::new(SharedString::from(format!("reset-format-{value}")))
                         .label(self.t(key))
-                        .small()
                         .compact();
                     b = if active { b.primary() } else { b.secondary() };
                     row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
@@ -491,7 +484,6 @@ impl SettingsView {
                     let active = settings.overview_layout == value;
                     let mut b = Button::new(SharedString::from(format!("overview-layout-{value}")))
                         .label(self.t(key))
-                        .small()
                         .compact();
                     b = if active { b.primary() } else { b.secondary() };
                     row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
@@ -521,7 +513,6 @@ impl SettingsView {
                     let mut b =
                         Button::new(SharedString::from(format!("multi-account-layout-{value}")))
                             .label(self.t(key))
-                            .small()
                             .compact();
                     b = if active { b.primary() } else { b.secondary() };
                     row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
@@ -543,7 +534,6 @@ impl SettingsView {
                     let active = settings.overview_max_providers == value;
                     let mut b = Button::new(SharedString::from(format!("max-providers-{value}")))
                         .label(format!("{value}"))
-                        .small()
                         .compact();
                     b = if active { b.primary() } else { b.secondary() };
                     row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
@@ -700,7 +690,6 @@ impl SettingsView {
                                     } else {
                                         settings.hotkey_panel_combo.clone()
                                     })
-                                    .small()
                                     .compact()
                                     .secondary()
                                     .on_click(cx.listener(|this, _event, _window, cx| {
@@ -742,7 +731,6 @@ impl SettingsView {
                                     } else {
                                         settings.hotkey_cycle_combo.clone()
                                     })
-                                    .small()
                                     .compact()
                                     .secondary()
                                     .on_click(cx.listener(|this, _event, _window, cx| {
@@ -937,7 +925,6 @@ impl SettingsView {
                     .child(
                         Button::new("diagnostics-export")
                             .label(self.t("settings.exportDiagnostics"))
-                            .small()
                             .compact()
                             .secondary()
                             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -951,7 +938,6 @@ impl SettingsView {
                     .child(
                         Button::new("open-logs-folder")
                             .label(self.t("settings.openLogsFolder"))
-                            .small()
                             .compact()
                             .secondary()
                             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -965,7 +951,6 @@ impl SettingsView {
                     .child(
                         Button::new("prefs-export")
                             .label(self.t("settings.exportPrefs"))
-                            .small()
                             .compact()
                             .secondary()
                             .on_click(cx.listener(|this, _event, _window, cx| {
@@ -979,7 +964,6 @@ impl SettingsView {
                     .child(
                         Button::new("prefs-import")
                             .label(self.t("settings.importPrefs"))
-                            .small()
                             .compact()
                             .primary()
                             .on_click(cx.listener(|this, _event, _window, cx| {

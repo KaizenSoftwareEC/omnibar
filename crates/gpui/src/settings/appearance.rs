@@ -294,7 +294,6 @@ impl SettingsView {
                     .child(
                         Button::new(minus_id)
                             .label("−")
-                            .small()
                             .compact()
                             .secondary()
                             .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -305,7 +304,6 @@ impl SettingsView {
                     .child(
                         Button::new(plus_id)
                             .label("+")
-                            .small()
                             .compact()
                             .secondary()
                             .on_click(cx.listener(move |this, _event, _window, cx| {

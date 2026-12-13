@@ -156,7 +156,6 @@ impl SettingsView {
                     provider.vault_id()
                 )))
                 .label(self.t(label_key))
-                .small()
                 .compact();
                 b = if active { b.primary() } else { b.secondary() };
                 mode_row =
@@ -197,7 +196,6 @@ impl SettingsView {
                             provider.vault_id()
                         )))
                         .label(self.t("settings.apply"))
-                        .small()
                         .compact()
                         .primary()
                         .on_click(cx.listener(
@@ -256,7 +254,6 @@ impl SettingsView {
                                             provider.vault_id()
                                         )))
                                         .label(self.t("settings.save"))
-                                        .small()
                                         .compact()
                                         .primary()
                                         .on_click(
@@ -286,7 +283,6 @@ impl SettingsView {
                                             provider.vault_id()
                                         )))
                                         .label(self.t("auth.cancel"))
-                                        .small()
                                         .compact()
                                         .secondary()
                                         .on_click(
@@ -391,7 +387,6 @@ impl SettingsView {
                                     provider.vault_id()
                                 )))
                                 .label(self.t("settings.rename"))
-                                .small()
                                 .compact()
                                 .secondary()
                                 .on_click(cx.listener(
@@ -414,7 +409,6 @@ impl SettingsView {
                                         provider.vault_id()
                                     )))
                                     .label(self.t("settings.addAccount"))
-                                    .small()
                                     .compact()
                                     .secondary()
                                     .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -439,7 +433,6 @@ impl SettingsView {
                                             provider.vault_id()
                                         )))
                                         .label(self.t("settings.confirmRemove"))
-                                        .small()
                                         .compact()
                                         .primary()
                                         .on_click(
@@ -454,7 +447,6 @@ impl SettingsView {
                                             provider.vault_id()
                                         )))
                                         .label(self.t("auth.cancel"))
-                                        .small()
                                         .compact()
                                         .secondary()
                                         .on_click(
@@ -471,7 +463,6 @@ impl SettingsView {
                                         provider.vault_id()
                                     )))
                                     .label(self.t("settings.remove"))
-                                    .small()
                                     .compact()
                                     .secondary()
                                     .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -485,22 +476,8 @@ impl SettingsView {
             );
         }
 
-        pane = pane.child(
-            Button::new("toggle-add")
-                .label(self.t(if self.adding {
-                    "settings.hideUnconfigured"
-                } else {
-                    "settings.addProvider"
-                }))
-                .small()
-                .compact()
-                .secondary()
-                .on_click(cx.listener(|this, _event, _window, cx| {
-                    this.adding = !this.adding;
-                    cx.notify();
-                })),
-        );
-
+        // The "Agregar" toggle lives in the title row (render), next
+        // to the section reset button.
         if self.adding {
             let mut picker = div()
                 .flex()
@@ -513,7 +490,6 @@ impl SettingsView {
                 let mut pick_btn =
                     Button::new(SharedString::from(format!("pick-{}", provider.vault_id())))
                         .accessibility_label(provider.display_name().to_string())
-                        .small()
                         .compact()
                         .child(crate::panel::provider_icon(provider))
                         .child(div().child(provider.display_name().to_string()));
@@ -583,7 +559,6 @@ impl SettingsView {
                         .child(
                             Button::new("save-secret")
                                 .label(self.t("settings.save"))
-                                .small()
                                 .compact()
                                 .primary()
                                 .on_click(cx.listener(move |this, _event, window, cx| {
@@ -595,7 +570,6 @@ impl SettingsView {
                     div().flex().gap_2().child(
                         Button::new("provider-login")
                             .label(self.t("auth.login"))
-                            .small()
                             .compact()
                             .secondary()
                             .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -624,7 +598,6 @@ impl SettingsView {
                             .child(
                                 Button::new("claude-complete")
                                     .label(self.t("auth.complete"))
-                                    .small()
                                     .compact()
                                     .primary()
                                     .on_click(cx.listener(|this, _event, _window, cx| {
@@ -681,7 +654,6 @@ impl SettingsView {
                             .child(
                                 Button::new("login-cancel")
                                     .label(self.t("auth.cancel"))
-                                    .small()
                                     .compact()
                                     .secondary()
                                     .on_click(cx.listener(move |this, _event, _window, cx| {

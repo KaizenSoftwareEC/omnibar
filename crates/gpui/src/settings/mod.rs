@@ -22,7 +22,6 @@ use gpui_component::searchable_list::SearchableVec;
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::IndexPath;
-use gpui_component::Sizable;
 use service::{
     account_slot_available, auth_login_status, cancel_login, complete_claude_login,
     compute_snapshots, current_settings, import_settings, list_fonts, settings_update,
@@ -1284,6 +1283,67 @@ impl Render for SettingsView {
             self.content_scroll
                 .set_offset(gpui::point(px(0.0), px(0.0)));
         }
+        // Title-row actions: "Agregar" (accounts page only) expands the
+        // add-account form; "Restablecer" resets this subcategory
+        // (confirm replaces it inline in the same row).
+        let mut title_actions = div().flex().items_center().gap_2();
+        if self.page == Page::ProvidersAccounts {
+            title_actions = title_actions.child(
+                Button::new("toggle-add")
+                    .label(self.t(if self.adding {
+                        "settings.hideUnconfigured"
+                    } else {
+                        "settings.add"
+                    }))
+                    .compact()
+                    .secondary()
+                    .on_click(cx.listener(|this, _event, _window, cx| {
+                        this.adding = !this.adding;
+                        cx.notify();
+                    })),
+            );
+        }
+        if self.confirming_reset == Some(self.page) {
+            title_actions = title_actions
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.critical))
+                        .child(self.t("settings.resetConfirm")),
+                )
+                .child(
+                    Button::new("reset-page-confirm")
+                        .label(self.t("settings.resetAction"))
+                        .compact()
+                        .primary()
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            let page = this.page;
+                            this.confirming_reset = None;
+                            this.reset_current_page(page, cx);
+                        })),
+                )
+                .child(
+                    Button::new("reset-page-cancel")
+                        .label(self.t("auth.cancel"))
+                        .compact()
+                        .secondary()
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            this.confirming_reset = None;
+                            cx.notify();
+                        })),
+                );
+        } else {
+            title_actions = title_actions.child(
+                Button::new("reset-page")
+                    .label(self.t("settings.resetAction"))
+                    .compact()
+                    .secondary()
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.confirming_reset = Some(this.page);
+                        cx.notify();
+                    })),
+            );
+        }
         let mut content = div()
             .id(SharedString::from("settings-content"))
             .overflow_y_scroll()
@@ -1293,7 +1353,15 @@ impl Render for SettingsView {
             .flex_col()
             .gap_3()
             .p_4()
-            .child(div().text_lg().child(self.t(title_key)));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(div().text_lg().child(self.t(title_key)))
+                    .child(title_actions),
+            );
         content = content.child(
             div()
                 .text_sm()
@@ -1313,56 +1381,6 @@ impl Render for SettingsView {
             Page::WidgetStyle => self.general_widget_style_pane(cx),
             Page::WidgetFunction => self.general_widget_function_pane(cx),
         });
-        let reset_row = if self.confirming_reset == Some(self.page) {
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap_2()
-                .pt_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(t.critical))
-                        .child(self.t("settings.resetConfirm")),
-                )
-                .child(
-                    Button::new("reset-page-confirm")
-                        .label(self.t("settings.resetAction"))
-                        .small()
-                        .compact()
-                        .primary()
-                        .on_click(cx.listener(|this, _e, _w, cx| {
-                            let page = this.page;
-                            this.confirming_reset = None;
-                            this.reset_current_page(page, cx);
-                        })),
-                )
-                .child(
-                    Button::new("reset-page-cancel")
-                        .label(self.t("auth.cancel"))
-                        .small()
-                        .compact()
-                        .secondary()
-                        .on_click(cx.listener(|this, _e, _w, cx| {
-                            this.confirming_reset = None;
-                            cx.notify();
-                        })),
-                )
-        } else {
-            div().flex().justify_end().pt_2().child(
-                Button::new("reset-page")
-                    .label(self.t("settings.resetPage"))
-                    .small()
-                    .compact()
-                    .secondary()
-                    .on_click(cx.listener(|this, _e, _w, cx| {
-                        this.confirming_reset = Some(this.page);
-                        cx.notify();
-                    })),
-            )
-        };
-        content = content.child(reset_row);
         if let Some(message) = &self.message {
             content = content.child(
                 div()
