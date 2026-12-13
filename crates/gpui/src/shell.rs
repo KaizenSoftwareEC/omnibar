@@ -33,10 +33,6 @@ pub(crate) struct Shell {
     pub(crate) panel: Mutex<Option<AnyWindowHandle>>,
     pub(crate) widget: Mutex<Option<AnyWindowHandle>>,
     pub(crate) settings: Mutex<Option<AnyWindowHandle>>,
-    /// Widget window size last created with, so fetch_and_publish can
-    /// recreate the widget when the exact-fit size changes (GPUI's
-    /// live resize does not resize the painted surface on Windows).
-    widget_size: Mutex<Option<(f32, f32)>>,
     panel_opening: Mutex<bool>,
     widget_opening: Mutex<bool>,
     settings_opening: Mutex<bool>,
@@ -54,7 +50,6 @@ impl Shell {
             panel: Mutex::new(None),
             widget: Mutex::new(None),
             settings: Mutex::new(None),
-            widget_size: Mutex::new(None),
             panel_opening: Mutex::new(false),
             widget_opening: Mutex::new(false),
             settings_opening: Mutex::new(false),
@@ -564,38 +559,32 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
     if let Ok(mut opening) = shell.widget_opening.lock() {
         *opening = true;
     }
-    // Exact-fit size: width from the displayed segment count, height
-    // from the tallest window stack — no empty space around the bars.
-    let last_snaps = shell
+    // Height grows with the tallest window stack (Antigravity shows up
+    // to 4 bars per account); 48px is the single-bar baseline (icons +
+    // bars only, no text row).
+    let max_windows = shell
         .last_snapshots
         .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default();
-    let configured_now = core::configured_panel_snapshots(&last_snaps);
-    let max_windows = configured_now
-        .iter()
-        .map(|s| s.windows.len())
-        .max()
+        .map(|g| {
+            core::configured_panel_snapshots(&g)
+                .iter()
+                .map(|s| s.windows.len())
+                .max()
+                .unwrap_or(1)
+        })
         .unwrap_or(1);
-    let (width, height) = crate::widget::widget_size(
-        configured_now.len(),
-        max_windows,
-        current_settings(&shell.service).font_size,
-    );
-    if let Ok(mut slot) = shell.widget_size.lock() {
-        *slot = Some((width, height));
-    }
+    let height = 48.0 + ((max_windows.saturating_sub(1) as f32) * 8.0).min(24.0);
     let bounds = match current_settings(&shell.service).widget_position {
         Some((x, y)) => WindowBounds::Windowed(Bounds {
             origin: point(px(x as f32), px(y as f32)),
-            size: size(px(width), px(height)),
+            size: size(px(288.0), px(height)),
         }),
-        None => match spawn_position(None, width.round() as i32, height.round() as i32) {
+        None => match spawn_position(None, 288, height.round() as i32) {
             Some((x, y)) => WindowBounds::Windowed(Bounds {
                 origin: point(px(x as f32), px(y as f32)),
-                size: size(px(width), px(height)),
+                size: size(px(288.0), px(height)),
             }),
-            None => WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx)),
+            None => WindowBounds::Windowed(Bounds::centered(None, size(px(288.0), px(height)), cx)),
         },
     };
     let shell_c = shell.clone();
@@ -813,48 +802,6 @@ pub(crate) async fn fetch_and_publish(cx: &mut AsyncApp, shell: &Arc<Shell>) {
     let lang = current_settings(&shell.service).language;
     if let Ok(mut slot) = shell.last_snapshots.lock() {
         *slot = snaps.clone();
-    }
-    // Keep the widget window exact-fit: when the configured segment
-    // count or tallest window stack changes the desired size, recreate
-    // the widget at the new size (live window resize does not resize
-    // the painted GPUI surface on Windows).
-    {
-        let configured_now = core::configured_panel_snapshots(&snaps);
-        let desired = crate::widget::widget_size(
-            configured_now.len(),
-            configured_now
-                .iter()
-                .map(|x| x.windows.len())
-                .max()
-                .unwrap_or(1),
-            current_settings(&shell.service).font_size,
-        );
-        let widget_open = shell.widget.lock().map(|g| g.is_some()).unwrap_or(false);
-        let size_changed = shell
-            .widget_size
-            .lock()
-            .map(|g| {
-                g.map_or(false, |(w, h)| {
-                    (w - desired.0).abs() > 1.0 || (h - desired.1).abs() > 1.0
-                })
-            })
-            .unwrap_or(false);
-        if widget_open && size_changed {
-            let shell_c = shell.clone();
-            cx.update(|cx| {
-                if let Some(any) = shell_c.widget.lock().ok().and_then(|g| *g) {
-                    if let Some(handle) = root_handle(any) {
-                        let _ = handle.update(cx, |_root, window, _cx| {
-                            window.remove_window();
-                        });
-                    }
-                    if let Ok(mut slot) = shell_c.widget.lock() {
-                        *slot = None;
-                    }
-                }
-                open_widget(cx, &shell_c);
-            });
-        }
     }
     // Alert transitions (threshold/exhausted/restored/reset-soon/credential)
     // evaluate against the freshly stored snapshots, before tray refresh
