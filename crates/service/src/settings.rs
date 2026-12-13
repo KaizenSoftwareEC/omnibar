@@ -629,3 +629,141 @@ mod tests {
         assert!(!updated.refresh_on_panel_open);
     }
 }
+
+/// Probes contributed by the independent §5 verification pass: snap bounds
+/// around every discrete choice, adaptive/low-power corners, legacy JSON
+/// round-trip, and patch-path snapping (S1, S3, S4, S5).
+#[cfg(test)]
+mod refresh_verify_probe {
+    use super::*;
+
+    fn with_interval(v: u64) -> AppSettings {
+        let mut s = AppSettings::default();
+        s.refresh_interval_minutes = v;
+        s.normalized()
+    }
+
+    #[test]
+    fn probe_snap() {
+        assert_eq!(REFRESH_INTERVAL_CHOICES, [0, 1, 2, 5, 15, 30]);
+        for (i, e) in [
+            (0, 0),
+            (1, 1),
+            (2, 2),
+            (5, 5),
+            (15, 15),
+            (30, 30),
+            (3, 2),
+            (4, 5),
+            (6, 5),
+            (7, 5),
+            (8, 5),
+            (10, 5),
+            (11, 15),
+            (22, 15),
+            (23, 30),
+            (90, 30),
+            (1440, 30),
+            (u64::MAX, 30),
+        ] {
+            assert_eq!(with_interval(i).refresh_interval_minutes, e, "snap {i}");
+        }
+        assert_eq!(
+            AppSettings::default().normalized().refresh_interval_minutes,
+            5
+        );
+    }
+
+    #[test]
+    fn probe_precedence() {
+        let base = AppSettings::default();
+        assert_eq!(base.effective_refresh_minutes(false), 5);
+        assert_eq!(base.effective_refresh_minutes(true), 5);
+        let mut s = AppSettings::default();
+        s.refresh_adaptive_enabled = true;
+        assert_eq!(s.effective_refresh_minutes(true), 1);
+        assert_eq!(s.effective_refresh_minutes(false), 5);
+        s.refresh_interval_minutes = 30;
+        assert_eq!(s.effective_refresh_minutes(true), 1);
+        assert_eq!(s.effective_refresh_minutes(false), 30);
+        let mut lp = AppSettings::default();
+        lp.low_power_enabled = true;
+        lp.refresh_interval_minutes = 30;
+        assert_eq!(lp.effective_refresh_minutes(true), 30);
+        assert_eq!(lp.effective_refresh_minutes(false), 30);
+        lp.refresh_interval_minutes = 1;
+        assert_eq!(lp.effective_refresh_minutes(false), 30);
+        let mut m = AppSettings::default();
+        m.refresh_interval_minutes = 0;
+        m.low_power_enabled = true;
+        m.refresh_adaptive_enabled = true;
+        assert_eq!(m.effective_refresh_minutes(true), 0);
+        assert_eq!(m.effective_refresh_minutes(false), 0);
+        let mut b = AppSettings::default();
+        b.low_power_enabled = true;
+        b.refresh_adaptive_enabled = true;
+        assert_eq!(b.effective_refresh_minutes(true), 30);
+    }
+
+    #[test]
+    fn probe_legacy_and_patch() {
+        let s: AppSettings = serde_json::from_str::<AppSettings>(r#"{"language":"es"}"#)
+            .expect("legacy")
+            .normalized();
+        assert!(!s.low_power_enabled);
+        assert!(!s.refresh_adaptive_enabled);
+        assert!(s.refresh_on_panel_open);
+        assert_eq!(s.refresh_interval_minutes, 5);
+        let json = serde_json::to_string(&s).unwrap();
+        let s2: AppSettings = serde_json::from_str::<AppSettings>(&json)
+            .unwrap()
+            .normalized();
+        assert_eq!(s2.low_power_enabled, s.low_power_enabled);
+        assert_eq!(s2.refresh_on_panel_open, s.refresh_on_panel_open);
+        assert_eq!(s2.refresh_interval_minutes, 5);
+        let state = AppState::new();
+        let upd = settings_update(
+            &state,
+            SettingsPatch {
+                refresh_interval_minutes: Some(7),
+                low_power_enabled: Some(true),
+                refresh_on_panel_open: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(upd.refresh_interval_minutes, 5);
+        assert!(upd.low_power_enabled);
+        assert!(!upd.refresh_on_panel_open);
+        assert!(!upd.refresh_adaptive_enabled);
+        let upd2 = settings_update(
+            &state,
+            SettingsPatch {
+                refresh_interval_minutes: Some(1440),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(upd2.refresh_interval_minutes, 30);
+        let upd3 = settings_update(
+            &state,
+            SettingsPatch {
+                refresh_interval_minutes: Some(0),
+                low_power_enabled: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(upd3.refresh_interval_minutes, 0);
+        assert_eq!(upd3.effective_refresh_minutes(true), 0);
+        let upd4 = settings_update(
+            &state,
+            SettingsPatch {
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(upd4.refresh_interval_minutes, 0);
+        assert!(upd4.low_power_enabled);
+    }
+}
