@@ -966,7 +966,7 @@ impl SettingsView {
                             .label(self.t("settings.importPrefs"))
                             .compact()
                             .primary()
-                            .on_click(cx.listener(|this, _event, _window, cx| {
+                            .on_click(cx.listener(|this, _event, window, cx| {
                                 match read_preferences_import(&this.state) {
                                     Ok(imported) => {
                                         // Patch from the normalized saved value so
@@ -975,6 +975,7 @@ impl SettingsView {
                                             import_settings(&this.state, imported.clone())
                                         {
                                             this.apply(patch_from_imported(&saved), cx);
+                                            this.sync_control_states(window, cx);
                                         } else {
                                             this.message = Some(this.t("settings.configFailed"));
                                             cx.notify();

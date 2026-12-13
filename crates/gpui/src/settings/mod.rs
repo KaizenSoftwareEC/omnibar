@@ -687,6 +687,77 @@ impl SettingsView {
         Self::spawn_refresh(self.state.clone(), cx);
     }
 
+    /// Re-sync entity-backed controls (opacity sliders, threshold
+    /// inputs, font selects) from stored settings. Needed after
+    /// wholesale patches (section reset, preferences import): those
+    /// controls keep their own state and do not re-derive it on
+    /// render, so without this they would keep showing — and would
+    /// re-apply on release — the pre-reset values.
+    fn sync_control_states(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let s = current_settings(&self.state);
+        let sliders = [
+            (&self.widget_bg_slider, s.widget_bg_opacity),
+            (&self.widget_border_slider, s.widget_border_opacity),
+            (&self.widget_icons_slider, s.widget_icons_opacity),
+            (&self.widget_bars_slider, s.widget_bars_opacity),
+        ];
+        for (state, v) in sliders {
+            state.update(cx, |st, cx| st.set_value(v as f32, window, cx));
+        }
+        let mut set_input = |state: &gpui::Entity<gpui_component::input::InputState>,
+                             v: String,
+                             cx: &mut Context<Self>| {
+            state.update(cx, |st, cx| st.set_value(v, window, cx));
+        };
+        set_input(&self.threshold, s.alert_threshold_percent.to_string(), cx);
+        set_input(
+            &self.session_threshold,
+            s.alert_session_threshold_percent
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            cx,
+        );
+        set_input(
+            &self.weekly_threshold,
+            s.alert_weekly_threshold_percent
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            cx,
+        );
+        for (provider, state) in &self.provider_threshold_inputs {
+            let value = s
+                .provider_thresholds
+                .get(provider.vault_id())
+                .and_then(|setting| setting.custom_percent)
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            set_input(state, value, cx);
+        }
+        let weight_label = match s.font_weight {
+            300 => "Light 300",
+            500 => "Medium 500",
+            600 => "Semibold 600",
+            700 => "Bold 700",
+            800 => "Extrabold 800",
+            _ => "Regular 400",
+        };
+        self.weight_select.update(cx, |sel, cx| {
+            sel.set_selected_value(&weight_label.to_string(), window, cx)
+        });
+        let style_label = if s.font_style == "italic" {
+            "Italic"
+        } else {
+            "Normal"
+        };
+        self.style_select.update(cx, |sel, cx| {
+            sel.set_selected_value(&style_label.to_string(), window, cx)
+        });
+        if !self.fonts.is_empty() {
+            self.sync_font_selects(window, cx);
+        }
+        cx.notify();
+    }
+
     fn start_login(&mut self, provider: ProviderId, cx: &mut Context<Self>) {
         let state = self.state.clone();
         let account = self.form_account();
@@ -1014,12 +1085,13 @@ impl SettingsView {
 
     /// Restore one sub-page's settings to defaults (with inline
     /// confirmation handled by the render reset row).
-    fn reset_current_page(&mut self, page: Page, cx: &mut Context<Self>) {
+    fn reset_current_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let d = AppSettings::default();
         let patch = match page {
             Page::ProvidersAccounts => SettingsPatch {
                 provider_accounts: Some(d.provider_accounts),
                 provider_thresholds: Some(d.provider_thresholds),
+                kimi_international: Some(d.kimi_international),
                 ..Default::default()
             },
             Page::AppearanceThemes => SettingsPatch {
@@ -1099,6 +1171,7 @@ impl SettingsView {
             self.autostart_on = false;
         }
         self.apply(patch, cx);
+        self.sync_control_states(window, cx);
     }
 
     fn remove_provider(&mut self, provider: ProviderId, account_id: &str, cx: &mut Context<Self>) {
@@ -1316,10 +1389,10 @@ impl Render for SettingsView {
                         .label(self.t("settings.resetAction"))
                         .compact()
                         .primary()
-                        .on_click(cx.listener(|this, _e, _w, cx| {
+                        .on_click(cx.listener(|this, _e, window, cx| {
                             let page = this.page;
                             this.confirming_reset = None;
-                            this.reset_current_page(page, cx);
+                            this.reset_current_page(page, window, cx);
                         })),
                 )
                 .child(
