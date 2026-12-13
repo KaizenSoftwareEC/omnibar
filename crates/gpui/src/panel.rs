@@ -85,6 +85,7 @@ pub(crate) struct PanelView {
     detail: Option<ProviderId>,
     message: Option<String>,
     content_scroll: gpui::ScrollHandle,
+    focus_handle: gpui::FocusHandle,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -819,7 +820,30 @@ impl Render for PanelView {
             ms = render_started.elapsed().as_millis() as u64,
             "render done"
         );
+        // Local shortcuts (ROADMAP §3): Ctrl+R refresh, Ctrl+1..9 jump to a
+        // provider detail page in configured (alphabetical) order.
         element
+            .track_focus(&self.focus_handle)
+            .on_key_down(
+                cx.listener(|this, event: &gpui::KeyDownEvent, _window, cx| {
+                    let ks = &event.keystroke;
+                    if !ks.modifiers.control || ks.modifiers.alt {
+                        return;
+                    }
+                    let key = ks.key.as_str();
+                    if key.eq_ignore_ascii_case("r") {
+                        crate::shell::refresh_now(cx, &this.shell);
+                    } else if key.len() == 1 && (b'1'..=b'9').contains(&key.as_bytes()[0]) {
+                        let idx = (key.as_bytes()[0] - b'1') as usize;
+                        let panel = configured_panel_snapshots(&this.snapshots);
+                        if let Some(snap) = panel.get(idx) {
+                            this.detail = Some(snap.provider);
+                            this.message = None;
+                            cx.notify();
+                        }
+                    }
+                }),
+            )
     }
 }
 
@@ -844,7 +868,7 @@ pub(crate) fn panel_entity(
 ) -> gpui::Entity<PanelView> {
     let panel_handle = window.window_handle().downcast::<gpui_component::Root>();
     let lang = current_settings(&shell.service).language;
-    let view = cx.new(|_| PanelView {
+    let view = cx.new(|cx| PanelView {
         snapshots: shell
             .last_snapshots
             .lock()
@@ -856,7 +880,10 @@ pub(crate) fn panel_entity(
         detail: None,
         message: None,
         content_scroll: gpui::ScrollHandle::new(),
+        focus_handle: cx.focus_handle(),
     });
+    let focus_handle = view.read(cx).focus_handle.clone();
+    window.focus(&focus_handle, cx);
     let task_state = shell.service.clone();
     let anim_shell = shell.clone();
     view.update(cx, |_, cx| {

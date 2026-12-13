@@ -23,7 +23,7 @@ pub use login::{
 };
 pub use pipeline::{compute_snapshots, now_unix};
 pub use settings::{
-    current_settings, settings_update, AppSettings, ProviderAlertSetting, SettingsPatch,
-    REFRESH_INTERVAL_CHOICES,
+    canonical_hotkey_combo, current_settings, settings_update, AppSettings, ProviderAlertSetting,
+    SettingsPatch, REFRESH_INTERVAL_CHOICES,
 };
 pub use state::{credential_expiries, AppState, PendingAuth};

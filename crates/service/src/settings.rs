@@ -14,6 +14,75 @@ fn default_max_providers() -> u64 {
     6
 }
 
+/// Default global hotkey combos (ROADMAP §3), canonical form.
+pub const DEFAULT_PANEL_HOTKEY: &str = "ctrl+shift+k";
+pub const DEFAULT_CYCLE_HOTKEY: &str = "ctrl+shift+c";
+
+/// Canonicalize a hotkey combo string: modifiers (ctrl/alt/shift, each at
+/// most once, at least one required) plus one key (single ASCII letter or
+/// digit, or f1–f12), emitted lowercased in fixed ctrl+alt+shift order.
+/// Returns None for anything else. Pure and persisted-form only: mapping to
+/// OS virtual keys is the shell's job.
+pub fn canonical_hotkey_combo(raw: &str) -> Option<String> {
+    let (mut ctrl, mut alt, mut shift) = (false, false, false);
+    let mut key: Option<String> = None;
+    for part in raw.split('+') {
+        let p = part.trim().to_ascii_lowercase();
+        if p.is_empty() {
+            return None;
+        }
+        match p.as_str() {
+            "ctrl" => {
+                if ctrl {
+                    return None;
+                }
+                ctrl = true;
+            }
+            "alt" => {
+                if alt {
+                    return None;
+                }
+                alt = true;
+            }
+            "shift" => {
+                if shift {
+                    return None;
+                }
+                shift = true;
+            }
+            _ => {
+                if key.is_some() {
+                    return None;
+                }
+                let single =
+                    p.len() == 1 && p.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+                let fkey = p.starts_with('f')
+                    && p[1..].parse::<u32>().is_ok_and(|n| (1..=12).contains(&n));
+                if !single && !fkey {
+                    return None;
+                }
+                key = Some(p);
+            }
+        }
+    }
+    let key = key?;
+    if !ctrl && !alt && !shift {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    if ctrl {
+        parts.push("ctrl");
+    }
+    if alt {
+        parts.push("alt");
+    }
+    if shift {
+        parts.push("shift");
+    }
+    parts.push(&key);
+    Some(parts.join("+"))
+}
+
 /// Per-provider alert threshold override, persisted by vault id ("claude", …).
 /// `disabled` wins over `custom_percent`; neither set means follow the global
 /// threshold. Absent providers follow the global threshold too.
@@ -118,6 +187,18 @@ pub struct AppSettings {
     /// Max provider cards on the overview (1..=6). Default 6.
     #[serde(default = "default_max_providers")]
     pub overview_max_providers: u64,
+    /// Global hotkey toggles the panel (ROADMAP §3). Default off.
+    #[serde(default)]
+    pub hotkey_panel_enabled: bool,
+    /// Canonical combo for the panel hotkey. Default ctrl+shift+k.
+    #[serde(default)]
+    pub hotkey_panel_combo: String,
+    /// Global hotkey cycles the visible provider. Default off.
+    #[serde(default)]
+    pub hotkey_cycle_enabled: bool,
+    /// Canonical combo for the cycle hotkey. Default ctrl+shift+c.
+    #[serde(default)]
+    pub hotkey_cycle_combo: String,
     pub alert_threshold_percent: f64,
     /// Windows toast on threshold breach (ROADMAP §1). Default on.
     #[serde(default = "default_true")]
@@ -171,6 +252,10 @@ impl Default for AppSettings {
             show_spend: true,
             overview_layout: "detailed".to_string(),
             overview_max_providers: 6,
+            hotkey_panel_enabled: false,
+            hotkey_panel_combo: DEFAULT_PANEL_HOTKEY.to_string(),
+            hotkey_cycle_enabled: false,
+            hotkey_cycle_combo: DEFAULT_CYCLE_HOTKEY.to_string(),
             alert_threshold_percent: 20.0,
             alerts_toast_enabled: true,
             alerts_sound_enabled: false,
@@ -279,6 +364,10 @@ impl AppSettings {
             self.overview_layout = "detailed".to_string();
         }
         self.overview_max_providers = self.overview_max_providers.clamp(1, 6);
+        self.hotkey_panel_combo = canonical_hotkey_combo(&self.hotkey_panel_combo)
+            .unwrap_or_else(|| DEFAULT_PANEL_HOTKEY.to_string());
+        self.hotkey_cycle_combo = canonical_hotkey_combo(&self.hotkey_cycle_combo)
+            .unwrap_or_else(|| DEFAULT_CYCLE_HOTKEY.to_string());
         if !self.alert_threshold_percent.is_finite() {
             self.alert_threshold_percent = 20.0;
         }
@@ -395,6 +484,10 @@ pub struct SettingsPatch {
     pub show_spend: Option<bool>,
     pub overview_layout: Option<String>,
     pub overview_max_providers: Option<u64>,
+    pub hotkey_panel_enabled: Option<bool>,
+    pub hotkey_panel_combo: Option<String>,
+    pub hotkey_cycle_enabled: Option<bool>,
+    pub hotkey_cycle_combo: Option<String>,
     pub alert_threshold_percent: Option<f64>,
     pub alerts_toast_enabled: Option<bool>,
     pub alerts_sound_enabled: Option<bool>,
@@ -476,6 +569,18 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.overview_max_providers {
         updated.overview_max_providers = v;
+    }
+    if let Some(v) = patch.hotkey_panel_enabled {
+        updated.hotkey_panel_enabled = v;
+    }
+    if let Some(v) = patch.hotkey_panel_combo {
+        updated.hotkey_panel_combo = v;
+    }
+    if let Some(v) = patch.hotkey_cycle_enabled {
+        updated.hotkey_cycle_enabled = v;
+    }
+    if let Some(v) = patch.hotkey_cycle_combo {
+        updated.hotkey_cycle_combo = v;
     }
     if let Some(alert_threshold_percent) = patch.alert_threshold_percent {
         updated.alert_threshold_percent = alert_threshold_percent;
@@ -791,6 +896,74 @@ mod tests {
             .unwrap()
             .normalized();
         assert_eq!(a, serde_json::to_string(&b).unwrap());
+    }
+
+    #[test]
+    fn hotkey_defaults_and_legacy() {
+        let s = AppSettings::default();
+        assert!(!s.hotkey_panel_enabled && !s.hotkey_cycle_enabled);
+        assert_eq!(s.hotkey_panel_combo, "ctrl+shift+k");
+        assert_eq!(s.hotkey_cycle_combo, "ctrl+shift+c");
+
+        let legacy: AppSettings = serde_json::from_str::<AppSettings>(r#"{"language":"es"}"#)
+            .expect("legacy")
+            .normalized();
+        assert!(!legacy.hotkey_panel_enabled && !legacy.hotkey_cycle_enabled);
+        assert_eq!(legacy.hotkey_panel_combo, "ctrl+shift+k");
+        assert_eq!(legacy.hotkey_cycle_combo, "ctrl+shift+c");
+    }
+
+    #[test]
+    fn hotkey_combo_canonicalization() {
+        assert_eq!(
+            canonical_hotkey_combo("shift+ctrl+K"),
+            Some("ctrl+shift+k".to_string())
+        );
+        assert_eq!(canonical_hotkey_combo("ALT+F5"), Some("alt+f5".to_string()));
+        assert_eq!(
+            canonical_hotkey_combo(" ctrl + 5 "),
+            Some("ctrl+5".to_string())
+        );
+        // No modifier, unknown modifier, duplicated modifier, unknown key,
+        // empty parts, and multi-char non-fn keys are all invalid.
+        for bad in [
+            "k",
+            "meta+k",
+            "ctrl+shift+shift+k",
+            "ctrl+banana",
+            "ctrl+",
+            "",
+            "ctrl+alt+k+extra",
+            "ctrl+f13",
+        ] {
+            assert_eq!(canonical_hotkey_combo(bad), None, "input {bad:?}");
+        }
+    }
+
+    #[test]
+    fn hotkey_normalization_falls_back_per_slot_and_patch_applies() {
+        let mut s = AppSettings::default();
+        s.hotkey_panel_combo = "bogus".into();
+        s.hotkey_cycle_combo = "SHIFT+ALT+C".into();
+        let s = s.normalized();
+        assert_eq!(s.hotkey_panel_combo, "ctrl+shift+k");
+        assert_eq!(s.hotkey_cycle_combo, "alt+shift+c");
+
+        let state = AppState::new();
+        let updated = settings_update(
+            &state,
+            SettingsPatch {
+                hotkey_panel_enabled: Some(true),
+                hotkey_panel_combo: Some("ctrl+alt+p".into()),
+                hotkey_cycle_enabled: Some(true),
+                hotkey_cycle_combo: Some("nope".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(updated.hotkey_panel_enabled && updated.hotkey_cycle_enabled);
+        assert_eq!(updated.hotkey_panel_combo, "ctrl+alt+p");
+        assert_eq!(updated.hotkey_cycle_combo, "ctrl+shift+c");
     }
 }
 
