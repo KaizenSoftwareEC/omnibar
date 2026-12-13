@@ -169,8 +169,9 @@ impl Render for WidgetView {
                     .child(self.locales.t(&self.lang, "app.title")),
             );
         }
-        let mut widget_bg = rgb(t.bg);
-        widget_bg.a = s.widget_bg_opacity as f32 / 100.0;
+        // No background paint here: the kit Root's surface background
+        // (alpha = widget_bg_opacity, set in apply_kit_theme) is what
+        // shows through — painting our own alpha on top would double-apply.
         let mut widget_border = rgb(t.surface_edge);
         widget_border.a = s.widget_border_opacity as f32 / 100.0;
         let element = div()
@@ -183,7 +184,6 @@ impl Render for WidgetView {
             .py_1()
             .rounded(px(8.0))
             .overflow_hidden()
-            .bg(widget_bg)
             .font_family(SharedString::from(crate::themes::resolve_font_family(
                 &s.font, false,
             )))

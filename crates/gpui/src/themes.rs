@@ -143,6 +143,11 @@ pub fn apply_kit_theme(cx: &mut gpui::App, tokens: &ThemeTokens, settings: &serv
         let col = |v: u32| -> gpui::Hsla { gpui::rgb(v).into() };
         let c = &mut theme.colors;
         c.background = col(t.bg);
+        // The kit Root paints this background under every surface.
+        // Panel/Settings/Overlay cover it with their own opaque roots,
+        // so it can safely carry the widget's translucency: the widget
+        // paints no background of its own and shows this through.
+        c.background.a = settings.widget_bg_opacity as f32 / 100.0;
         c.foreground = col(t.text);
         c.primary = col(t.accent);
         c.primary_hover = col(t.accent_2);
