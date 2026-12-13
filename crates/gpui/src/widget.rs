@@ -85,7 +85,11 @@ impl Render for WidgetView {
                 if better {
                     worst = Some((
                         snap.provider.display_name().to_string(),
-                        w.label.clone(),
+                        if w.label.contains('.') {
+                            self.locales.t(&self.lang, &w.label)
+                        } else {
+                            w.label.clone()
+                        },
                         remaining,
                     ));
                     worst_win = Some((snap.provider, w.id.clone()));

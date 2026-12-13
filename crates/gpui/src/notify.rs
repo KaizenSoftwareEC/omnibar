@@ -47,13 +47,26 @@ pub(crate) fn dispatch(
     }
 }
 
-fn window_label(snaps: &[ProviderSnapshot], provider: core::ProviderId, window_id: &str) -> String {
-    snaps
+fn window_label(
+    snaps: &[ProviderSnapshot],
+    provider: core::ProviderId,
+    window_id: &str,
+    locales: &crate::i18n::Locales,
+    lang: &str,
+) -> String {
+    let label = snaps
         .iter()
         .filter(|s| s.provider == provider)
         .find_map(|s| s.windows.iter().find(|w| w.id == window_id))
         .map(|w| w.label.clone())
-        .unwrap_or_else(|| window_id.to_string())
+        .unwrap_or_else(|| window_id.to_string());
+    // Parser labels may be i18n keys ("window.claudeWeekly"); translate
+    // dotted keys like the panel does, pass raw names through untouched.
+    if label.contains('.') {
+        locales.t(lang, &label)
+    } else {
+        label
+    }
 }
 
 /// Localized (title, body, worth a sound) for one event.
@@ -81,7 +94,10 @@ fn copy_of(
                 "alerts.breachBody",
                 &[
                     ("percent", &pct(*remaining_percent)),
-                    ("window", &window_label(snaps, *provider, window_id)),
+                    (
+                        "window",
+                        &window_label(snaps, *provider, window_id, locales, lang),
+                    ),
                 ],
             ),
             true,
@@ -98,7 +114,10 @@ fn copy_of(
             locales.t_repl(
                 lang,
                 "alerts.exhaustedBody",
-                &[("window", &window_label(snaps, *provider, window_id))],
+                &[(
+                    "window",
+                    &window_label(snaps, *provider, window_id, locales, lang),
+                )],
             ),
             true,
         ),
@@ -117,7 +136,10 @@ fn copy_of(
                 "alerts.restoredBody",
                 &[
                     ("percent", &pct(*remaining_percent)),
-                    ("window", &window_label(snaps, *provider, window_id)),
+                    (
+                        "window",
+                        &window_label(snaps, *provider, window_id, locales, lang),
+                    ),
                 ],
             ),
             false,
@@ -138,7 +160,10 @@ fn copy_of(
                     lang,
                     "alerts.resetSoonBody",
                     &[
-                        ("window", &window_label(snaps, *provider, window_id)),
+                        (
+                            "window",
+                            &window_label(snaps, *provider, window_id, locales, lang),
+                        ),
                         ("minutes", &minutes),
                     ],
                 ),
@@ -161,7 +186,10 @@ fn copy_of(
                     lang,
                     "alerts.paceBody",
                     &[
-                        ("window", &window_label(snaps, *provider, window_id)),
+                        (
+                            "window",
+                            &window_label(snaps, *provider, window_id, locales, lang),
+                        ),
                         ("when", &when),
                     ],
                 ),
