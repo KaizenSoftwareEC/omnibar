@@ -13,6 +13,7 @@ use gpui::{
 };
 use service::{compute_snapshots, credential_expiries, current_settings, AppState};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Shared shell state: the backend service plus live window handles.
 /// Every surface (panel/widget/settings) is created through these ops so
@@ -24,6 +25,8 @@ pub(crate) struct Shell {
     pub(crate) last_snapshots: Mutex<Vec<core::ProviderSnapshot>>,
     /// Edge-triggered alert transition memory across refreshes (ROADMAP §1).
     pub(crate) alerts: Mutex<AlertState>,
+    /// Last user activity (surface open / tray action) for adaptive refresh.
+    pub(crate) last_activity: Mutex<Option<Instant>>,
     pub(crate) overlay: Mutex<Option<AnyWindowHandle>>,
     /// Bumped on every overlay show so stale auto-dismiss timers no-op.
     pub(crate) overlay_gen: Mutex<u64>,
@@ -41,6 +44,7 @@ impl Shell {
             service,
             last_snapshots: Mutex::new(Vec::new()),
             alerts: Mutex::new(AlertState::default()),
+            last_activity: Mutex::new(None),
             overlay: Mutex::new(None),
             overlay_gen: Mutex::new(0),
             panel: Mutex::new(None),
@@ -51,6 +55,25 @@ impl Shell {
             settings_opening: Mutex::new(false),
         }
     }
+}
+
+/// Window within which user activity counts as "recent" for adaptive
+/// refresh (ROADMAP §5): surface opens and tray actions stamp it.
+const RECENT_ACTIVITY_WINDOW: Duration = Duration::from_secs(10 * 60);
+
+pub(crate) fn stamp_activity(shell: &Arc<Shell>) {
+    if let Ok(mut slot) = shell.last_activity.lock() {
+        *slot = Some(Instant::now());
+    }
+}
+
+pub(crate) fn activity_recent(shell: &Arc<Shell>) -> bool {
+    shell
+        .last_activity
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|t| t.elapsed() < RECENT_ACTIVITY_WINDOW)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +93,7 @@ pub(crate) fn dispatch_tray_action(
     rect: Option<(i32, i32)>,
 ) {
     tracing::debug!(action = ?action, ?rect, "tray action");
+    stamp_activity(shell);
     match action {
         TrayAction::TogglePanel => toggle_panel(cx, shell, rect),
         TrayAction::ToggleWidget => toggle_widget(cx, shell),
@@ -380,6 +404,7 @@ fn log_first_frame(window: &mut gpui::Window, surface: &'static str) {
 
 pub(crate) fn open_panel_at(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32, i32)>) {
     tracing::debug!(?rect, "open_panel_at");
+    stamp_activity(shell);
     if shell.panel.lock().map(|g| g.is_some()).unwrap_or(false)
         || shell.panel_opening.lock().map(|g| *g).unwrap_or(false)
     {
@@ -434,6 +459,11 @@ pub(crate) fn open_panel_at(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32,
             Ok(handle) => {
                 if let Ok(mut slot) = shell_c.panel.lock() {
                     *slot = Some(AnyWindowHandle::from(handle));
+                }
+                // Refresh-on-open (ROADMAP §5): fresh data instead of the
+                // seeded cache whenever the panel appears.
+                if current_settings(&shell_c.service).refresh_on_panel_open {
+                    fetch_and_publish(cx, &shell_c).await;
                 }
             }
             Err(error) => tracing::error!(?error, "panel window failed to open"),
@@ -496,6 +526,7 @@ pub(crate) fn toggle_panel(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32, 
 }
 
 pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
+    stamp_activity(shell);
     if shell.widget.lock().map(|g| g.is_some()).unwrap_or(false)
         || shell.widget_opening.lock().map(|g| *g).unwrap_or(false)
     {
@@ -602,6 +633,7 @@ pub(crate) fn toggle_settings_window(cx: &mut App, shell: &Arc<Shell>) {
 }
 
 pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
+    stamp_activity(shell);
     tracing::debug!("open_settings_window");
     if let Some(any) = shell.settings.lock().ok().and_then(|g| *g) {
         tracing::debug!("open_settings_window: activating existing window");

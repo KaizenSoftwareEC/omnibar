@@ -29,6 +29,19 @@ impl Default for ProviderAlertSetting {
     }
 }
 
+/// Discrete auto-refresh choices in minutes (0 = Manual, ROADMAP §5).
+pub const REFRESH_INTERVAL_CHOICES: [u64; 6] = [0, 1, 2, 5, 15, 30];
+
+fn snap_refresh_interval(v: u64) -> u64 {
+    // Nearest discrete choice; ties go to the smaller (less frequent) one,
+    // so legacy free-form values (e.g. 1440) keep a sane cadence.
+    REFRESH_INTERVAL_CHOICES
+        .iter()
+        .copied()
+        .min_by_key(|c| (v.abs_diff(*c), *c))
+        .unwrap_or(30)
+}
+
 fn clean_threshold(v: Option<f64>) -> Option<f64> {
     v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 100.0))
 }
@@ -64,7 +77,19 @@ pub struct AppSettings {
     /// Line height multiplier; <= 0 means GPUI default.
     #[serde(default)]
     pub line_height: f32,
+    /// Auto-refresh cadence: discrete choices {0, 1, 2, 5, 15, 30} minutes;
+    /// 0 = Manual (no periodic auto-refresh). Normalized by snapping.
     pub refresh_interval_minutes: u64,
+    /// Low-power: auto-refresh at most every 30 minutes. Default off.
+    #[serde(default)]
+    pub low_power_enabled: bool,
+    /// Adaptive: effective 1-minute interval while user activity is recent,
+    /// configured interval while idle. Default off.
+    #[serde(default)]
+    pub refresh_adaptive_enabled: bool,
+    /// Fetch fresh snapshots when the panel opens. Default on.
+    #[serde(default = "default_true")]
+    pub refresh_on_panel_open: bool,
     pub alert_threshold_percent: f64,
     /// Windows toast on threshold breach (ROADMAP §1). Default on.
     #[serde(default = "default_true")]
@@ -107,6 +132,9 @@ impl Default for AppSettings {
             mono_font_size: 13.0,
             line_height: 0.0,
             refresh_interval_minutes: 5,
+            low_power_enabled: false,
+            refresh_adaptive_enabled: false,
+            refresh_on_panel_open: true,
             alert_threshold_percent: 20.0,
             alerts_toast_enabled: true,
             alerts_sound_enabled: false,
@@ -207,7 +235,7 @@ impl AppSettings {
         } else {
             self.line_height = self.line_height.clamp(1.0, 2.5);
         }
-        self.refresh_interval_minutes = self.refresh_interval_minutes.clamp(1, 1440);
+        self.refresh_interval_minutes = snap_refresh_interval(self.refresh_interval_minutes);
         if !self.alert_threshold_percent.is_finite() {
             self.alert_threshold_percent = 20.0;
         }
@@ -224,6 +252,23 @@ impl AppSettings {
             known.contains(&k.as_str())
         });
         self
+    }
+
+    /// Effective auto-refresh interval in minutes (0 = Manual) given whether
+    /// user activity is recent. Precedence: Manual > low-power cap (30) >
+    /// adaptive (1 while active) > configured interval.
+    pub fn effective_refresh_minutes(&self, recent_activity: bool) -> u64 {
+        if self.refresh_interval_minutes == 0 {
+            return 0;
+        }
+        let mut mins = self.refresh_interval_minutes;
+        if self.refresh_adaptive_enabled && recent_activity {
+            mins = 1;
+        }
+        if self.low_power_enabled {
+            mins = mins.max(30);
+        }
+        mins
     }
 
     /// Build the pure evaluator config from the persisted alert fields.
@@ -296,6 +341,9 @@ pub struct SettingsPatch {
     pub mono_font_size: Option<f32>,
     pub line_height: Option<f32>,
     pub refresh_interval_minutes: Option<u64>,
+    pub low_power_enabled: Option<bool>,
+    pub refresh_adaptive_enabled: Option<bool>,
+    pub refresh_on_panel_open: Option<bool>,
     pub alert_threshold_percent: Option<f64>,
     pub alerts_toast_enabled: Option<bool>,
     pub alerts_sound_enabled: Option<bool>,
@@ -344,6 +392,15 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(refresh_interval_minutes) = patch.refresh_interval_minutes {
         updated.refresh_interval_minutes = refresh_interval_minutes;
+    }
+    if let Some(v) = patch.low_power_enabled {
+        updated.low_power_enabled = v;
+    }
+    if let Some(v) = patch.refresh_adaptive_enabled {
+        updated.refresh_adaptive_enabled = v;
+    }
+    if let Some(v) = patch.refresh_on_panel_open {
+        updated.refresh_on_panel_open = v;
     }
     if let Some(alert_threshold_percent) = patch.alert_threshold_percent {
         updated.alert_threshold_percent = alert_threshold_percent;
@@ -499,5 +556,76 @@ mod tests {
             Some(&ProviderThresholdMode::Off)
         );
         assert!(!cfg.per_provider.contains_key(&ProviderId::Codex));
+    }
+
+    #[test]
+    fn refresh_interval_snaps_to_discrete_choices() {
+        // S1: Manual/1/2/5/15/30; legacy free-form values snap to nearest
+        // (ties to the smaller) so old settings.json files keep working.
+        for (input, expected) in [
+            (0, 0),
+            (1, 1),
+            (2, 2),
+            (5, 5),
+            (15, 15),
+            (30, 30),
+            (3, 2),
+            (4, 5),
+            (7, 5),
+            (10, 5),
+            (90, 30),
+            (1440, 30),
+            (u64::MAX, 30),
+        ] {
+            let mut s = AppSettings::default();
+            s.refresh_interval_minutes = input;
+            assert_eq!(
+                s.normalized().refresh_interval_minutes,
+                expected,
+                "input {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn effective_refresh_precedence() {
+        // Precedence: Manual (0) > low-power cap (30) > adaptive (1) > configured.
+        let mut s = AppSettings::default(); // configured 5, everything off
+        assert_eq!(s.effective_refresh_minutes(false), 5);
+        assert_eq!(s.effective_refresh_minutes(true), 5);
+        s.refresh_adaptive_enabled = true;
+        assert_eq!(s.effective_refresh_minutes(true), 1);
+        assert_eq!(s.effective_refresh_minutes(false), 5);
+        s.low_power_enabled = true;
+        assert_eq!(s.effective_refresh_minutes(true), 30);
+        assert_eq!(s.effective_refresh_minutes(false), 30);
+        s.refresh_interval_minutes = 0; // Manual beats adaptive and low-power
+        assert_eq!(s.effective_refresh_minutes(true), 0);
+        assert_eq!(s.effective_refresh_minutes(false), 0);
+    }
+
+    #[test]
+    fn refresh_toggles_patch_and_legacy_defaults() {
+        let s: AppSettings = serde_json::from_str::<AppSettings>(r#"{"language":"es"}"#)
+            .expect("legacy settings parse")
+            .normalized();
+        assert!(!s.low_power_enabled);
+        assert!(!s.refresh_adaptive_enabled);
+        assert!(s.refresh_on_panel_open);
+
+        let state = AppState::new();
+        let updated = settings_update(
+            &state,
+            SettingsPatch {
+                low_power_enabled: Some(true),
+                refresh_adaptive_enabled: Some(true),
+                refresh_on_panel_open: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(updated.low_power_enabled);
+        assert!(updated.refresh_adaptive_enabled);
+        assert!(!updated.refresh_on_panel_open);
     }
 }

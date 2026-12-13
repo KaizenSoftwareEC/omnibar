@@ -112,17 +112,33 @@ fn main() {
                 crate::themes::apply_kit_theme(cx, &crate::themes::theme_tokens(&s.theme), &s);
             }
             tray::init(shell.clone(), cx);
-            // Periodic refresh (interval re-read each cycle so changes
-            // apply live): warms the cache, updates open surfaces + tray.
+            // Periodic refresh, due-based (ROADMAP §5): poll settings every
+            // 15 s and fetch when the effective interval elapses. Manual (0)
+            // parks auto-refresh; low-power caps at 30 min; adaptive pulls
+            // to 1 min while user activity is recent. Settings changes apply
+            // live without waiting out a long sleep.
             let loop_shell = shell.clone();
-            cx.spawn(async move |cx| loop {
-                let mins = current_settings(&loop_shell.service)
-                    .refresh_interval_minutes
-                    .max(1);
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(mins * 60))
-                    .await;
-                fetch_and_publish(cx, &loop_shell).await;
+            cx.spawn(async move |cx| {
+                let mut last_fetch: Option<std::time::Instant> = None;
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(15))
+                        .await;
+                    let settings = current_settings(&loop_shell.service);
+                    let eff = settings
+                        .effective_refresh_minutes(crate::shell::activity_recent(&loop_shell));
+                    if eff == 0 {
+                        continue;
+                    }
+                    let due = match last_fetch {
+                        None => true,
+                        Some(t) => t.elapsed() >= std::time::Duration::from_secs(eff * 60),
+                    };
+                    if due {
+                        fetch_and_publish(cx, &loop_shell).await;
+                        last_fetch = Some(std::time::Instant::now());
+                    }
+                }
             })
             .detach();
             // Alert tick: reset-soon + credential-expiry warnings run every
