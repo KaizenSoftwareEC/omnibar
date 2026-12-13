@@ -38,7 +38,7 @@ pub(crate) fn dispatch(
             toast(&title, &body);
         }
         if settings.alerts_sound_enabled && sound_worthy {
-            sound();
+            play_alert_sound_named(settings.alert_sound_name.as_deref());
         }
         if settings.alerts_overlay_enabled && !overlay_shown {
             crate::shell::show_alert_overlay(cx, shell, &title, &body);
@@ -281,6 +281,98 @@ fn sound() {
 
 #[cfg(not(windows))]
 fn sound() {}
+
+/// Bundled notification sounds (generated WAVs, embedded).
+pub(crate) const BUILTIN_SOUNDS: &[(&str, &[u8])] = &[
+    ("chime", include_bytes!("../assets/sounds/chime.wav")),
+    ("ding", include_bytes!("../assets/sounds/ding.wav")),
+    ("alert", include_bytes!("../assets/sounds/alert.wav")),
+    ("pop", include_bytes!("../assets/sounds/pop.wav")),
+    ("chord", include_bytes!("../assets/sounds/chord.wav")),
+];
+
+/// User-supplied custom sounds: .wav files in `<config_dir>/sounds/`.
+pub(crate) fn custom_sound_files() -> Vec<String> {
+    let Some(dir) = crate::config_dir() else {
+        return Vec::new();
+    };
+    let sounds_dir = dir.join("sounds");
+    let Ok(entries) = std::fs::read_dir(&sounds_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")) {
+                p.file_name().map(|n| n.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// Play the selected alert sound: None = system beep (default),
+/// Some("chime"|"ding"|...) = bundled WAV, Some("custom:<file.wav>") =
+/// user file from the sounds folder (falls back to the beep). Also
+/// used as the preview from Settings.
+pub(crate) fn play_alert_sound_named(name: Option<&str>) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt as _;
+        use windows::core::{PCSTR, PCWSTR};
+        use windows::Win32::Media::Audio::{
+            PlaySoundA, PlaySoundW, SND_ASYNC, SND_FILENAME, SND_MEMORY,
+        };
+        match name {
+            None => sound(),
+            Some(n) => {
+                if let Some(file) = n.strip_prefix("custom:") {
+                    let safe = std::path::Path::new(file)
+                        .file_name()
+                        .map(|f| f.to_string_lossy().into_owned());
+                    let played = safe.and_then(|safe| {
+                        let dir = crate::config_dir()?;
+                        let path = dir.join("sounds").join(safe);
+                        if !path.exists() {
+                            return None;
+                        }
+                        let wide: Vec<u16> = path
+                            .as_os_str()
+                            .encode_wide()
+                            .chain(std::iter::once(0))
+                            .collect();
+                        let ok = unsafe {
+                            PlaySoundW(PCWSTR(wide.as_ptr()), None, SND_FILENAME | SND_ASYNC)
+                                .as_bool()
+                        };
+                        ok.then_some(())
+                    });
+                    if played.is_none() {
+                        sound();
+                    }
+                } else if let Some((_, bytes)) = BUILTIN_SOUNDS.iter().find(|(n2, _)| *n2 == n) {
+                    unsafe {
+                        let _ = PlaySoundA(
+                            PCSTR::from_raw(bytes.as_ptr()),
+                            None,
+                            SND_MEMORY | SND_ASYNC,
+                        );
+                    }
+                } else {
+                    sound();
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+    }
+}
 
 #[cfg(test)]
 mod tests {

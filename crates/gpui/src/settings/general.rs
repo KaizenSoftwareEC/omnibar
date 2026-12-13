@@ -386,6 +386,69 @@ impl SettingsView {
                             })),
                     ),
             );
+        let mut sound_row = div().flex().flex_wrap().gap_2();
+        let mut sound_options: Vec<(String, Option<String>)> =
+            vec![(self.t("settings.soundDefault"), None)];
+        for (name, _) in crate::notify::BUILTIN_SOUNDS {
+            let label_key = match *name {
+                "chime" => "settings.soundChime",
+                "ding" => "settings.soundDing",
+                "alert" => "settings.soundAlert",
+                "pop" => "settings.soundPop",
+                _ => "settings.soundChord",
+            };
+            sound_options.push((self.t(label_key), Some(name.to_string())));
+        }
+        for file in crate::notify::custom_sound_files() {
+            sound_options.push((file.clone(), Some(format!("custom:{file}"))));
+        }
+        for (label, value) in sound_options {
+            let selected = settings.alert_sound_name == value;
+            let mut b = Button::new(SharedString::from(format!(
+                "sound-{}",
+                value.clone().unwrap_or_else(|| "default".to_string())
+            )))
+            .label(label)
+            .small()
+            .compact();
+            b = if selected { b.primary() } else { b.secondary() };
+            sound_row =
+                sound_row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
+                    crate::notify::play_alert_sound_named(value.as_deref());
+                    this.apply(
+                        SettingsPatch {
+                            alert_sound_name: Some(value.clone()),
+                            ..Default::default()
+                        },
+                        cx,
+                    );
+                })));
+        }
+        pane = pane
+            .child(div().text_base().child(self.t("settings.alertSoundChoice")))
+            .child(sound_row)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        Button::new("open-sounds-folder")
+                            .label(self.t("settings.openSoundsFolder"))
+                            .small()
+                            .compact()
+                            .secondary()
+                            .on_click(cx.listener(|_this, _event, _window, _cx| {
+                                let _ = open_sounds_dir();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.text_dim))
+                            .child(self.t("settings.soundCustomHint")),
+                    ),
+            );
         pane
     }
     pub(super) fn general_panel_pane(&self, cx: &mut Context<Self>) -> Div {
@@ -1017,6 +1080,21 @@ fn write_diagnostics(view: &SettingsView) -> Result<std::path::PathBuf, String> 
     Ok(path)
 }
 
+fn open_sounds_dir() -> bool {
+    let Some(dir) = crate::config_dir() else {
+        return false;
+    };
+    let sounds = dir.join("sounds");
+    if std::fs::create_dir_all(&sounds).is_err() {
+        return false;
+    }
+    #[cfg(windows)]
+    let spawned = std::process::Command::new("explorer").arg(&sounds).spawn();
+    #[cfg(not(windows))]
+    let spawned = std::process::Command::new("xdg-open").arg(&sounds).spawn();
+    spawned.is_ok()
+}
+
 fn open_config_dir() -> bool {
     let Some(dir) = crate::config_dir() else {
         return false;
@@ -1096,6 +1174,7 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         widget_icons_opacity: Some(s.widget_icons_opacity),
         widget_bars_opacity: Some(s.widget_bars_opacity),
         widget_always_on_top: Some(s.widget_always_on_top),
+        alert_sound_name: Some(s.alert_sound_name.clone()),
         // Device identity stays per-install: never exported/imported.
         device_id: None,
     }

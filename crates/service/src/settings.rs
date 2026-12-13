@@ -279,6 +279,11 @@ pub struct AppSettings {
     /// Alert sound on breach. Default off.
     #[serde(default)]
     pub alerts_sound_enabled: bool,
+    /// Selected notification sound: None = system default beep,
+    /// Some("chime"|"ding"|"alert"|"pop"|"chord") = bundled sound,
+    /// Some("custom:<file.wav>") = user file from the sounds folder.
+    #[serde(default)]
+    pub alert_sound_name: Option<String>,
     /// On-screen overlay alert on breach. Default on.
     #[serde(default = "default_true")]
     pub alerts_overlay_enabled: bool,
@@ -365,6 +370,7 @@ impl Default for AppSettings {
             alert_threshold_percent: 20.0,
             alerts_toast_enabled: true,
             alerts_sound_enabled: false,
+            alert_sound_name: None,
             alerts_overlay_enabled: true,
             alert_session_threshold_percent: None,
             alert_weekly_threshold_percent: None,
@@ -486,6 +492,10 @@ impl AppSettings {
         self.widget_border_opacity = self.widget_border_opacity.min(100);
         self.widget_icons_opacity = self.widget_icons_opacity.min(100);
         self.widget_bars_opacity = self.widget_bars_opacity.min(100);
+        self.alert_sound_name = self.alert_sound_name.take().and_then(|n| {
+            let n = n.trim().to_string();
+            (!n.is_empty()).then_some(n)
+        });
         self.device_id = self.device_id.take().and_then(|id| {
             let id = id.trim().to_string();
             (!id.is_empty()).then_some(id)
@@ -720,6 +730,7 @@ pub struct SettingsPatch {
     pub alert_threshold_percent: Option<f64>,
     pub alerts_toast_enabled: Option<bool>,
     pub alerts_sound_enabled: Option<bool>,
+    pub alert_sound_name: Option<Option<String>>,
     pub alerts_overlay_enabled: Option<bool>,
     pub alert_session_threshold_percent: Option<Option<f64>>,
     pub alert_weekly_threshold_percent: Option<Option<f64>>,
@@ -848,6 +859,9 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.alerts_sound_enabled {
         updated.alerts_sound_enabled = v;
+    }
+    if let Some(v) = patch.alert_sound_name {
+        updated.alert_sound_name = v;
     }
     if let Some(v) = patch.alerts_overlay_enabled {
         updated.alerts_overlay_enabled = v;
@@ -1166,6 +1180,37 @@ mod tests {
         assert_eq!(cur.widget_icons_opacity, 55);
         assert_eq!(cur.widget_bars_opacity, 70);
         assert!(cur.widget_always_on_top);
+    }
+
+    #[test]
+    fn alert_sound_name_defaults_none_and_roundtrips() {
+        let s = AppSettings::default();
+        assert_eq!(s.alert_sound_name, None);
+        let mut s = AppSettings::default();
+        s.alert_sound_name = Some("  ".to_string());
+        assert_eq!(s.normalized().alert_sound_name, None);
+        let st = crate::state::AppState::new();
+        settings_update(
+            &st,
+            SettingsPatch {
+                alert_sound_name: Some(Some("chime".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            current_settings(&st).alert_sound_name.as_deref(),
+            Some("chime")
+        );
+        settings_update(
+            &st,
+            SettingsPatch {
+                alert_sound_name: Some(None),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(current_settings(&st).alert_sound_name, None);
     }
 
     #[test]

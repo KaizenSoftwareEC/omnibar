@@ -248,6 +248,7 @@ pub struct SettingsView {
     login_account: Option<String>,
     /// Account awaiting remove confirmation.
     confirming_remove: Option<(ProviderId, String)>,
+    confirming_reset: Option<Page>,
     /// Account currently being renamed inline.
     editing_account: Option<(ProviderId, String)>,
     rename_input: Entity<InputState>,
@@ -536,6 +537,7 @@ impl SettingsView {
             capturing_hotkey: None,
             login_account: None,
             confirming_remove: None,
+            confirming_reset: None,
             editing_account: None,
             rename_input,
             account_label_input,
@@ -606,6 +608,7 @@ impl SettingsView {
     /// Deep-link target for the panel pager "+" page: land on the
     /// Providers section with the add-account picker expanded.
     pub(crate) fn open_add_account(&mut self, cx: &mut Context<Self>) {
+        self.confirming_reset = None;
         self.page = Page::ProvidersAccounts;
         self.expanded = Some(Category::Providers);
         self.adding = true;
@@ -950,6 +953,95 @@ impl SettingsView {
         self.refresh(cx);
     }
 
+    /// Restore one sub-page's settings to defaults (with inline
+    /// confirmation handled by the render reset row).
+    fn reset_current_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        let d = AppSettings::default();
+        let patch = match page {
+            Page::ProvidersAccounts => SettingsPatch {
+                provider_accounts: Some(d.provider_accounts),
+                provider_thresholds: Some(d.provider_thresholds),
+                ..Default::default()
+            },
+            Page::AppearanceThemes => SettingsPatch {
+                theme: Some(d.theme),
+                ..Default::default()
+            },
+            Page::AppearanceFonts => SettingsPatch {
+                font: Some(d.font),
+                mono_font: Some(d.mono_font),
+                font_weight: Some(d.font_weight),
+                font_style: Some(d.font_style),
+                font_size: Some(d.font_size),
+                mono_font_size: Some(d.mono_font_size),
+                line_height: Some(d.line_height),
+                ..Default::default()
+            },
+            Page::AppearancePanel => SettingsPatch {
+                reset_format: Some(d.reset_format),
+                overview_layout: Some(d.overview_layout),
+                multi_account_layout: Some(d.multi_account_layout),
+                overview_max_providers: Some(d.overview_max_providers),
+                minimal_mode: Some(d.minimal_mode),
+                bars_show_used: Some(d.bars_show_used),
+                show_threshold_markers: Some(d.show_threshold_markers),
+                show_balances: Some(d.show_balances),
+                show_spend: Some(d.show_spend),
+                ..Default::default()
+            },
+            Page::GeneralStartup => SettingsPatch {
+                language: Some(d.language),
+                panel_on_startup: Some(d.panel_on_startup),
+                ..Default::default()
+            },
+            Page::GeneralRefresh => SettingsPatch {
+                refresh_interval_minutes: Some(d.refresh_interval_minutes),
+                refresh_on_panel_open: Some(d.refresh_on_panel_open),
+                low_power_enabled: Some(d.low_power_enabled),
+                refresh_adaptive_enabled: Some(d.refresh_adaptive_enabled),
+                ..Default::default()
+            },
+            Page::GeneralAlerts => SettingsPatch {
+                alert_threshold_percent: Some(d.alert_threshold_percent),
+                alert_session_threshold_percent: Some(d.alert_session_threshold_percent),
+                alert_weekly_threshold_percent: Some(d.alert_weekly_threshold_percent),
+                alerts_toast_enabled: Some(d.alerts_toast_enabled),
+                alerts_sound_enabled: Some(d.alerts_sound_enabled),
+                alert_sound_name: Some(d.alert_sound_name),
+                alerts_overlay_enabled: Some(d.alerts_overlay_enabled),
+                ..Default::default()
+            },
+            Page::GeneralKeys => SettingsPatch {
+                hotkey_panel_enabled: Some(d.hotkey_panel_enabled),
+                hotkey_panel_combo: Some(d.hotkey_panel_combo),
+                hotkey_cycle_enabled: Some(d.hotkey_cycle_enabled),
+                hotkey_cycle_combo: Some(d.hotkey_cycle_combo),
+                ..Default::default()
+            },
+            Page::GeneralData => SettingsPatch::default(),
+            Page::WidgetStyle => SettingsPatch {
+                widget_bg_opacity: Some(d.widget_bg_opacity),
+                widget_border_opacity: Some(d.widget_border_opacity),
+                widget_icons_opacity: Some(d.widget_icons_opacity),
+                widget_bars_opacity: Some(d.widget_bars_opacity),
+                ..Default::default()
+            },
+            Page::WidgetFunction => SettingsPatch {
+                widget_show_session: Some(d.widget_show_session),
+                widget_show_weekly: Some(d.widget_show_weekly),
+                widget_show_other: Some(d.widget_show_other),
+                widget_always_on_top: Some(d.widget_always_on_top),
+                widget_on_startup: Some(d.widget_on_startup),
+                ..Default::default()
+            },
+        };
+        if page == Page::GeneralStartup {
+            let _ = crate::autostart::set_enabled(false);
+            self.autostart_on = false;
+        }
+        self.apply(patch, cx);
+    }
+
     fn remove_provider(&mut self, provider: ProviderId, account_id: &str, cx: &mut Context<Self>) {
         // Verify the main vault entry is gone before dropping registry
         // state: a failed delete would otherwise resurrect the implicit
@@ -1045,6 +1137,7 @@ impl SettingsView {
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(t.bar_track)))
                     .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.confirming_reset = None;
                         if !searching
                             && this.expanded == Some(category)
                             && this.page.category() == category
@@ -1089,6 +1182,7 @@ impl SettingsView {
                         .cursor_pointer()
                         .bg(rgb(if active { t.accent } else { t.surface }))
                         .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.confirming_reset = None;
                             this.page = page;
                             this.expanded = Some(category);
                             cx.notify();
@@ -1156,6 +1250,56 @@ impl Render for SettingsView {
             Page::WidgetStyle => self.general_widget_style_pane(cx),
             Page::WidgetFunction => self.general_widget_function_pane(cx),
         });
+        let reset_row = if self.confirming_reset == Some(self.page) {
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .pt_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.critical))
+                        .child(self.t("settings.resetConfirm")),
+                )
+                .child(
+                    Button::new("reset-page-confirm")
+                        .label(self.t("settings.resetAction"))
+                        .small()
+                        .compact()
+                        .primary()
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            let page = this.page;
+                            this.confirming_reset = None;
+                            this.reset_current_page(page, cx);
+                        })),
+                )
+                .child(
+                    Button::new("reset-page-cancel")
+                        .label(self.t("auth.cancel"))
+                        .small()
+                        .compact()
+                        .secondary()
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            this.confirming_reset = None;
+                            cx.notify();
+                        })),
+                )
+        } else {
+            div().flex().justify_end().pt_2().child(
+                Button::new("reset-page")
+                    .label(self.t("settings.resetPage"))
+                    .small()
+                    .compact()
+                    .secondary()
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.confirming_reset = Some(this.page);
+                        cx.notify();
+                    })),
+            )
+        };
+        content = content.child(reset_row);
         if let Some(message) = &self.message {
             content = content.child(
                 div()
