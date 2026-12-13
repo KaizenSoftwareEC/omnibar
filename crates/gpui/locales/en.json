@@ -87,6 +87,19 @@
     "lowPower": "Low-power mode (refresh at most every 30 min)",
     "refreshAdaptive": "Adaptive refresh (faster right after use)",
     "refreshOnOpen": "Refresh when I open the panel",
+    "panelDisplay": "Panel display",
+    "resetFormat": "Reset time",
+    "resetCountdown": "Countdown",
+    "resetClock": "Clock time",
+    "minimalMode": "Minimal mode (only short and weekly windows)",
+    "barsShowUsed": "Bars show used instead of remaining",
+    "showThresholdMarkers": "Threshold markers on bars",
+    "showBalances": "Show balances and credits",
+    "showSpend": "Show today's change",
+    "overviewLayout": "Overview layout",
+    "layoutDetailed": "Detailed",
+    "layoutCompact": "Compact",
+    "maxProviders": "Max providers on overview",
     "alertThreshold": "Warn me when less than (%) remains",
     "alertSessionThreshold": "Short window (5h) threshold (%)",
     "alertWeeklyThreshold": "Weekly window threshold (%)",
@@ -165,5 +178,9 @@
     "credentialTitle": "Your {{provider}} sign-in expires soon",
     "credentialBody": "We will refresh it automatically, but you may need to sign in again.",
     "overlayDismiss": "Tap to dismiss"
+  },
+  "panel": {
+    "resetIn": "resets in {{when}}",
+    "resetAt": "resets at {{when}}"
   }
 }

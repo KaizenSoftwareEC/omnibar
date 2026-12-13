@@ -87,6 +87,19 @@
     "lowPower": "Modo de bajo consumo (actualizar como máximo cada 30 min)",
     "refreshAdaptive": "Actualización adaptativa (más rápida justo tras usarla)",
     "refreshOnOpen": "Actualizar cuando abro el panel",
+    "panelDisplay": "Visualización del panel",
+    "resetFormat": "Renovación",
+    "resetCountdown": "Cuenta regresiva",
+    "resetClock": "Hora del reloj",
+    "minimalMode": "Modo minimal (solo ventanas corta y semanal)",
+    "barsShowUsed": "Las barras muestran lo usado en vez de lo restante",
+    "showThresholdMarkers": "Marcadores de umbral en las barras",
+    "showBalances": "Mostrar saldos y créditos",
+    "showSpend": "Mostrar el cambio de hoy",
+    "overviewLayout": "Diseño del resumen",
+    "layoutDetailed": "Detallado",
+    "layoutCompact": "Compacto",
+    "maxProviders": "Máx. proveedores en el resumen",
     "alertThreshold": "Avisarme cuando quede menos de (%)",
     "alertSessionThreshold": "Umbral de ventana corta (5 h) (%)",
     "alertWeeklyThreshold": "Umbral de ventana semanal (%)",
@@ -165,5 +178,9 @@
     "credentialTitle": "Tu sesión de {{provider}} vence pronto",
     "credentialBody": "La renovaremos automáticamente, pero es posible que debas iniciar sesión otra vez.",
     "overlayDismiss": "Toca para cerrar"
+  },
+  "panel": {
+    "resetIn": "se renueva en {{when}}",
+    "resetAt": "se renueva a las {{when}}"
   }
 }

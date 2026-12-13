@@ -10,6 +10,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_max_providers() -> u64 {
+    6
+}
+
 /// Per-provider alert threshold override, persisted by vault id ("claude", …).
 /// `disabled` wins over `custom_percent`; neither set means follow the global
 /// threshold. Absent providers follow the global threshold too.
@@ -90,6 +94,30 @@ pub struct AppSettings {
     /// Fetch fresh snapshots when the panel opens. Default on.
     #[serde(default = "default_true")]
     pub refresh_on_panel_open: bool,
+    /// Panel display (ROADMAP §6): reset format "countdown" | "clock".
+    #[serde(default)]
+    pub reset_format: String,
+    /// Minimal detail view: only session/weekly windows, no trend/daily/plan.
+    #[serde(default)]
+    pub minimal_mode: bool,
+    /// Bars fill by used percent instead of remaining. Default off.
+    #[serde(default)]
+    pub bars_show_used: bool,
+    /// Threshold marker ticks on quota bars. Default on.
+    #[serde(default = "default_true")]
+    pub show_threshold_markers: bool,
+    /// Balance/credit lines on cards. Default on.
+    #[serde(default = "default_true")]
+    pub show_balances: bool,
+    /// Today-change (spend) line in the detail view. Default on.
+    #[serde(default = "default_true")]
+    pub show_spend: bool,
+    /// Overview card layout: "detailed" | "compact".
+    #[serde(default)]
+    pub overview_layout: String,
+    /// Max provider cards on the overview (1..=6). Default 6.
+    #[serde(default = "default_max_providers")]
+    pub overview_max_providers: u64,
     pub alert_threshold_percent: f64,
     /// Windows toast on threshold breach (ROADMAP §1). Default on.
     #[serde(default = "default_true")]
@@ -135,6 +163,14 @@ impl Default for AppSettings {
             low_power_enabled: false,
             refresh_adaptive_enabled: false,
             refresh_on_panel_open: true,
+            reset_format: "countdown".to_string(),
+            minimal_mode: false,
+            bars_show_used: false,
+            show_threshold_markers: true,
+            show_balances: true,
+            show_spend: true,
+            overview_layout: "detailed".to_string(),
+            overview_max_providers: 6,
             alert_threshold_percent: 20.0,
             alerts_toast_enabled: true,
             alerts_sound_enabled: false,
@@ -236,6 +272,13 @@ impl AppSettings {
             self.line_height = self.line_height.clamp(1.0, 2.5);
         }
         self.refresh_interval_minutes = snap_refresh_interval(self.refresh_interval_minutes);
+        if !matches!(self.reset_format.as_str(), "countdown" | "clock") {
+            self.reset_format = "countdown".to_string();
+        }
+        if !matches!(self.overview_layout.as_str(), "detailed" | "compact") {
+            self.overview_layout = "detailed".to_string();
+        }
+        self.overview_max_providers = self.overview_max_providers.clamp(1, 6);
         if !self.alert_threshold_percent.is_finite() {
             self.alert_threshold_percent = 20.0;
         }
@@ -344,6 +387,14 @@ pub struct SettingsPatch {
     pub low_power_enabled: Option<bool>,
     pub refresh_adaptive_enabled: Option<bool>,
     pub refresh_on_panel_open: Option<bool>,
+    pub reset_format: Option<String>,
+    pub minimal_mode: Option<bool>,
+    pub bars_show_used: Option<bool>,
+    pub show_threshold_markers: Option<bool>,
+    pub show_balances: Option<bool>,
+    pub show_spend: Option<bool>,
+    pub overview_layout: Option<String>,
+    pub overview_max_providers: Option<u64>,
     pub alert_threshold_percent: Option<f64>,
     pub alerts_toast_enabled: Option<bool>,
     pub alerts_sound_enabled: Option<bool>,
@@ -401,6 +452,30 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.refresh_on_panel_open {
         updated.refresh_on_panel_open = v;
+    }
+    if let Some(v) = patch.reset_format {
+        updated.reset_format = v;
+    }
+    if let Some(v) = patch.minimal_mode {
+        updated.minimal_mode = v;
+    }
+    if let Some(v) = patch.bars_show_used {
+        updated.bars_show_used = v;
+    }
+    if let Some(v) = patch.show_threshold_markers {
+        updated.show_threshold_markers = v;
+    }
+    if let Some(v) = patch.show_balances {
+        updated.show_balances = v;
+    }
+    if let Some(v) = patch.show_spend {
+        updated.show_spend = v;
+    }
+    if let Some(v) = patch.overview_layout {
+        updated.overview_layout = v;
+    }
+    if let Some(v) = patch.overview_max_providers {
+        updated.overview_max_providers = v;
     }
     if let Some(alert_threshold_percent) = patch.alert_threshold_percent {
         updated.alert_threshold_percent = alert_threshold_percent;
@@ -627,6 +702,73 @@ mod tests {
         assert!(updated.low_power_enabled);
         assert!(updated.refresh_adaptive_enabled);
         assert!(!updated.refresh_on_panel_open);
+    }
+
+    #[test]
+    fn display_defaults_and_legacy() {
+        let s = AppSettings::default();
+        assert_eq!(s.reset_format, "countdown");
+        assert!(!s.minimal_mode);
+        assert!(!s.bars_show_used);
+        assert!(s.show_threshold_markers);
+        assert!(s.show_balances);
+        assert!(s.show_spend);
+        assert_eq!(s.overview_layout, "detailed");
+        assert_eq!(s.overview_max_providers, 6);
+
+        let legacy: AppSettings = serde_json::from_str::<AppSettings>(r#"{"language":"es"}"#)
+            .expect("legacy")
+            .normalized();
+        assert_eq!(legacy.reset_format, "countdown");
+        assert!(legacy.show_threshold_markers && legacy.show_balances && legacy.show_spend);
+        assert_eq!(legacy.overview_layout, "detailed");
+        assert_eq!(legacy.overview_max_providers, 6);
+    }
+
+    #[test]
+    fn display_normalization_whitelists_and_clamps() {
+        let mut s = AppSettings::default();
+        s.reset_format = "bogus".into();
+        s.overview_layout = "wide".into();
+        s.overview_max_providers = 0;
+        let s = s.normalized();
+        assert_eq!(s.reset_format, "countdown");
+        assert_eq!(s.overview_layout, "detailed");
+        assert_eq!(s.overview_max_providers, 1);
+
+        let mut s = AppSettings::default();
+        s.reset_format = "clock".into();
+        s.overview_layout = "compact".into();
+        s.overview_max_providers = 99;
+        let s = s.normalized();
+        assert_eq!(s.reset_format, "clock");
+        assert_eq!(s.overview_layout, "compact");
+        assert_eq!(s.overview_max_providers, 6);
+    }
+
+    #[test]
+    fn display_patch_applies_all_fields() {
+        let state = AppState::new();
+        let updated = settings_update(
+            &state,
+            SettingsPatch {
+                reset_format: Some("clock".into()),
+                minimal_mode: Some(true),
+                bars_show_used: Some(true),
+                show_threshold_markers: Some(false),
+                show_balances: Some(false),
+                show_spend: Some(false),
+                overview_layout: Some("compact".into()),
+                overview_max_providers: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.reset_format, "clock");
+        assert!(updated.minimal_mode && updated.bars_show_used);
+        assert!(!updated.show_threshold_markers && !updated.show_balances && !updated.show_spend);
+        assert_eq!(updated.overview_layout, "compact");
+        assert_eq!(updated.overview_max_providers, 2);
     }
 }
 

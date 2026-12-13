@@ -6,10 +6,7 @@ use super::i18n::Locales;
 use super::shell::{toggle_settings_window, Shell};
 use super::themes;
 use crate::{config_dir, tokio_runtime};
-use core::{
-    configured_panel_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus,
-    CRITICAL_REMAINING_PERCENT,
-};
+use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus};
 use gpui::{
     div, px, rgb, App, AppContext, Context, Div, InteractiveElement, IntoElement, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -90,21 +87,43 @@ pub(crate) struct PanelView {
     content_scroll: gpui::ScrollHandle,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum CardVariant {
+    /// Overview, full detail.
+    Detailed,
+    /// Overview, denser cards (no plan/balances, tighter).
+    Compact,
+    /// Provider detail page card (minimal mode filters windows).
+    Detail,
+}
+
 impl PanelView {
-    fn card(&self, snap: &ProviderSnapshot, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = crate::themes::theme_tokens(&current_settings(&self.shell.service).theme);
-        let critical = snap.is_critical(CRITICAL_REMAINING_PERCENT);
+    fn card(
+        &self,
+        snap: &ProviderSnapshot,
+        cx: &mut Context<Self>,
+        variant: CardVariant,
+    ) -> impl IntoElement {
+        let settings = current_settings(&self.shell.service);
+        let t = crate::themes::theme_tokens(&settings.theme);
+        let alert_cfg = settings.alert_config();
+        let compact = variant == CardVariant::Compact;
+        let minimal_detail = variant == CardVariant::Detail && settings.minimal_mode;
         let provider = snap.provider;
-        let mut card = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .bg(rgb(t.surface))
-            .border_1()
-            .border_color(rgb(if critical { t.critical } else { t.surface_edge }))
-            .rounded_md()
-            .shadow(vec![gpui::BoxShadow {
+        let window_threshold = |w: &core::QuotaWindow| {
+            alert_cfg.threshold_for(
+                provider,
+                core::alerts::classify_window(&w.id, w.window_seconds),
+            )
+        };
+        let critical = snap.windows.iter().any(|w| {
+            let r = w.remaining_percent();
+            r <= 0.0 || window_threshold(w).is_some_and(|thr| r < thr)
+        });
+        let shadow = if compact {
+            vec![]
+        } else {
+            vec![gpui::BoxShadow {
                 color: {
                     let mut c = rgb(0x000000);
                     c.a = 0.35;
@@ -114,41 +133,102 @@ impl PanelView {
                 blur_radius: px(8.),
                 spread_radius: px(0.),
                 inset: false,
-            }])
+            }]
+        };
+        let bar_h = if compact { 8.0 } else { 12.0 };
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .bg(rgb(t.surface))
+            .border_1()
+            .border_color(rgb(if critical { t.critical } else { t.surface_edge }))
+            .rounded_md()
+            .shadow(shadow)
             .id(SharedString::from(format!("card-{}", provider.vault_id())))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _e, _w, cx| {
                 this.detail = Some(provider);
                 this.message = None;
                 cx.notify();
-            }))
-            .child(
+            }));
+        if compact {
+            card = card.p_2().gap_1();
+        }
+        let mut header = div().flex().justify_between().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(provider_icon(provider))
+                .child(div().text_base().child(provider.display_name().to_string())),
+        );
+        if !compact && !minimal_detail {
+            header = header.child(
                 div()
-                    .flex()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(provider_icon(provider))
-                            .child(div().text_base().child(provider.display_name().to_string())),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(t.text_dim))
-                            .child(snap.plan.clone().unwrap_or_default()),
-                    ),
+                    .text_sm()
+                    .text_color(rgb(t.text_dim))
+                    .child(snap.plan.clone().unwrap_or_default()),
             );
+        }
+        card = card.child(header);
 
         for window in &snap.windows {
+            if minimal_detail
+                && core::alerts::classify_window(&window.id, window.window_seconds)
+                    == core::alerts::WindowKind::Other
+            {
+                continue;
+            }
             let remaining = window.remaining_percent();
-            let fill = if remaining < CRITICAL_REMAINING_PERCENT {
+            let used = window.used_percent.clamp(0.0, 100.0);
+            let shown_pct = if settings.bars_show_used {
+                used
+            } else {
+                remaining
+            };
+            let threshold = window_threshold(window);
+            let fill = if remaining <= 0.0 || threshold.is_some_and(|thr| remaining < thr) {
                 t.critical
             } else {
                 t.accent
             };
+            let mut label_row = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().child(self.window_label(window)));
+            if let Some(reset) = self.reset_text(window, &settings) {
+                label_row =
+                    label_row.child(div().text_xs().text_color(rgb(t.text_dim)).child(reset));
+            }
+            let mut track = div()
+                .w(px(BAR_TRACK_PX))
+                .h(px(bar_h))
+                .rounded_full()
+                .bg(rgb(t.bar_track))
+                .relative()
+                .child(
+                    div()
+                        .h_full()
+                        .w(px(BAR_TRACK_PX * (shown_pct / 100.0) as f32))
+                        .rounded_full()
+                        .bg(rgb(fill)),
+                );
+            if settings.show_threshold_markers {
+                if let Some(thr) = threshold {
+                    track = track.child(
+                        div()
+                            .absolute()
+                            .left(px(BAR_TRACK_PX * (thr.clamp(0.0, 100.0) / 100.0) as f32))
+                            .top(px(0.))
+                            .w(px(2.))
+                            .h_full()
+                            .bg(rgb(t.critical)),
+                    );
+                }
+            }
             card = card.child(
                 div()
                     .flex()
@@ -159,31 +239,20 @@ impl PanelView {
                             .flex()
                             .justify_between()
                             .text_sm()
-                            .child(div().child(self.window_label(window)))
-                            .child(div().child(format!("{remaining:.0}%"))),
+                            .child(label_row)
+                            .child(div().child(format!("{shown_pct:.0}%"))),
                     )
-                    .child(
-                        div()
-                            .w(px(BAR_TRACK_PX))
-                            .h(px(12.0))
-                            .rounded_full()
-                            .bg(rgb(t.bar_track))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(px(BAR_TRACK_PX * (remaining / 100.0) as f32))
-                                    .rounded_full()
-                                    .bg(rgb(fill)),
-                            ),
-                    ),
+                    .child(track),
             );
         }
 
-        for balance in &snap.balances {
-            card = card.child(div().text_sm().text_color(rgb(t.text_dim)).child(format!(
-                "{}: {} {}",
-                balance.label, balance.amount, balance.currency
-            )));
+        if settings.show_balances && !compact {
+            for balance in &snap.balances {
+                card = card.child(div().text_sm().text_color(rgb(t.text_dim)).child(format!(
+                    "{}: {} {}",
+                    balance.label, balance.amount, balance.currency
+                )));
+            }
         }
 
         // `detail` may carry an i18n key (translated via the shared
@@ -201,6 +270,29 @@ impl PanelView {
         card
     }
 
+    /// Localized reset caption for one window (countdown or clock per settings).
+    fn reset_text(
+        &self,
+        window: &core::QuotaWindow,
+        settings: &service::AppSettings,
+    ) -> Option<String> {
+        let resets = window.resets_at_unix?;
+        if settings.reset_format == "clock" {
+            Some(self.locales.t_repl(
+                &self.lang,
+                "panel.resetAt",
+                &[("when", &clock_hhmm(resets))],
+            ))
+        } else {
+            let diff = (resets - service::now_unix()).max(0);
+            Some(self.locales.t_repl(
+                &self.lang,
+                "panel.resetIn",
+                &[("when", &countdown_text(diff))],
+            ))
+        }
+    }
+
     fn window_label(&self, window: &core::QuotaWindow) -> String {
         if window.label.contains('.') {
             self.locales.t(&self.lang, &window.label)
@@ -210,7 +302,8 @@ impl PanelView {
     }
 
     fn detail_view(&self, snap: &ProviderSnapshot, cx: &mut Context<Self>) -> Div {
-        let t = crate::themes::theme_tokens(&current_settings(&self.shell.service).theme);
+        let settings = current_settings(&self.shell.service);
+        let t = crate::themes::theme_tokens(&settings.theme);
         let provider = snap.provider;
         let samples: Vec<core::history::UsageSample> = self
             .shell
@@ -240,7 +333,7 @@ impl PanelView {
                         .child(self.locales.t(&self.lang, "nav.back")),
                 ),
         );
-        pane = pane.child(self.card(snap, cx));
+        pane = pane.child(self.card(snap, cx, CardVariant::Detail));
 
         // 24h trend: short (5h/session) + long (7d/week) windows.
         let is_long = |w: &core::QuotaWindow| {
@@ -340,7 +433,9 @@ impl PanelView {
                     .child(self.locales.t(&self.lang, "stats.notEnough")),
             );
         }
-        pane = pane.child(trend);
+        if !settings.minimal_mode {
+            pane = pane.child(trend);
+        }
 
         // Last-7-days usage change for the longest window (core daily_deltas).
         if let Some(primary) = snap
@@ -415,7 +510,7 @@ impl PanelView {
                         ),
                 )
                 .child(bars);
-            if today_delta > 0.0 {
+            if today_delta > 0.0 && settings.show_spend {
                 daily = daily.child(div().text_sm().text_color(rgb(t.accent)).child(
                     self.locales.t_repl(
                         &self.lang,
@@ -424,68 +519,120 @@ impl PanelView {
                     ),
                 ));
             }
-            pane = pane.child(daily);
+            if !settings.minimal_mode {
+                pane = pane.child(daily);
+            }
         }
 
         // CSV export of this provider's samples (core writer).
-        pane = pane.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .id(SharedString::from("detail-export"))
-                        .px_3()
-                        .py_1()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .bg(rgb(t.surface))
-                        .border_1()
-                        .border_color(rgb(t.surface_edge))
-                        .hover(move |s| s.bg(rgb(t.surface_edge)))
-                        .on_click(cx.listener(move |this, _e, _w, cx| {
-                            let mut filtered: Vec<core::history::UsageSample> = this
-                                .shell
-                                .service
-                                .history
-                                .lock()
-                                .map(|h| {
-                                    h.iter()
-                                        .filter(|s| s.provider == provider)
-                                        .cloned()
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            filtered.sort_by_key(|s| s.sampled_at_unix);
-                            let csv = core::history::samples_to_csv(&filtered);
-                            let path = config_dir()
-                                .unwrap_or_default()
-                                .join(format!("history-{}.csv", provider.vault_id()));
-                            match std::fs::write(&path, csv) {
-                                Ok(()) => this.message = Some(path.display().to_string()),
-                                Err(_) => {
-                                    this.message =
-                                        Some(this.locales.t(&this.lang, "settings.configFailed"))
+        if !settings.minimal_mode {
+            pane = pane.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(SharedString::from("detail-export"))
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(rgb(t.surface))
+                            .border_1()
+                            .border_color(rgb(t.surface_edge))
+                            .hover(move |s| s.bg(rgb(t.surface_edge)))
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                let mut filtered: Vec<core::history::UsageSample> = this
+                                    .shell
+                                    .service
+                                    .history
+                                    .lock()
+                                    .map(|h| {
+                                        h.iter()
+                                            .filter(|s| s.provider == provider)
+                                            .cloned()
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                filtered.sort_by_key(|s| s.sampled_at_unix);
+                                let csv = core::history::samples_to_csv(&filtered);
+                                let path = config_dir()
+                                    .unwrap_or_default()
+                                    .join(format!("history-{}.csv", provider.vault_id()));
+                                match std::fs::write(&path, csv) {
+                                    Ok(()) => this.message = Some(path.display().to_string()),
+                                    Err(_) => {
+                                        this.message = Some(
+                                            this.locales.t(&this.lang, "settings.configFailed"),
+                                        )
+                                    }
                                 }
-                            }
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .text_sm()
-                                .child(self.locales.t(&self.lang, "stats.export")),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(t.text_dim))
-                        .child(self.message.clone().unwrap_or_default()),
-                ),
-        );
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .child(self.locales.t(&self.lang, "stats.export")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.text_dim))
+                            .child(self.message.clone().unwrap_or_default()),
+                    ),
+            );
+        }
         pane
     }
+}
+
+fn countdown_text(secs: i64) -> String {
+    let d = secs / 86_400;
+    let h = (secs % 86_400) / 3_600;
+    let m = (secs % 3_600) / 60;
+    if d > 0 {
+        format!("{d}d {h}h")
+    } else if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{m}m")
+    }
+}
+
+fn utc_hhmm(unix: i64) -> String {
+    let s = unix.rem_euclid(86_400);
+    format!("{:02}:{:02}", s / 3_600, (s % 3_600) / 60)
+}
+
+#[cfg(windows)]
+fn clock_hhmm(unix: i64) -> String {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
+    use windows::Win32::System::Time::FileTimeToSystemTime;
+    let ticks = (unix as i128 + 11_644_473_600i128) * 10_000_000;
+    if ticks < 0 || ticks > u64::MAX as i128 {
+        return utc_hhmm(unix);
+    }
+    let ticks = ticks as u64;
+    let ft = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut local = FILETIME::default();
+    let mut st = SYSTEMTIME::default();
+    if unsafe { FileTimeToLocalFileTime(&ft as *const _, &mut local as *mut _) }.is_ok()
+        && unsafe { FileTimeToSystemTime(&local, &mut st) }.is_ok()
+    {
+        return format!("{:02}:{:02}", st.wHour, st.wMinute);
+    }
+    utc_hhmm(unix)
+}
+
+#[cfg(not(windows))]
+fn clock_hhmm(unix: i64) -> String {
+    utc_hhmm(unix)
 }
 
 impl Render for PanelView {
@@ -531,8 +678,13 @@ impl Render for PanelView {
                     ),
             );
         } else {
-            for snap in &panel {
-                content = content.child(self.card(snap, cx));
+            let variant = if s.overview_layout == "compact" {
+                CardVariant::Compact
+            } else {
+                CardVariant::Detailed
+            };
+            for snap in panel.iter().take(s.overview_max_providers as usize) {
+                content = content.child(self.card(snap, cx, variant));
             }
         }
 
