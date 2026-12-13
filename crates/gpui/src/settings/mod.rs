@@ -854,11 +854,14 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Move one account up/down within its provider group. Display
-    /// order is registry order (stable provider sort), so this rewrites
-    /// the provider's registry entries in the new order — materializing
-    /// the implicit "default" account explicitly when it moves — and
-    /// the panel/widget follow on the next refresh.
+    /// Move one account up/down in the global account order (across
+    /// providers). Display order everywhere (panel, widget) is this
+    /// registry order, so the move reflects immediately on refresh.
+    /// The provider's registry entries are rewritten in the new global
+    /// order, materializing implicit "default" accounts explicitly —
+    /// except when a provider already sits at the 10-entry registry
+    /// cap, where its implicit default stays unregistered (it resolves
+    /// right after that provider's last entry either way).
     fn move_account(
         &mut self,
         provider: ProviderId,
@@ -867,37 +870,69 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let settings = current_settings(&self.state);
-        let has_default = self
-            .state
-            .store
-            .get(provider, "default")
-            .ok()
-            .flatten()
-            .is_some_and(|v| !v.trim().is_empty());
-        let resolved = settings.resolved_accounts(provider, has_default);
-        let order: Vec<String> = resolved.iter().map(|(id, _)| id.clone()).collect();
-        let Some(new_order) = moved_account_order(&order, account_id, dir) else {
+        let global = settings.resolved_accounts_global(&|p| {
+            self.state
+                .store
+                .get(p, "default")
+                .ok()
+                .flatten()
+                .is_some_and(|v| !v.trim().is_empty())
+        });
+        let keys: Vec<String> = global
+            .iter()
+            .map(|(p, id, _)| format!("{}:{id}", p.vault_id()))
+            .collect();
+        let key = format!("{}:{account_id}", provider.vault_id());
+        let Some(new_keys) = moved_account_order(&keys, &key, dir) else {
             return;
         };
-        let vault = provider.vault_id().to_string();
-        let labels: std::collections::HashMap<String, Option<String>> =
-            resolved.into_iter().collect();
+        let vaults: std::collections::HashSet<&str> = new_keys
+            .iter()
+            .map(|k| k.split(':').next().unwrap_or(""))
+            .collect();
+        let mut labels: std::collections::HashMap<(String, String), Option<String>> =
+            Default::default();
+        for (p, id, label) in &global {
+            labels.insert((p.vault_id().to_string(), id.clone()), label.clone());
+        }
+        let registered: std::collections::HashSet<(String, String)> = settings
+            .provider_accounts
+            .iter()
+            .map(|a| (a.provider.clone(), a.id.clone()))
+            .collect();
+        let mut counts: std::collections::HashMap<&str, usize> = Default::default();
+        for k in &new_keys {
+            *counts.entry(k.split(':').next().unwrap_or("")).or_insert(0) += 1;
+        }
         let mut accounts = settings.provider_accounts.clone();
         let first_idx = accounts
             .iter()
-            .position(|a| a.provider == vault)
+            .position(|a| vaults.contains(a.provider.as_str()))
             .unwrap_or(accounts.len());
-        accounts.retain(|a| a.provider != vault);
+        let key_set: std::collections::HashSet<&str> =
+            new_keys.iter().map(|k| k.as_str()).collect();
+        accounts.retain(|a| !key_set.contains(format!("{}:{}", a.provider, a.id).as_str()));
         let insert_at = first_idx.min(accounts.len());
-        for (i, id) in new_order.iter().enumerate() {
+        let mut inserted = 0usize;
+        for key in &new_keys {
+            let (vault, id) = key.split_once(':').unwrap_or((key.as_str(), ""));
+            let implicit_default =
+                id == "default" && !registered.contains(&(vault.to_string(), id.to_string()));
+            if implicit_default && counts[vault] > 10 {
+                continue;
+            }
             accounts.insert(
-                insert_at + i,
+                insert_at + inserted,
                 AccountMeta {
-                    provider: vault.clone(),
-                    id: id.clone(),
-                    label: labels.get(id).cloned().unwrap_or(None),
+                    provider: vault.to_string(),
+                    id: id.to_string(),
+                    label: labels
+                        .get(&(vault.to_string(), id.to_string()))
+                        .cloned()
+                        .unwrap_or(None),
                 },
             );
+            inserted += 1;
         }
         self.apply(
             SettingsPatch {
@@ -1038,28 +1073,33 @@ impl SettingsView {
                 for page in visible_pages {
                     let active = self.page == page;
                     let sub_label = self.t(page.label_key());
+                    let mut sub_row = div()
+                        .id(SharedString::from(format!("nav-{}", page.label_key())))
+                        .w_full()
+                        .pl(px(26.0))
+                        .pr_2()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .bg(rgb(if active { t.accent } else { t.surface }))
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.page = page;
+                            this.expanded = Some(category);
+                            cx.notify();
+                        }));
+                    // Hovering the selected row keeps the accent
+                    // background (and its contrasting bg-colored text)
+                    // instead of washing out to the hover color.
+                    if !active {
+                        sub_row = sub_row.hover(|s| s.bg(rgb(t.bar_track)));
+                    }
                     col = col.child(
-                        div()
-                            .id(SharedString::from(format!("nav-{}", page.label_key())))
-                            .w_full()
-                            .pl(px(26.0))
-                            .pr_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(rgb(if active { t.accent } else { t.surface }))
-                            .hover(|s| s.bg(rgb(t.bar_track)))
-                            .on_click(cx.listener(move |this, _e, _w, cx| {
-                                this.page = page;
-                                this.expanded = Some(category);
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(rgb(if active { t.bg } else { t.text }))
-                                    .child(sub_label),
-                            ),
+                        sub_row.child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(if active { t.bg } else { t.text }))
+                                .child(sub_label),
+                        ),
                     );
                 }
             }

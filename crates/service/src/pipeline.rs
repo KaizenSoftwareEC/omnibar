@@ -6,7 +6,7 @@ use crate::state::{record_samples, AppState};
 use core::providers::{
     parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
 };
-use core::{sort_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus};
+use core::{ProviderId, ProviderSnapshot, SnapshotStatus};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -338,53 +338,45 @@ pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
         .user_agent("OmniBar/0.1.0")
         .build()
         .unwrap_or_default();
-    let mut out = Vec::with_capacity(4);
     let settings = crate::settings::current_settings(state);
 
     // Collect every resolvable account first, then fetch them
     // concurrently: with up to 10 accounts per provider, one slow or
     // hanging account must not delay every later account in the cycle.
-    // `join_all` preserves job order; the final sort below re-orders by
-    // provider/account anyway. Shared state touched by concurrent
-    // resolves (snapshot cache, history, settings) is mutex-guarded.
+    // `join_all` preserves job order (global registry order), so the
+    // emitted snapshots follow the user's account order across
+    // providers. Shared state touched by concurrent resolves (snapshot
+    // cache, history, settings) is mutex-guarded.
     struct Job {
         provider: ProviderId,
         account_id: String,
         account_label: Option<String>,
         stored: core::auth::StoredCredential,
     }
+    let global = settings
+        .resolved_accounts_global(&|p| crate::state::has_stored_credential(state, p, "default"));
+    let mut slots: Vec<Option<ProviderSnapshot>> = Vec::with_capacity(global.len());
     let mut jobs: Vec<Job> = Vec::new();
-    for provider in ProviderId::all_ordered() {
-        let has_default = crate::state::has_stored_credential(state, provider, "default");
-        let accounts = settings.resolved_accounts(provider, has_default);
-        if accounts.is_empty() {
-            out.push(empty_snapshot(
-                provider,
-                "default",
-                None,
-                SnapshotStatus::AuthRequired,
-                login_hint(provider),
-            ));
-            continue;
-        }
-        for (account_id, account_label) in accounts {
-            let Some(stored) = crate::state::load_stored_credential(state, provider, &account_id)
-            else {
-                out.push(empty_snapshot(
-                    provider,
-                    &account_id,
-                    account_label,
-                    SnapshotStatus::AuthRequired,
-                    login_hint(provider),
-                ));
-                continue;
-            };
-            jobs.push(Job {
-                provider,
+    let mut covered: std::collections::HashSet<ProviderId> = Default::default();
+    for (provider, account_id, account_label) in &global {
+        covered.insert(*provider);
+        match crate::state::load_stored_credential(state, *provider, account_id) {
+            Some(stored) => {
+                slots.push(None);
+                jobs.push(Job {
+                    provider: *provider,
+                    account_id: account_id.clone(),
+                    account_label: account_label.clone(),
+                    stored,
+                });
+            }
+            None => slots.push(Some(empty_snapshot(
+                *provider,
                 account_id,
-                account_label,
-                stored,
-            });
+                account_label.clone(),
+                SnapshotStatus::AuthRequired,
+                login_hint(*provider),
+            ))),
         }
     }
     let resolved = futures::future::join_all(jobs.iter().map(|job| {
@@ -398,8 +390,25 @@ pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
         )
     }))
     .await;
-    out.extend(resolved);
-    sort_snapshots(&mut out); // alphabetical by provider, then account (S1)
+    let mut resolved_iter = resolved.into_iter();
+    let mut out: Vec<ProviderSnapshot> = slots
+        .into_iter()
+        .map(|slot| {
+            slot.or_else(|| resolved_iter.next())
+                .expect("job result slot")
+        })
+        .collect();
+    for provider in ProviderId::all_ordered() {
+        if !covered.contains(&provider) {
+            out.push(empty_snapshot(
+                provider,
+                "default",
+                None,
+                SnapshotStatus::AuthRequired,
+                login_hint(provider),
+            ));
+        }
+    }
     out
 }
 

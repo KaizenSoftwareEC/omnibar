@@ -590,6 +590,45 @@ impl AppSettings {
         out
     }
 
+    /// All resolved accounts across providers, in global display order:
+    /// registry order first (the user's reorder), with each provider's
+    /// implicit legacy "default" (credential present but unregistered)
+    /// inserted after that provider's last registered entry; providers
+    /// with only an implicit default append at the end in provider
+    /// order (so a fresh install keeps the alphabetical grouping).
+    pub fn resolved_accounts_global(
+        &self,
+        has_default: &dyn Fn(ProviderId) -> bool,
+    ) -> Vec<(ProviderId, String, Option<String>)> {
+        let mut out: Vec<(ProviderId, String, Option<String>)> = Vec::new();
+        let mut seen: std::collections::HashSet<(String, String)> = Default::default();
+        for a in &self.provider_accounts {
+            let Some(provider) = ProviderId::all_ordered()
+                .into_iter()
+                .find(|p| p.vault_id() == a.provider)
+            else {
+                continue;
+            };
+            if seen.insert((a.provider.clone(), a.id.clone())) {
+                out.push((provider, a.id.clone(), a.label.clone()));
+            }
+        }
+        for provider in ProviderId::all_ordered() {
+            if !has_default(provider) {
+                continue;
+            }
+            if !seen.insert((provider.vault_id().to_string(), "default".to_string())) {
+                continue;
+            }
+            let idx = match out.iter().rposition(|(p, _, _)| *p == provider) {
+                Some(last) => last + 1,
+                None => out.len(),
+            };
+            out.insert(idx, (provider, "default".to_string(), None));
+        }
+        out
+    }
+
     /// Build the pure evaluator config from the persisted alert fields.
     pub fn alert_config(&self) -> core::alerts::AlertConfig {
         let mut per_provider = HashMap::new();
@@ -1587,6 +1626,40 @@ mod refresh_verify_probe {
     }
 
     #[test]
+    #[test]
+    fn resolved_accounts_global_interleaves_registry_and_implicit_defaults() {
+        let meta = |pr: &str, id: &str, l: Option<&str>| AccountMeta {
+            provider: pr.into(),
+            id: id.into(),
+            label: l.map(str::to_string),
+        };
+        let s = AppSettings {
+            provider_accounts: vec![
+                meta("kimi", "acc-1", None),
+                meta("antigravity", "acc-2", Some("B")),
+            ],
+            ..Default::default()
+        };
+        // Implicit defaults: kimi has none registered (has_default true) ->
+        // inserted after kimi's last entry; claude has none at all ->
+        // alphabetical position by provider display name.
+        let out =
+            s.resolved_accounts_global(&|p| matches!(p, ProviderId::Kimi | ProviderId::Claude));
+        let keys: Vec<(String, String)> = out
+            .iter()
+            .map(|(p, id, _)| (p.vault_id().to_string(), id.clone()))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                ("kimi".to_string(), "acc-1".to_string()),
+                ("kimi".to_string(), "default".to_string()),
+                ("antigravity".to_string(), "acc-2".to_string()),
+                ("claude".to_string(), "default".to_string()),
+            ]
+        );
+    }
+
     #[test]
     fn registry_rejects_separator_account_ids() {
         // Ids are interpolated into vault entry names ("{id}:refresh")

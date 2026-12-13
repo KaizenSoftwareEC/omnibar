@@ -96,7 +96,9 @@ fn snap(provider: ProviderId, status: SnapshotStatus) -> ProviderSnapshot {
 }
 
 #[test]
-fn configured_panel_snapshots_drops_auth_required_and_sorts() {
+fn configured_panel_snapshots_drops_auth_required_and_preserves_order() {
+    // Display order is caller-defined (service registry order): the
+    // filter only drops AuthRequired, it must not re-sort.
     let snaps = vec![
         snap(ProviderId::Kimi, SnapshotStatus::Ok),
         snap(ProviderId::Claude, SnapshotStatus::AuthRequired),
@@ -107,7 +109,7 @@ fn configured_panel_snapshots_drops_auth_required_and_sorts() {
     let ids: Vec<ProviderId> = panel.iter().map(|s| s.provider).collect();
     assert_eq!(
         ids,
-        vec![ProviderId::Antigravity, ProviderId::Codex, ProviderId::Kimi]
+        vec![ProviderId::Kimi, ProviderId::Antigravity, ProviderId::Codex]
     );
 }
 

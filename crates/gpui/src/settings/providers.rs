@@ -69,7 +69,7 @@ impl SettingsView {
             *provider_counts.entry(s.provider).or_insert(0) += 1;
         }
         let mut provider_seen: std::collections::HashMap<ProviderId, usize> = Default::default();
-        for snap in &configured {
+        for (global_index, snap) in configured.iter().enumerate() {
             let provider = snap.provider;
             let account_id = snap.account_id.clone();
             let account_count = provider_counts[&provider];
@@ -314,9 +314,9 @@ impl SettingsView {
                                     .child(crate::panel::material_icon(
                                         crate::panel::MaterialIcon::ArrowUp,
                                         12.0,
-                                        if acct_index > 0 { t.text } else { t.text_dim },
+                                        if global_index > 0 { t.text } else { t.text_dim },
                                     ));
-                                if acct_index > 0 {
+                                if global_index > 0 {
                                     let account_up = account_id.clone();
                                     btn = btn
                                         .cursor_pointer()
@@ -339,13 +339,13 @@ impl SettingsView {
                                     .child(crate::panel::material_icon(
                                         crate::panel::MaterialIcon::ArrowDown,
                                         12.0,
-                                        if acct_index + 1 < account_count {
+                                        if global_index + 1 < configured.len() {
                                             t.text
                                         } else {
                                             t.text_dim
                                         },
                                     ));
-                                if acct_index + 1 < account_count {
+                                if global_index + 1 < configured.len() {
                                     let account_down = account_id.clone();
                                     btn = btn
                                         .cursor_pointer()

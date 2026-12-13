@@ -147,16 +147,15 @@ pub fn sort_snapshots(snaps: &mut [ProviderSnapshot]) {
 
 /// Snapshots a panel surface may show: only providers the user configured
 /// (`auth_required` dropped — a provider whose credential expired stays so
-/// its session-expired state is visible), alphabetical by display name.
-/// Canonical rule for every panel surface (panel and widget).
+/// its session-expired state is visible). Input order is preserved: the
+/// service emits snapshots in registry (user) order, which is the display
+/// order for every panel surface (panel and widget) across providers.
 pub fn configured_panel_snapshots(snaps: &[ProviderSnapshot]) -> Vec<ProviderSnapshot> {
-    let mut configured: Vec<ProviderSnapshot> = snaps
+    snaps
         .iter()
         .filter(|s| !matches!(s.status, SnapshotStatus::AuthRequired))
         .cloned()
-        .collect();
-    sort_snapshots(&mut configured);
-    configured
+        .collect()
 }
 
 /// Below this remaining percent a window is considered critical (default 20%, S2).
