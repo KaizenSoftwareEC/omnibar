@@ -562,7 +562,7 @@ impl PanelView {
             return;
         };
         let delta = end_x - drag.start_x;
-        let panel = configured_panel_snapshots(&self.snapshots);
+        let panel = self.visible_panel_snapshots();
         if panel.is_empty() {
             return;
         }
@@ -635,6 +635,18 @@ impl PanelView {
         .detach();
     }
 
+    /// Snapshots visible in the panel: configured accounts minus the
+    /// per-account switches turned off (Settings → Cuentas). Hidden
+    /// accounts keep their snapshots for settings/alerts; they just
+    /// get no panel page (overview, dots, cycle, detail).
+    fn visible_panel_snapshots(&self) -> Vec<ProviderSnapshot> {
+        let settings = current_settings(&self.shell.service);
+        configured_panel_snapshots(&self.snapshots)
+            .into_iter()
+            .filter(|snap| !settings.is_widget_hidden(snap.provider, &snap.account_id))
+            .collect()
+    }
+
     fn cycle_page(&mut self, cx: &mut Context<Self>, forward: bool) {
         let base = self.detail.clone();
         self.page_from(&base, if forward { 1 } else { -1 }, cx);
@@ -647,7 +659,7 @@ impl PanelView {
         step: i32,
         cx: &mut Context<Self>,
     ) {
-        let panel = configured_panel_snapshots(&self.snapshots);
+        let panel = self.visible_panel_snapshots();
         if panel.is_empty() {
             self.detail = None;
             cx.notify();
@@ -854,7 +866,7 @@ impl PanelView {
 
         // Back navigation lives in the header (icon next to the gear);
         // this page intentionally starts straight at the account card.
-        let all_snaps = configured_panel_snapshots(&self.snapshots);
+        let all_snaps = self.visible_panel_snapshots();
         let siblings: Vec<&ProviderSnapshot> = all_snaps
             .iter()
             .filter(|x| x.provider == provider)
@@ -1467,7 +1479,7 @@ impl Render for PanelView {
         window.set_rem_size(px(s.font_size));
         let theme_info = crate::themes::theme(&s.theme);
         let t = theme_info.tokens;
-        let panel = configured_panel_snapshots(&self.snapshots);
+        let panel = self.visible_panel_snapshots();
 
         if self.detail.is_some()
             && !panel
@@ -1712,7 +1724,7 @@ impl Render for PanelView {
                         crate::shell::refresh_now(cx, &this.shell);
                     } else if key.len() == 1 && (b'1'..=b'9').contains(&key.as_bytes()[0]) {
                         let idx = (key.as_bytes()[0] - b'1') as usize;
-                        let panel = configured_panel_snapshots(&this.snapshots);
+                        let panel = this.visible_panel_snapshots();
                         if let Some(snap) = panel.get(idx) {
                             this.detail = Some((snap.provider, snap.account_id.clone()));
                             this.message = None;
