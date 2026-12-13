@@ -73,16 +73,16 @@
 
 ## 6. Panel, widget y distribución de UI
 
-- [ ] ➕ **Modo minimal** `[Kimi]`: panel muestra solo uso 5h/7d, oculta mensual/tendencia/membresía (S)
+- [x] ✅ **Modo minimal** `[Kimi]`: detalle muestra solo ventanas sesión/semanal; oculta mensual/tendencia/daily/export/membresía (S) — toggle en Ajustes
 - [ ] ➕ Vista **Quota/Tokens** segmentada en el Overview `[Kimi]` — la parte Tokens requiere la decisión de logs locales (⚠️ §11)
 - [ ] ➕ Página terminal **"+"** en el pager que abre Ajustes → agregar cuenta (deep-link que expande y enfoca el formulario) `[Kimi]` (S)
 - [ ] ➕ Pager con **drag + momentum** (hoy: rueda, drag y dots) `[Kimi]` (S)
 - [ ] ➕ Mascota animada en el panel (Kimi tiene un dumpling que mira/parpadea) — cosmético, opcional `[Kimi]` (M)
 - [ ] ➕ **Widget tipo Orb** (anillo con % de la ventana más ajustada) además de la barrita actual `[Kimi]` (M)
 - [ ] ➕ Widget: **opacidad** 30–100%, **ocultar en fullscreen**, **dock a bordes** al arrastrar, hover expande (350ms) / colapsa (180ms), métrica central elegible (ventana más ajustada / 5h / 7d) y cuenta fijada `[Kimi]` (M)
-- [ ] ➕ Formato de reset elegible: **countdown vs hora de reloj** `[CodexBar]` (S)
-- [ ] ➕ Barras "como restante / como usado", marcadores de umbral sobre las barras, toggles de mostrar créditos/saldos/gastos `[CodexBar]` (S)
-- [ ] ➕ Layout del Overview **Detailed/Compact** y máximo de proveedores visibles (hasta 6) `[CodexBar]` (S)
+- [x] ✅ Formato de reset elegible: **countdown vs hora de reloj** `[CodexBar]` (S) — las cards ahora muestran la renovación por ventana (antes no se mostraba); reloj = hora local HH:MM
+- [x] ✅ Barras "como restante / como usado", marcadores de umbral sobre las barras, toggles de mostrar créditos/saldos/gastos `[CodexBar]` (S) — el modo usado también cambia el % numérico; marcador en el umbral efectivo por ventana
+- [x] ✅ Layout del Overview **Detailed/Compact** y máximo de proveedores visibles (hasta 6) `[CodexBar]` (S) — el máximo acota las cards del overview; las páginas de detalle no cambian
 - [ ] ➕ Layout multi-cuenta Segmented/Stacked — depende de §4 `[CodexBar]` (M)
 
 ## 7. Historial, analytics y pace
@@ -136,7 +136,7 @@
 |---|---|
 | 0 | Pushear repo, validar CI + primer release (§10) |
 | 1 | **Alertas completas** (§1) — elegida como primera |
-| 2 | Refresco adaptativo + minimal + resets countdown/reloj (§5 ✅, §6 pendiente) |
+| 2 | Refresco adaptativo + display §6 parcial (§5 ✅, §6 ✅/pendiente mixto) |
 | 3 | Hotkey global + CLI `--status` + diagnósticos (§3, §9) |
 | 4 | Auto-update + distribución (winget/Scoop/portable) + firma (§2) |
 | 5 | Multi-cuenta + proveedores nuevos si se aprueban (§4) |

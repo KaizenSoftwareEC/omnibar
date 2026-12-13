@@ -22,6 +22,11 @@ Development history before this changelog existed lives in
   system font families.
 - English/Spanish UI (shared locale dictionaries), per-surface startup toggles (widget/panel),
   low-quota alert threshold, refresh interval setting.
+- Panel display options (ROADMAP §6): per-window reset captions with
+  countdown or clock format, minimal detail mode (short/weekly windows
+  only), used-vs-remaining bars with threshold markers, balance/spend
+  visibility toggles, and Detailed/Compact overview layouts with a
+  max-providers cap (1-6).
 - Refresh cadence controls (ROADMAP §5): discrete Manual/1/2/5/15/30 min
   intervals (legacy free-form values snap to the nearest choice), low-power
   cap of 30 min, adaptive 1-min polling while recently active, and optional
