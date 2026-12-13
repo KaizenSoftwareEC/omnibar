@@ -35,7 +35,7 @@
 - [x] ✅ Toggle de sonido y de alerta en pantalla (overlay) `[CodexBar]` (M)
 - [ ] ➕ Umbral propio para saldos en dinero (ej. DeepSeek en CNY si se suma ese proveedor) `[Kimi]` (S) — fuera de §1 por decisión del autor (sin DeepSeek todavía)
 - [x] ✅ El ajuste `alert_threshold_percent` (default 20%) ahora **sí dispara**: motor edge-triggered en `core` (sin re-disparos por el mismo estado; snapshots stale o no-Ok nunca alertan)
-- [ ] ➕ Alertas predictivas de pace (cuando exista pace, ver §7) `[CodexBar]` (S) — fuera de §1 por decisión del autor (pace no existe todavía)
+- [x] ✅ Alertas predictivas de pace `[CodexBar]` (S) — evento `PaceRunningOut` una vez por ciclo de reset cuando la proyección se agota antes; canales toast/overlay (sin sonido), cableado vía el motor de alertas de §1
 
 ## 2. Actualizaciones y distribución `[Ambos]`
 
@@ -87,7 +87,7 @@
 
 ## 7. Historial, analytics y pace
 
-- [ ] ➕ **Pace/burndown** `[CodexBar]`: ritmo de consumo con signo ("en déficit/en reserva"), "se agota en…" / "dura hasta el reset", modelo de días laborables y objetivo diario para cuotas mensuales (M)
+- [x] ✅ **Pace/burndown** `[CodexBar]`: ritmo de consumo con signo ("en déficit/en reserva"), "se agota en…" / "dura hasta el reset", modelo de días laborables y objetivo diario para cuotas mensuales (M) — motor puro en core desde el historial propio; panel de pace en el detalle del proveedor
   - Se puede calcular desde **nuestro propio historial** (ya guardamos muestras): no requiere logs locales.
 - [ ] ⚠️ **Stats locales de tokens** `[Kimi]`: hoy/ayer, 7 días, por modelo, tasa de salida 10 min, cache-hit — leyendo `sessions/**/wire.jsonl` y logs de Claude Code/Codex/OpenCode
 - [ ] ⚠️ **Dashboard Usage & Spend** `[CodexBar]`: rangos 7/30/90d/365d, gasto por modelo/proyecto/sesión, heatmap anual — escanea SQLite WAL de sesiones (25k sesiones / 256 MiB)
@@ -140,6 +140,6 @@
 | 3 | Hotkey global + CLI `--status` + diagnósticos (§3, §9) ✅ |
 | 4 | Auto-update + distribución (winget/Scoop/portable) + firma (§2) |
 | 5 | Multi-cuenta + proveedores nuevos si se aprueban (§4) |
-| 6 | Pace/burndown desde historial propio (§7) |
+| 6 | Pace/burndown desde historial propio (§7) ✅ |
 | 7 | Widget orb/opacidad/fullscreen + fondo con imagen propia + densidad (§6, §8) |
 | 8 | Solo si se revisa S3: stats locales y Usage & Spend (§7) |

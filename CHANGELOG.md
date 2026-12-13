@@ -22,6 +22,11 @@ Development history before this changelog existed lives in
   system font families.
 - English/Spanish UI (shared locale dictionaries), per-surface startup toggles (widget/panel),
   low-quota alert threshold, refresh interval setting.
+- Pace/burndown (ROADMAP §7): per-window pace state (ahead/on-track/
+  behind) from the app's own sampled history, projected exhaustion vs
+  reset, and weekday daily targets for monthly quotas — shown in the
+  provider detail page, with predictive pace alerts (once per reset
+  cycle) through the §1 alert channels.
 - Fase 3 quick wins (ROADMAP §3/§9): local panel shortcuts (Ctrl+1-9,
   Ctrl+R), recordable global hotkeys for toggling the panel and cycling
   providers (off by default), headless `omnibar --status` JSON CLI with
