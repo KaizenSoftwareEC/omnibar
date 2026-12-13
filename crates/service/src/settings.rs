@@ -168,6 +168,14 @@ pub struct AccountMeta {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Hide this account from the floating widget bar only (panel and
+    /// snapshots are unaffected). Default visible.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub widget_hidden: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Default for AccountMeta {
@@ -176,6 +184,7 @@ impl Default for AccountMeta {
             provider: String::new(),
             id: String::new(),
             label: None,
+            widget_hidden: false,
         }
     }
 }
@@ -598,6 +607,13 @@ impl AppSettings {
             out.insert(0, ("default".to_string(), None));
         }
         out
+    }
+
+    /// Whether this account is hidden from the floating widget bar.
+    pub fn is_widget_hidden(&self, provider: ProviderId, account_id: &str) -> bool {
+        self.provider_accounts
+            .iter()
+            .any(|a| a.provider == provider.vault_id() && a.id == account_id && a.widget_hidden)
     }
 
     /// All resolved accounts across providers, in global display order:
@@ -1152,6 +1168,30 @@ mod tests {
     }
 
     #[test]
+    fn widget_hidden_defaults_false_and_matches() {
+        let meta = |pr: &str, id: &str| AccountMeta {
+            provider: pr.into(),
+            id: id.into(),
+            label: None,
+            widget_hidden: false,
+        };
+        let mut s = AppSettings::default();
+        assert!(!s.is_widget_hidden(ProviderId::Kimi, "default"));
+        s.provider_accounts.push(AccountMeta {
+            widget_hidden: true,
+            ..meta("kimi", "default")
+        });
+        s.provider_accounts.push(meta("claude", "default"));
+        let s = s.normalized();
+        assert!(s.is_widget_hidden(ProviderId::Kimi, "default"));
+        assert!(!s.is_widget_hidden(ProviderId::Claude, "default"));
+        assert!(!s.is_widget_hidden(ProviderId::Kimi, "acc-1"));
+        // Hidden accounts still resolve for snapshots (panel keeps them).
+        let resolved = s.resolved_accounts(ProviderId::Kimi, true);
+        assert_eq!(resolved.len(), 1);
+    }
+
+    #[test]
     fn widget_style_fields_defaults_and_clamps() {
         let s = AppSettings::default();
         assert_eq!(s.widget_icons_opacity, 100);
@@ -1362,6 +1402,7 @@ mod tests {
                     provider: "kimi".into(),
                     id: "acc1".into(),
                     label: Some("  Trabajo  ".into()),
+                    widget_hidden: false,
                 }]),
                 ..Default::default()
             },
@@ -1382,21 +1423,25 @@ mod tests {
                 provider: "bogus".into(),
                 id: "x".into(),
                 label: None,
+                widget_hidden: false,
             },
             AccountMeta {
                 provider: "kimi".into(),
                 id: "acc1".into(),
                 label: Some("  ".into()),
+                widget_hidden: false,
             },
             AccountMeta {
                 provider: "kimi".into(),
                 id: "acc1".into(),
                 label: Some("dup".into()),
+                widget_hidden: false,
             },
             AccountMeta {
                 provider: "kimi".into(),
                 id: "  ".into(),
                 label: None,
+                widget_hidden: false,
             },
         ];
         for i in 0..12 {
@@ -1404,6 +1449,7 @@ mod tests {
                 provider: "claude".into(),
                 id: format!("c{i}"),
                 label: None,
+                widget_hidden: false,
             });
         }
         let s = s.normalized();
@@ -1677,6 +1723,7 @@ mod refresh_verify_probe {
             provider: pr.into(),
             id: id.into(),
             label: l.map(str::to_string),
+            widget_hidden: false,
         };
         let s = AppSettings {
             provider_accounts: vec![
@@ -1714,6 +1761,7 @@ mod refresh_verify_probe {
             provider: "kimi".to_string(),
             id: id.to_string(),
             label: None,
+            widget_hidden: false,
         };
         let s = AppSettings {
             provider_accounts: vec![
@@ -1736,6 +1784,7 @@ mod refresh_verify_probe {
             provider: pr.into(),
             id: id.into(),
             label: l.map(str::to_string),
+            widget_hidden: false,
         };
         let mut v: Vec<AccountMeta> = (1..=12)
             .map(|i| meta("KIMI", &format!("a{i:02}"), Some("  ")))

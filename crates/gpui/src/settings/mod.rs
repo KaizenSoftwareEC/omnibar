@@ -594,6 +594,7 @@ impl SettingsView {
                 provider: vault,
                 id: account_id.to_string(),
                 label: new_label,
+                widget_hidden: false,
             });
         }
         self.apply(
@@ -857,6 +858,64 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Show/hide one account in the floating widget bar only (panel
+    /// and snapshots keep it). Materializes the implicit "default"
+    /// account into the registry when hiding it.
+    fn set_account_widget_hidden(
+        &mut self,
+        provider: ProviderId,
+        account_id: &str,
+        hidden: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = current_settings(&self.state);
+        let vault = provider.vault_id().to_string();
+        let mut accounts = settings.provider_accounts.clone();
+        if let Some(meta) = accounts
+            .iter_mut()
+            .find(|a| a.provider == vault && a.id == account_id)
+        {
+            meta.widget_hidden = hidden;
+        } else if hidden {
+            let has_default = self
+                .state
+                .store
+                .get(provider, "default")
+                .ok()
+                .flatten()
+                .is_some_and(|v| !v.trim().is_empty());
+            let label = settings
+                .resolved_accounts(provider, has_default)
+                .into_iter()
+                .find(|(id, _)| id == account_id)
+                .and_then(|(_, label)| label);
+            let insert_at = accounts
+                .iter()
+                .rposition(|a| a.provider == vault)
+                .map(|i| i + 1)
+                .unwrap_or(accounts.len());
+            accounts.insert(
+                insert_at,
+                AccountMeta {
+                    provider: vault,
+                    id: account_id.to_string(),
+                    label,
+                    widget_hidden: true,
+                },
+            );
+        } else {
+            return;
+        }
+        self.apply(
+            SettingsPatch {
+                provider_accounts: Some(accounts),
+                ..Default::default()
+            },
+            cx,
+        );
+        self.refresh(cx);
+    }
+
     /// Move one account up/down in the global account order (across
     /// providers). Display order everywhere (panel, widget) is this
     /// registry order, so the move reflects immediately on refresh.
@@ -933,6 +992,7 @@ impl SettingsView {
                         .get(&(vault.to_string(), id.to_string()))
                         .cloned()
                         .unwrap_or(None),
+                    widget_hidden: false,
                 },
             );
             inserted += 1;

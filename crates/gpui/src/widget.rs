@@ -123,7 +123,13 @@ impl Render for WidgetView {
         window.set_rem_size(px(s.font_size));
         let t = crate::themes::theme_tokens(&s.theme);
         let alert_cfg = s.alert_config();
-        let configured = configured_panel_snapshots(&self.snapshots);
+        // Per-account widget visibility (Settings → Cuentas switches):
+        // hidden accounts keep their snapshots for the panel but get
+        // no segment in the floating bar.
+        let configured: Vec<ProviderSnapshot> = configured_panel_snapshots(&self.snapshots)
+            .into_iter()
+            .filter(|snap| !s.is_widget_hidden(snap.provider, &snap.account_id))
+            .collect();
         // Window exact-fit sizing is enforced by shell recreation in
         // fetch_and_publish when the desired size changes (live
         // resize() does not resize the painted surface on Windows).

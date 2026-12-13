@@ -185,6 +185,7 @@ fn register_stored_account(state: &AppState, provider: ProviderId, account_id: &
         provider: vault,
         id: account_id.to_string(),
         label: None,
+        widget_hidden: false,
     });
     let _ = crate::settings::settings_update(
         state,
@@ -519,11 +520,13 @@ mod tests {
             provider: "kimi".to_string(),
             id: "acc-1".to_string(),
             label: Some("mine".to_string()),
+            widget_hidden: false,
         }];
         full.extend((2..=10).map(|i| crate::settings::AccountMeta {
             provider: "kimi".to_string(),
             id: format!("acc-{i:02}"),
             label: None,
+            widget_hidden: false,
         }));
         crate::settings::settings_update(
             &st,

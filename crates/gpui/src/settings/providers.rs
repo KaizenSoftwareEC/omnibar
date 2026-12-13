@@ -69,6 +69,13 @@ impl SettingsView {
             *provider_counts.entry(s.provider).or_insert(0) += 1;
         }
         let mut provider_seen: std::collections::HashMap<ProviderId, usize> = Default::default();
+        let widget_hidden_keys: std::collections::HashSet<(String, String)> =
+            current_settings(&self.state)
+                .provider_accounts
+                .iter()
+                .filter(|a| a.widget_hidden)
+                .map(|a| (a.provider.clone(), a.id.clone()))
+                .collect();
         for (global_index, snap) in configured.iter().enumerate() {
             let provider = snap.provider;
             let account_id = snap.account_id.clone();
@@ -303,6 +310,28 @@ impl SettingsView {
                             .items_center()
                             .gap_2()
                             .child({
+                                let is_hidden = widget_hidden_keys.contains(&(
+                                    provider.vault_id().to_string(),
+                                    account_id.clone(),
+                                ));
+                                let account_vis = account_id.clone();
+                                gpui_component::switch::Switch::new(SharedString::from(format!(
+                                    "toggle-widget-visible-{}-{account_id}",
+                                    provider.vault_id()
+                                )))
+                                .checked(!is_hidden)
+                                .on_click(cx.listener(
+                                    move |this, checked: &bool, _w, cx| {
+                                        this.set_account_widget_hidden(
+                                            provider,
+                                            &account_vis,
+                                            !*checked,
+                                            cx,
+                                        )
+                                    },
+                                ))
+                            })
+                            .child({
                                 let mut btn = div()
                                     .id(SharedString::from(format!(
                                         "move-up-{}-{account_id}",
@@ -483,9 +512,11 @@ impl SettingsView {
                 let active = self.selected == Some(provider);
                 let mut pick_btn =
                     Button::new(SharedString::from(format!("pick-{}", provider.vault_id())))
-                        .label(provider.display_name().to_string())
+                        .accessibility_label(provider.display_name().to_string())
                         .small()
-                        .compact();
+                        .compact()
+                        .child(crate::panel::provider_icon(provider))
+                        .child(div().child(provider.display_name().to_string()));
                 pick_btn = if active {
                     pick_btn.primary()
                 } else {

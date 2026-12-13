@@ -574,7 +574,7 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
         .lock()
         .map(|g| g.clone())
         .unwrap_or_default();
-    let configured_now = core::configured_panel_snapshots(&last_snaps);
+    let configured_now = widget_visible(&last_snaps, &current_settings(&shell.service));
     let max_windows = configured_now
         .iter()
         .map(|s| s.windows.len())
@@ -801,6 +801,18 @@ pub(crate) fn order_snapshots_by_registry(shell: &Shell, snaps: &mut Vec<core::P
     core::sort_snapshots_by_order(snaps, &order);
 }
 
+/// Configured snapshots visible in the floating widget (per-account
+/// widget visibility switches applied), in display order.
+fn widget_visible(
+    snaps: &[core::ProviderSnapshot],
+    settings: &service::AppSettings,
+) -> Vec<core::ProviderSnapshot> {
+    core::configured_panel_snapshots(snaps)
+        .into_iter()
+        .filter(|snap| !settings.is_widget_hidden(snap.provider, &snap.account_id))
+        .collect()
+}
+
 pub(crate) fn repaint_surfaces<C: AppContext>(cx: &mut C, shell: &Shell) {
     let lang = current_settings(&shell.service).language;
     // Push the current snapshots (re-sorted to the latest registry
@@ -874,7 +886,7 @@ pub(crate) async fn fetch_and_publish(cx: &mut AsyncApp, shell: &Arc<Shell>) {
     // the widget at the new size (live window resize does not resize
     // the painted GPUI surface on Windows).
     {
-        let configured_now = core::configured_panel_snapshots(&snaps);
+        let configured_now = widget_visible(&snaps, &current_settings(&shell.service));
         let desired = crate::widget::widget_size(
             configured_now.len(),
             configured_now
