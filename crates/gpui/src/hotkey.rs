@@ -42,8 +42,14 @@ pub(crate) fn init(shell: Arc<Shell>, cx: &mut gpui::App) {
     .detach();
 }
 
+/// Win32 HOT_KEY_MODIFIERS bits (MOD_ALT/MOD_CONTROL/MOD_SHIFT/MOD_NOREPEAT),
+/// kept platform-free so combo parsing is unit-testable off Windows.
+const MOD_ALT_BITS: u32 = 0x0001;
+const MOD_CONTROL_BITS: u32 = 0x0002;
+const MOD_SHIFT_BITS: u32 = 0x0004;
+const MOD_NOREPEAT_BITS: u32 = 0x4000;
+
 /// Map a canonical combo key part ("k", "5", "f5") to a Windows VK code.
-#[cfg(windows)]
 fn vk_for_key(key: &str) -> Option<u32> {
     if key.len() == 1 {
         return match key.chars().next()? {
@@ -64,29 +70,34 @@ fn vk_for_key(key: &str) -> Option<u32> {
     None
 }
 
-/// Parse a canonical combo ("ctrl+shift+k") into (HOT_KEY_MODIFIERS, vk).
-#[cfg(windows)]
-fn parse_combo(
-    combo: &str,
-) -> Option<(
-    windows::Win32::UI::Input::KeyboardAndMouse::HOT_KEY_MODIFIERS,
-    u32,
-)> {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
-    };
-    let mut mods = HOT_KEY_MODIFIERS(0);
+/// Parse a canonical combo ("ctrl+shift+k") into (modifier bits incl.
+/// MOD_NOREPEAT, vk). Requires at least one modifier and exactly one key
+/// part; duplicated modifiers or keys are rejected. Stored combos are
+/// already canonicalized service-side, so this is a defensive second gate.
+fn parse_combo(combo: &str) -> Option<(u32, u32)> {
+    let mut mods: u32 = 0;
     let mut vk: Option<u32> = None;
     for part in combo.split('+') {
         match part {
-            "ctrl" => mods |= MOD_CONTROL,
-            "alt" => mods |= MOD_ALT,
-            "shift" => mods |= MOD_SHIFT,
-            _ => vk = vk_for_key(part),
+            "ctrl" if mods & MOD_CONTROL_BITS == 0 => mods |= MOD_CONTROL_BITS,
+            "alt" if mods & MOD_ALT_BITS == 0 => mods |= MOD_ALT_BITS,
+            "shift" if mods & MOD_SHIFT_BITS == 0 => mods |= MOD_SHIFT_BITS,
+            "ctrl" | "alt" | "shift" => return None,
+            _ => {
+                if vk.is_some() {
+                    return None;
+                }
+                vk = vk_for_key(part);
+                if vk.is_none() {
+                    return None;
+                }
+            }
         }
     }
-    // MOD_NOREPEAT: holding the combo down fires once, not per repeat.
-    Some((mods | MOD_NOREPEAT, vk?))
+    if mods == 0 {
+        return None;
+    }
+    Some((mods | MOD_NOREPEAT_BITS, vk?))
 }
 
 #[cfg(windows)]
@@ -129,11 +140,7 @@ fn hotkey_thread(state: Arc<AppState>, tx: mpsc::Sender<HotkeyAction>) {
             ),
         ];
         for (slot, (enabled, combo, id)) in desired.iter().enumerate() {
-            let want = if *enabled {
-                parse_combo(combo).map(|(m, vk)| (m.0, vk))
-            } else {
-                None
-            };
+            let want = if *enabled { parse_combo(combo) } else { None };
             if want.is_none() {
                 // Disabled (or unparsable): forget any failed attempt so
                 // re-enabling the same combo retries registration.
@@ -172,4 +179,35 @@ fn hotkey_thread(_state: Arc<AppState>, _tx: mpsc::Sender<HotkeyAction>) {
     // Global hotkeys are a Windows shell feature; elsewhere the drain task
     // simply never receives actions.
     std::thread::park();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_combo, vk_for_key};
+
+    #[test]
+    fn vk_mapping() {
+        assert_eq!(vk_for_key("k"), Some(0x4B));
+        assert_eq!(vk_for_key("5"), Some(0x35));
+        assert_eq!(vk_for_key("f5"), Some(0x74));
+        assert_eq!(vk_for_key("f12"), Some(0x7B));
+        assert_eq!(vk_for_key("f13"), None);
+        assert_eq!(vk_for_key("kk"), None);
+        assert_eq!(vk_for_key(""), None);
+    }
+
+    #[test]
+    fn parse_combo_validation() {
+        assert_eq!(
+            parse_combo("ctrl+shift+k"),
+            Some((0x4000 | 0x0002 | 0x0004, 0x4B))
+        );
+        assert_eq!(parse_combo("alt+f5"), Some((0x4000 | 0x0001, 0x74)));
+        assert_eq!(parse_combo("k"), None); // no modifier
+        assert_eq!(parse_combo("ctrl+ctrl+k"), None); // duplicate modifier
+        assert_eq!(parse_combo("ctrl+k+j"), None); // two keys
+        assert_eq!(parse_combo("ctrl+banana"), None);
+        assert_eq!(parse_combo(""), None);
+        assert_eq!(parse_combo("ctrl+f13"), None);
+    }
 }
