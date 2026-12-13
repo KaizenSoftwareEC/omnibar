@@ -1184,50 +1184,53 @@ impl SettingsView {
             let is_expanded = searching || self.expanded == Some(category);
             let cat_active = self.page.category() == category;
             let pages = category.pages();
-            col = col.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "nav-cat-{}",
-                        category.label_key()
-                    )))
-                    .w_full()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(t.bar_track)))
-                    .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.confirming_reset = None;
-                        if !searching
-                            && this.expanded == Some(category)
-                            && this.page.category() == category
-                        {
-                            this.expanded = None;
-                        } else {
-                            this.expanded = Some(category);
-                            this.page = pages[0];
-                        }
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(crate::panel::material_icon(
-                                category.icon(),
-                                16.0,
-                                if cat_active { t.text } else { t.text_dim },
-                            ))
-                            .child(div().flex_1().child(cat_label.clone()))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(t.text_dim))
-                                    .child(if is_expanded { "\u{2304}" } else { "\u{203a}" }),
-                            ),
-                    ),
-            );
+            let mut cat_row = div()
+                .id(SharedString::from(format!(
+                    "nav-cat-{}",
+                    category.label_key()
+                )))
+                .w_full()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _e, _w, cx| {
+                    this.confirming_reset = None;
+                    if !searching
+                        && this.expanded == Some(category)
+                        && this.page.category() == category
+                    {
+                        this.expanded = None;
+                    } else {
+                        this.expanded = Some(category);
+                        this.page = pages[0];
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(crate::panel::material_icon(
+                            category.icon(),
+                            16.0,
+                            if cat_active { t.text } else { t.text_dim },
+                        ))
+                        .child(div().flex_1().child(cat_label.clone()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.text_dim))
+                                .child(if is_expanded { "\u{2304}" } else { "\u{203a}" }),
+                        ),
+                );
+            // Selected category keeps its look on hover too (no
+            // wash to the hover color), like the subcategory rows.
+            if !cat_active {
+                cat_row = cat_row.hover(|s| s.bg(rgb(t.bar_track)));
+            }
+            col = col.child(cat_row);
             if is_expanded {
                 for page in visible_pages {
                     let active = self.page == page;

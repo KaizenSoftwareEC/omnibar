@@ -130,6 +130,13 @@ pub fn styled_text<E: gpui::Styled>(el: E, settings: &service::AppSettings) -> E
     }
 }
 
+/// Fill for selected/primary controls. Hover and active keep this fill
+/// (never wash out to the lighter accent_2) so bg-colored text keeps its
+/// contrast — the same rule as the selected sidebar subcategory row.
+pub(crate) fn primary_fill(t: &ThemeTokens) -> u32 {
+    t.accent
+}
+
 /// Push this theme's tokens into the gpui-component kit theme (colors +
 /// font families + sizes), refreshing every window. Called at startup
 /// and on every settings apply so kit controls follow the active theme.
@@ -150,8 +157,8 @@ pub fn apply_kit_theme(cx: &mut gpui::App, tokens: &ThemeTokens, settings: &serv
         c.background.a = settings.widget_bg_opacity as f32 / 100.0;
         c.foreground = col(t.text);
         c.primary = col(t.accent);
-        c.primary_hover = col(t.accent_2);
-        c.primary_active = col(t.accent_2);
+        c.primary_hover = col(primary_fill(&t));
+        c.primary_active = col(primary_fill(&t));
         c.primary_foreground = col(t.bg);
         c.secondary = col(t.bar_track);
         c.secondary_hover = col(t.surface_edge);
@@ -177,8 +184,8 @@ pub fn apply_kit_theme(cx: &mut gpui::App, tokens: &ThemeTokens, settings: &serv
         c.button_active = col(t.bar_track);
         c.button_foreground = col(t.text);
         c.button_primary = col(t.accent);
-        c.button_primary_hover = col(t.accent_2);
-        c.button_primary_active = col(t.accent_2);
+        c.button_primary_hover = col(primary_fill(&t));
+        c.button_primary_active = col(primary_fill(&t));
         c.button_primary_foreground = col(t.bg);
         c.button_secondary = col(t.bar_track);
         c.button_secondary_hover = col(t.surface_edge);
@@ -187,9 +194,9 @@ pub fn apply_kit_theme(cx: &mut gpui::App, tokens: &ThemeTokens, settings: &serv
         c.button_danger = col(t.critical);
         c.button_danger_hover = col(t.critical);
         c.button_danger_active = col(t.critical);
-        c.button_danger_foreground = col(t.text);
+        c.button_danger_foreground = col(t.bg);
         c.danger = col(t.critical);
-        c.danger_foreground = col(t.text);
+        c.danger_foreground = col(t.bg);
         c.success = col(t.ok);
         c.success_foreground = col(t.bg);
         c.warning = col(t.warn);
@@ -249,5 +256,19 @@ pub fn resolve_font_family(stored: &str, mono: bool) -> String {
         }
         "consolas" => "Consolas".to_string(),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn primary_hover_keeps_accent_fill() {
+        // Selected/primary controls must not wash out on hover: the
+        // hover fill stays the accent (with bg-colored text), never
+        // the lighter accent_2.
+        assert_ne!(GENTLE_FALLBACK.accent, GENTLE_FALLBACK.accent_2);
+        assert_eq!(primary_fill(&GENTLE_FALLBACK), GENTLE_FALLBACK.accent);
     }
 }
