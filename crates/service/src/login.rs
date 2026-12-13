@@ -322,12 +322,42 @@ fn is_trusted_kimi_uri(uri: &str) -> bool {
     }
 }
 
-fn kimi_identity_headers() -> Vec<(&'static str, String)> {
+/// Persistent per-install device id (generated once, stored in
+/// settings): the official CLI sends one every request, and without
+/// it Kimi cannot associate logins with a known device.
+fn ensure_kimi_device_id(state: &AppState) -> String {
+    if let Some(id) = crate::settings::current_settings(state)
+        .device_id
+        .filter(|s| !s.trim().is_empty())
+    {
+        return id;
+    }
+    let hex = random_from("0123456789abcdef", 32);
+    let id = format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    );
+    let _ = crate::settings::settings_update(
+        state,
+        crate::settings::SettingsPatch {
+            device_id: Some(Some(id.clone())),
+            ..Default::default()
+        },
+    );
+    id
+}
+
+fn kimi_identity_headers(device_id: &str) -> Vec<(&'static str, String)> {
     vec![
         ("X-Msh-Platform", "kimi_code_cli".to_string()),
         ("X-Msh-Version", env!("CARGO_PKG_VERSION").to_string()),
         ("X-Msh-Device-Name", "OmniBar".to_string()),
         ("X-Msh-Device-Model", "OmniBar Desktop".to_string()),
+        ("X-Msh-Device-Id", device_id.to_string()),
     ]
 }
 
@@ -337,7 +367,8 @@ pub async fn start_kimi_login(
 ) -> Result<KimiStartInfo, String> {
     let auth_base = kimi_auth_base(current_settings(state).kimi_international).to_string();
     let client = auth_http_client();
-    let owned_headers = kimi_identity_headers();
+    let device_id = ensure_kimi_device_id(state);
+    let owned_headers = kimi_identity_headers(&device_id);
     let headers: Vec<(&str, &str)> = owned_headers
         .iter()
         .map(|(k, v)| (*k, v.as_str()))
@@ -387,6 +418,7 @@ pub async fn start_kimi_login(
         if let Some(device_code) = device_code {
             let st = (*state).clone();
             let account_id = account_id.to_string();
+            let device_id = device_id.clone();
             let mut interval_secs = resp.interval.filter(|v| *v > 0).unwrap_or(5);
             tokio::spawn(async move {
                 tracing::info!(auth_base = %auth_base, "kimi device poll started");
@@ -396,7 +428,7 @@ pub async fn start_kimi_login(
                         set_pending_status(&st, ProviderId::Kimi, &account_id, "failed:expired");
                         break;
                     }
-                    let owned_headers = kimi_identity_headers();
+                    let owned_headers = kimi_identity_headers(&device_id);
                     let headers: Vec<(&str, &str)> = owned_headers
                         .iter()
                         .map(|(k, v)| (*k, v.as_str()))

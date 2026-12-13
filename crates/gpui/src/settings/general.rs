@@ -1096,6 +1096,8 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         widget_icons_opacity: Some(s.widget_icons_opacity),
         widget_bars_opacity: Some(s.widget_bars_opacity),
         widget_always_on_top: Some(s.widget_always_on_top),
+        // Device identity stays per-install: never exported/imported.
+        device_id: None,
     }
 }
 

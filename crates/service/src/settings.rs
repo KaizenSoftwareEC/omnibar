@@ -323,6 +323,12 @@ pub struct AppSettings {
     /// off = normal window the desktop can cover.
     #[serde(default)]
     pub widget_always_on_top: bool,
+    /// Persistent per-install device id sent to Kimi's device-flow
+    /// identity headers so logins register as this device (named
+    /// OmniBar) instead of an unknown one. Generated lazily on first
+    /// Kimi login; never exported with portable preferences.
+    #[serde(default)]
+    pub device_id: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -374,6 +380,7 @@ impl Default for AppSettings {
             widget_icons_opacity: 100,
             widget_bars_opacity: 100,
             widget_always_on_top: false,
+            device_id: None,
         }
     }
 }
@@ -479,6 +486,10 @@ impl AppSettings {
         self.widget_border_opacity = self.widget_border_opacity.min(100);
         self.widget_icons_opacity = self.widget_icons_opacity.min(100);
         self.widget_bars_opacity = self.widget_bars_opacity.min(100);
+        self.device_id = self.device_id.take().and_then(|id| {
+            let id = id.trim().to_string();
+            (!id.is_empty()).then_some(id)
+        });
         self.hotkey_panel_combo = canonical_hotkey_combo(&self.hotkey_panel_combo)
             .unwrap_or_else(|| DEFAULT_PANEL_HOTKEY.to_string());
         self.hotkey_cycle_combo = canonical_hotkey_combo(&self.hotkey_cycle_combo)
@@ -685,6 +696,7 @@ pub struct SettingsPatch {
     pub widget_icons_opacity: Option<u64>,
     pub widget_bars_opacity: Option<u64>,
     pub widget_always_on_top: Option<bool>,
+    pub device_id: Option<Option<String>>,
 }
 
 /// Replace all settings wholesale with imported ones (portable preferences,
@@ -842,6 +854,9 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.widget_always_on_top {
         updated.widget_always_on_top = v;
+    }
+    if let Some(v) = patch.device_id {
+        updated.device_id = v;
     }
     let updated = updated.normalized();
     if let Ok(mut guard) = state.settings.lock() {
@@ -1059,6 +1074,28 @@ mod tests {
         assert!(legacy.show_threshold_markers && legacy.show_balances && legacy.show_spend);
         assert_eq!(legacy.overview_layout, "detailed");
         assert_eq!(legacy.overview_max_providers, 6);
+    }
+
+    #[test]
+    fn device_id_defaults_none_and_roundtrips() {
+        let s = AppSettings::default();
+        assert_eq!(s.device_id, None);
+        let mut s = AppSettings::default();
+        s.device_id = Some("  ".to_string());
+        assert_eq!(s.normalized().device_id, None);
+        let st = crate::state::AppState::new();
+        settings_update(
+            &st,
+            SettingsPatch {
+                device_id: Some(Some("11111111-2222-3333-4444-555555555555".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            current_settings(&st).device_id.as_deref(),
+            Some("11111111-2222-3333-4444-555555555555")
+        );
     }
 
     #[test]

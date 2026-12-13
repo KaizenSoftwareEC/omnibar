@@ -335,6 +335,7 @@ pub(crate) async fn resolve_snapshot(
 pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
+        .user_agent("OmniBar/0.1.0")
         .build()
         .unwrap_or_default();
     let mut out = Vec::with_capacity(4);
