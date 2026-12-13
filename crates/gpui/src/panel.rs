@@ -311,6 +311,26 @@ impl PanelView {
         }
     }
 
+    /// Advance the visible page: overview -> first provider -> ... -> overview.
+    pub(crate) fn cycle_next(&mut self, cx: &mut Context<Self>) {
+        let panel = configured_panel_snapshots(&self.snapshots);
+        if panel.is_empty() {
+            self.detail = None;
+            cx.notify();
+            return;
+        }
+        self.detail = match self
+            .detail
+            .and_then(|d| panel.iter().position(|s| s.provider == d))
+        {
+            None => Some(panel[0].provider),
+            Some(i) if i + 1 < panel.len() => Some(panel[i + 1].provider),
+            Some(_) => None,
+        };
+        self.message = None;
+        cx.notify();
+    }
+
     fn detail_view(&self, snap: &ProviderSnapshot, cx: &mut Context<Self>) -> Div {
         let settings = current_settings(&self.shell.service);
         let t = crate::themes::theme_tokens(&settings.theme);

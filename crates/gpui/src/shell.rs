@@ -525,6 +525,28 @@ pub(crate) fn toggle_panel(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32, 
     }
 }
 
+/// Cycle-provider global hotkey (ROADMAP §3): open the panel if closed,
+/// otherwise advance the visible provider detail page (wrapping to the
+/// overview after the last provider).
+pub(crate) fn cycle_panel_provider(cx: &mut App, shell: &Arc<Shell>) {
+    stamp_activity(shell);
+    let open = shell.panel.lock().map(|g| g.is_some()).unwrap_or(false);
+    if !open {
+        open_panel_at(cx, shell, None);
+        return;
+    }
+    let existing = shell.panel.lock().ok().and_then(|g| *g);
+    let advanced = match existing {
+        Some(any) => with_inner::<PanelView, _, _>(any, cx, |view, cx| view.cycle_next(cx)),
+        None => false,
+    };
+    if !advanced {
+        // Stale handle: toggle closes (taking the slot), toggle again reopens.
+        toggle_panel(cx, shell, None);
+        toggle_panel(cx, shell, None);
+    }
+}
+
 pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
     stamp_activity(shell);
     if shell.widget.lock().map(|g| g.is_some()).unwrap_or(false)

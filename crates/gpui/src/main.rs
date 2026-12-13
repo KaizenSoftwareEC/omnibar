@@ -8,6 +8,7 @@
 mod autostart;
 mod backdrop;
 mod charts;
+mod hotkey;
 mod i18n;
 mod notify;
 mod overlay;
@@ -160,6 +161,7 @@ Usage:
                 crate::themes::apply_kit_theme(cx, &crate::themes::theme_tokens(&s.theme), &s);
             }
             tray::init(shell.clone(), cx);
+            crate::hotkey::init(shell.clone(), cx);
             // Periodic refresh, due-based (ROADMAP §5): poll settings every
             // 15 s and fetch when the effective interval elapses. Manual (0)
             // parks auto-refresh; low-power caps at 30 min; adaptive pulls
