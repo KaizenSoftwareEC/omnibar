@@ -329,6 +329,188 @@ impl SettingsView {
                             })),
                     ),
             )
+            .child(div().text_base().child(self.t("settings.panelDisplay")))
+            .child(div().text_base().child(self.t("settings.resetFormat")))
+            .child({
+                let mut row = div().flex().flex_wrap().gap_2();
+                for (value, key) in [
+                    ("countdown", "settings.resetCountdown"),
+                    ("clock", "settings.resetClock"),
+                ] {
+                    let active = settings.reset_format == value;
+                    let mut b = Button::new(SharedString::from(format!("reset-format-{value}")))
+                        .label(self.t(key))
+                        .small()
+                        .compact();
+                    b = if active { b.primary() } else { b.secondary() };
+                    row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.apply(
+                            SettingsPatch {
+                                reset_format: Some(value.to_string()),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    })));
+                }
+                row
+            })
+            .child(div().text_base().child(self.t("settings.overviewLayout")))
+            .child({
+                let mut row = div().flex().flex_wrap().gap_2();
+                for (value, key) in [
+                    ("detailed", "settings.layoutDetailed"),
+                    ("compact", "settings.layoutCompact"),
+                ] {
+                    let active = settings.overview_layout == value;
+                    let mut b = Button::new(SharedString::from(format!("overview-layout-{value}")))
+                        .label(self.t(key))
+                        .small()
+                        .compact();
+                    b = if active { b.primary() } else { b.secondary() };
+                    row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.apply(
+                            SettingsPatch {
+                                overview_layout: Some(value.to_string()),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    })));
+                }
+                row
+            })
+            .child(div().text_base().child(self.t("settings.maxProviders")))
+            .child({
+                let mut row = div().flex().flex_wrap().gap_2();
+                for value in 1..=6u64 {
+                    let active = settings.overview_max_providers == value;
+                    let mut b = Button::new(SharedString::from(format!("max-providers-{value}")))
+                        .label(format!("{value}"))
+                        .small()
+                        .compact();
+                    b = if active { b.primary() } else { b.secondary() };
+                    row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.apply(
+                            SettingsPatch {
+                                overview_max_providers: Some(value),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    })));
+                }
+                row
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.minimalMode")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-minimal-mode")
+                            .checked(settings.minimal_mode)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        minimal_mode: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.barsShowUsed")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-bars-show-used")
+                            .checked(settings.bars_show_used)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        bars_show_used: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(self.t("settings.showThresholdMarkers")),
+                    )
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-threshold-markers")
+                            .checked(settings.show_threshold_markers)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        show_threshold_markers: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.showBalances")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-show-balances")
+                            .checked(settings.show_balances)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        show_balances: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.showSpend")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-show-spend")
+                            .checked(settings.show_spend)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        show_spend: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
             .child(div().text_base().child(self.t("settings.surfaces")))
             .child(
                 div()
