@@ -340,6 +340,19 @@ pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
     let mut out = Vec::with_capacity(4);
     let settings = crate::settings::current_settings(state);
 
+    // Collect every resolvable account first, then fetch them
+    // concurrently: with up to 10 accounts per provider, one slow or
+    // hanging account must not delay every later account in the cycle.
+    // `join_all` preserves job order; the final sort below re-orders by
+    // provider/account anyway. Shared state touched by concurrent
+    // resolves (snapshot cache, history, settings) is mutex-guarded.
+    struct Job {
+        provider: ProviderId,
+        account_id: String,
+        account_label: Option<String>,
+        stored: core::auth::StoredCredential,
+    }
+    let mut jobs: Vec<Job> = Vec::new();
     for provider in ProviderId::all_ordered() {
         let has_default = state
             .store
@@ -370,18 +383,26 @@ pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
                 ));
                 continue;
             };
-            let snap = resolve_snapshot(
-                state,
-                &client,
+            jobs.push(Job {
                 provider,
-                &account_id,
+                account_id,
                 account_label,
-                &stored,
-            )
-            .await;
-            out.push(snap);
+                stored,
+            });
         }
     }
+    let resolved = futures::future::join_all(jobs.iter().map(|job| {
+        resolve_snapshot(
+            state,
+            &client,
+            job.provider,
+            &job.account_id,
+            job.account_label.clone(),
+            &job.stored,
+        )
+    }))
+    .await;
+    out.extend(resolved);
     sort_snapshots(&mut out); // alphabetical by provider, then account (S1)
     out
 }

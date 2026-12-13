@@ -132,6 +132,29 @@ fn clean_threshold(v: Option<f64>) -> Option<f64> {
 /// Hard cap on accounts per provider (ROADMAP §4). The implicit legacy
 /// `default` account counts toward the cap when it carries a credential.
 pub const MAX_ACCOUNTS_PER_PROVIDER: usize = 10;
+/// Registry hygiene limits for account ids and display labels.
+pub(crate) const MAX_ACCOUNT_ID_CHARS: usize = 64;
+pub(crate) const MAX_ACCOUNT_LABEL_CHARS: usize = 40;
+
+/// Valid registry account id: trimmed, non-empty, within the length cap,
+/// and made only of `[A-Za-z0-9._-]`. Account ids are interpolated into
+/// vault entry names (`{id}`, `{id}:refresh`) and export filenames, so
+/// separators (`:`, `/`, `\`) from an imported/hand-edited settings file
+/// must never survive — they would alias another account's refresh entry
+/// or escape the export directory. Generated ids (`acc-<hex>`) and the
+/// legacy `default` fit the allowlist.
+fn clean_account_id(raw: &str) -> Option<String> {
+    let id = raw.trim();
+    if id.is_empty()
+        || id.chars().count() > MAX_ACCOUNT_ID_CHARS
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return None;
+    }
+    Some(id.to_string())
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -424,21 +447,22 @@ impl AppSettings {
             let mut kept: Vec<AccountMeta> = Vec::new();
             for mut a in self.provider_accounts.drain(..) {
                 a.provider = a.provider.trim().to_ascii_lowercase();
-                a.id = a.id.trim().to_string();
+                let clean_id = clean_account_id(&a.id);
                 a.label = a.label.take().and_then(|l| {
                     let t = l.trim().to_string();
                     if t.is_empty() {
                         None
                     } else {
-                        Some(t.chars().take(40).collect())
+                        Some(t.chars().take(MAX_ACCOUNT_LABEL_CHARS).collect())
                     }
                 });
-                if !known.contains(&a.provider.as_str())
-                    || a.id.is_empty()
-                    || a.id.chars().count() > 64
-                {
+                if !known.contains(&a.provider.as_str()) {
                     continue;
                 }
+                let Some(id) = clean_id else {
+                    continue;
+                };
+                a.id = id;
                 if !seen.insert((a.provider.clone(), a.id.clone())) {
                     continue;
                 }
@@ -1360,6 +1384,32 @@ mod refresh_verify_probe {
     }
 
     #[test]
+    #[test]
+    fn registry_rejects_separator_account_ids() {
+        // Ids are interpolated into vault entry names ("{id}:refresh")
+        // and CSV export filenames, so separators must never survive
+        // normalization from an imported/hand-edited settings file.
+        let meta = |id: &str| AccountMeta {
+            provider: "kimi".to_string(),
+            id: id.to_string(),
+            label: None,
+        };
+        let s = AppSettings {
+            provider_accounts: vec![
+                meta("acc:refresh"),
+                meta("a/b"),
+                meta("a\\b"),
+                meta("ok-1"),
+                meta("default"),
+                meta("acc_2"),
+            ],
+            ..Default::default()
+        };
+        let s = s.normalized();
+        let ids: Vec<&str> = s.provider_accounts.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["ok-1", "default", "acc_2"]);
+    }
+
     fn registry_normalization_and_patch_replace() {
         let meta = |pr: &str, id: &str, l: Option<&str>| AccountMeta {
             provider: pr.into(),
