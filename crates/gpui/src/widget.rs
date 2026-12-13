@@ -1,6 +1,6 @@
 //! GPUI widget bar: 288px-wide surface (height grows with the tallest
 //! window stack) with per-account mini segments (brand icon + one
-//! stacked bar per quota window) and the worst-provider line.
+//! stacked bar per quota window). Icons and bars only — no text row.
 //! Draggable by the surface itself (clicks after a >6px drag are
 //! suppressed); a plain click opens the panel. Sparkline/chart detail is
 //! T12; the bar itself is the at-a-glance surface.
@@ -80,32 +80,6 @@ fn window_bars(snap: &ProviderSnapshot, alert_cfg: &core::alerts::AlertConfig) -
         .collect()
 }
 
-/// Tightest window across *all* configured snapshots — not just the
-/// four segments the strip can display — as (snapshot index, window id,
-/// remaining %). Ties keep the first snapshot. The display cap is a
-/// layout constraint and must not hide an exhausted later account.
-fn worst_window(snaps: &[ProviderSnapshot]) -> Option<(usize, String, f64)> {
-    let mut worst: Option<(usize, String, f64)> = None;
-    for (idx, snap) in snaps.iter().enumerate() {
-        let Some(w) = snap.windows.iter().min_by(|a, b| {
-            a.remaining_percent()
-                .partial_cmp(&b.remaining_percent())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }) else {
-            continue;
-        };
-        let remaining = w.remaining_percent();
-        let better = match &worst {
-            None => true,
-            Some((_, _, pct)) => remaining < *pct,
-        };
-        if better {
-            worst = Some((idx, w.id.clone(), remaining));
-        }
-    }
-    worst
-}
-
 impl Render for WidgetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_started = std::time::Instant::now();
@@ -156,61 +130,6 @@ impl Render for WidgetView {
                     .child(self.locales.t(&self.lang, "app.title")),
             );
         }
-        // Worst case scans every configured account, even those whose
-        // segment does not fit in the strip.
-        let worst_win = worst_window(&configured);
-        let worst_line = match &worst_win {
-            Some((idx, window_id, pct)) => {
-                let snap = &configured[*idx];
-                let name = match &snap.account_label {
-                    Some(label) => format!("{} · {}", snap.provider.display_name(), label),
-                    None => snap.provider.display_name().to_string(),
-                };
-                let window_label = snap
-                    .windows
-                    .iter()
-                    .find(|w| &w.id == window_id)
-                    .map(|w| {
-                        if w.label.contains('.') {
-                            self.locales.t(&self.lang, &w.label)
-                        } else {
-                            w.label.clone()
-                        }
-                    })
-                    .unwrap_or_default();
-                format!("{name} {window_label} {pct:.0}%")
-            }
-            None => String::new(),
-        };
-        let spark_points: Vec<(i64, f64)> = match &worst_win {
-            Some((idx, window_id, _)) => {
-                let worst_snap = &configured[*idx];
-                let provider = worst_snap.provider;
-                let account_id = &worst_snap.account_id;
-                let now = service::now_unix();
-                let mut pts: Vec<(i64, f64)> = self
-                    .shell
-                    .service
-                    .history
-                    .lock()
-                    .map(|h| {
-                        h.iter()
-                            .filter(|s| {
-                                s.provider == provider
-                                    && &s.account_id == account_id
-                                    && &s.window_id == window_id
-                                    && s.sampled_at_unix >= now - 86_400
-                            })
-                            .map(|s| (s.sampled_at_unix, s.used_percent))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                pts.sort_by_key(|p| p.0);
-                pts
-            }
-            None => Vec::new(),
-        };
-
         let element = div()
             .id(SharedString::from("widget-root"))
             .size_full()
@@ -263,27 +182,7 @@ impl Render for WidgetView {
                     }
                 }),
             )
-            .child(segments)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.text_dim))
-                            .child(worst_line),
-                    )
-                    .child(if spark_points.len() >= 2 {
-                        div()
-                            .w(px(72.0))
-                            .h(px(18.0))
-                            .child(crate::charts::sparkline(spark_points, t.accent))
-                    } else {
-                        div()
-                    }),
-            );
+            .child(segments);
         tracing::debug!(
             surface = "widget",
             ms = render_started.elapsed().as_millis() as u64,
@@ -323,34 +222,6 @@ mod tests {
             resets_at_unix: None,
             window_seconds: None,
         }
-    }
-
-    fn acct_snap(account: &str, used: f64) -> ProviderSnapshot {
-        let mut s = snap(vec![win("5h", used)]);
-        s.account_id = account.to_string();
-        s
-    }
-
-    #[test]
-    fn worst_window_scans_beyond_displayed_four() {
-        // The strip displays only 4 segments, but the worst case must
-        // still surface an exhausted 5th/6th account.
-        let snaps: Vec<ProviderSnapshot> = (0..6)
-            .map(|i| acct_snap(&format!("acc-{i}"), if i == 5 { 100.0 } else { 10.0 }))
-            .collect();
-        assert_eq!(
-            super::worst_window(&snaps),
-            Some((5, "5h".to_string(), 0.0))
-        );
-        // Ties keep the first account, matching prior scan semantics.
-        let snaps: Vec<ProviderSnapshot> = (0..3)
-            .map(|i| acct_snap(&format!("acc-{i}"), 90.0))
-            .collect();
-        assert_eq!(
-            super::worst_window(&snaps),
-            Some((0, "5h".to_string(), 10.0))
-        );
-        assert_eq!(super::worst_window(&[]), None);
     }
 
     #[test]

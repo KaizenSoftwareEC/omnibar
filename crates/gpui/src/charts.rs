@@ -1,5 +1,5 @@
-//! History charts for the GPUI shell: 24h trend lines and the
-//! widget sparkline, painted as canvas paths.
+//! History charts for the GPUI shell: 24h trend lines and daily
+//! bars, painted as canvas paths.
 //!
 //! Semantics mirror the React components: the trend picks the short
 //! (5h/session) and long (7d/week) windows of a provider, plots
@@ -104,33 +104,6 @@ pub fn trend_chart(series: Vec<Series>, colors: &[u32]) -> Canvas<f32> {
                         window.paint_path(path, rgb(color));
                     }
                 }
-            }
-        },
-    )
-    .size_full()
-}
-
-/// Tiny single-series sparkline (widget worst-provider line).
-pub fn sparkline(points: Vec<(i64, f64)>, color: u32) -> Canvas<f32> {
-    canvas(
-        move |_, _, _| 0f32,
-        move |bounds: Bounds<Pixels>, _, window: &mut Window, _| {
-            if points.len() < 2 {
-                return;
-            }
-            let start = points.first().map(|p| p.0).unwrap_or(0);
-            let span = (points.last().map(|p| p.0).unwrap_or(start) - start).max(1);
-            let mut builder = PathBuilder::stroke(px(1.0));
-            for (i, (ts, used)) in points.iter().enumerate() {
-                let pt = map_point(bounds, *ts, *used, start, span);
-                if i == 0 {
-                    builder.move_to(pt);
-                } else {
-                    builder.line_to(pt);
-                }
-            }
-            if let Ok(path) = builder.build() {
-                window.paint_path(path, rgb(color));
             }
         },
     )
