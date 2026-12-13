@@ -28,6 +28,7 @@ pub(crate) fn empty_snapshot(
         provider,
         account_id: account_id.to_string(),
         account_label,
+        auth_method: None,
         plan: None,
         windows: Vec::new(),
         balances: Vec::new(),
@@ -278,6 +279,18 @@ pub(crate) async fn resolve_snapshot(
     let stamp = |mut snap: ProviderSnapshot| -> ProviderSnapshot {
         snap.account_id = account_id.to_string();
         snap.account_label = account_label.clone();
+        snap.auth_method = Some(
+            if stored
+                .refresh_token
+                .as_deref()
+                .is_some_and(|r| !r.is_empty())
+            {
+                "oauth"
+            } else {
+                "key"
+            }
+            .to_string(),
+        );
         snap
     };
     match fetch_live(client, provider, &stored.access_token, kimi_international).await {

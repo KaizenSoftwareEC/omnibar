@@ -248,7 +248,7 @@ impl SettingsView {
                                                 let label =
                                                     if raw.is_empty() { None } else { Some(raw) };
                                                 this.register_account(
-                                                    provider_c, &account_c, label, cx,
+                                                    provider_c, &account_c, label, true, cx,
                                                 );
                                                 this.editing_account = None;
                                                 cx.notify();

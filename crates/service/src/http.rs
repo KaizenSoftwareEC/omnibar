@@ -135,7 +135,7 @@ pub(crate) async fn post_json(
     Ok((status, value))
 }
 
-pub(crate) fn store_tokens_for(
+pub fn store_tokens_for(
     state: &AppState,
     provider: ProviderId,
     account_id: &str,
@@ -367,6 +367,42 @@ mod tests {
         assert_eq!(cred.access_token, t.access_token);
         assert_eq!(cred.refresh_token, t.refresh_token);
         assert_eq!(cred.expires_at_unix, Some(1_700_000_900));
+    }
+
+    #[test]
+    fn split_threshold_boundary_and_refresh_none() {
+        // Exactly 1000 serialized chars stays single-entry; 1001 splits.
+        let mk = |n: usize| TokenSet {
+            access_token: "a".repeat(n),
+            refresh_token: Some("r".repeat(10)),
+            expires_in_secs: Some(900),
+            expires_at_unix: Some(1_700_000_900),
+        };
+        let (mut lo, mut hi) = (0usize, 0usize);
+        for n in 0..3000 {
+            let c = serde_json::to_string(&mk(n)).unwrap().chars().count();
+            if c == 1000 {
+                lo = n;
+            }
+            if c == 1001 {
+                hi = n;
+            }
+        }
+        assert!(token_storage_parts(&mk(lo)).1.is_none());
+        let (entry, refresh) = token_storage_parts(&mk(hi));
+        assert!(refresh.is_some() && !entry.starts_with('{'));
+        // Long access token with refresh=None still round-trips as split.
+        let t = TokenSet {
+            access_token: "a".repeat(1500),
+            refresh_token: None,
+            expires_in_secs: None,
+            expires_at_unix: Some(99),
+        };
+        let (entry, refresh) = token_storage_parts(&t);
+        let cred = parse_split_credential(&entry, &refresh.unwrap()).unwrap();
+        assert_eq!(cred.access_token.len(), 1500);
+        assert_eq!(cred.refresh_token, None);
+        assert_eq!(cred.expires_at_unix, Some(99));
     }
 
     #[test]

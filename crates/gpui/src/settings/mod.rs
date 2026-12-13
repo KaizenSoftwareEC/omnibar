@@ -382,6 +382,7 @@ impl SettingsView {
         provider: ProviderId,
         account_id: &str,
         label: Option<String>,
+        explicit_label: bool,
         cx: &mut Context<Self>,
     ) {
         let mut accounts = current_settings(&self.state).provider_accounts;
@@ -390,7 +391,9 @@ impl SettingsView {
             .iter_mut()
             .find(|a| a.provider == vault && a.id == account_id)
         {
-            if label.is_some() {
+            // Login/save with a blank label field preserves the existing
+            // label; an explicit rename (even to empty) always applies.
+            if explicit_label || label.is_some() {
                 meta.label = label;
             }
         } else if account_id != "default" || label.is_some() {
@@ -526,7 +529,7 @@ impl SettingsView {
                     }
                     if status == "complete" {
                         let label = view.form_label(cx);
-                        view.register_account(provider, &account, label, cx);
+                        view.register_account(provider, &account, label, false, cx);
                         view.login_account = None;
                         view.message = Some(view.locales.t_repl(
                             &view.lang,
@@ -564,7 +567,7 @@ impl SettingsView {
                 match result {
                     Ok(Ok(())) => {
                         let label = view.form_label(cx);
-                        view.register_account(ProviderId::Claude, &account, label, cx);
+                        view.register_account(ProviderId::Claude, &account, label, false, cx);
                         view.login_account = None;
                         view.message = Some(view.locales.t_repl(
                             &view.lang,
@@ -609,7 +612,7 @@ impl SettingsView {
         };
         match stored {
             Ok(()) => {
-                self.register_account(provider, &account, label, cx);
+                self.register_account(provider, &account, label, false, cx);
                 self.message = Some(self.locales.t_repl(
                     &self.lang,
                     "settings.saved",

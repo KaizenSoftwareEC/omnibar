@@ -118,6 +118,7 @@ fn base(provider: ProviderId, now: i64) -> ProviderSnapshot {
         provider,
         account_id: "default".to_string(),
         account_label: None,
+        auth_method: None,
         plan: None,
         windows: Vec::new(),
         balances: Vec::new(),

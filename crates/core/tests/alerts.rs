@@ -21,6 +21,7 @@ fn snap(provider: ProviderId, windows: Vec<QuotaWindow>) -> ProviderSnapshot {
         provider,
         account_id: "default".to_string(),
         account_label: None,
+        auth_method: None,
         plan: None,
         windows,
         balances: vec![],

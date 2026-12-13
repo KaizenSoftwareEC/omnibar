@@ -111,6 +111,10 @@ pub struct ProviderSnapshot {
     /// Optional user label for the account (from the settings registry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_label: Option<String>,
+    /// How the credential authenticates: "oauth" (refreshable token set)
+    /// or "key" (pasted raw key). None when unknown/not configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_method: Option<String>,
     pub plan: Option<String>,
     pub windows: Vec<QuotaWindow>,
     pub balances: Vec<Balance>,
@@ -141,6 +145,7 @@ pub fn sort_snapshots(snaps: &mut [ProviderSnapshot]) {
             .display_name()
             .cmp(b.provider.display_name())
             .then_with(|| a.account_label.cmp(&b.account_label))
+            .then_with(|| (a.account_id != "default").cmp(&(b.account_id != "default")))
             .then_with(|| a.account_id.cmp(&b.account_id))
     });
 }

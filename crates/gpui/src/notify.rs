@@ -294,6 +294,7 @@ mod tests {
             provider: ProviderId::Claude,
             account_id: "default".to_string(),
             account_label: None,
+            auth_method: None,
             plan: None,
             windows: vec![QuotaWindow {
                 id: "5h".into(),

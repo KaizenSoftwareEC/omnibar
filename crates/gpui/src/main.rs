@@ -302,6 +302,7 @@ mod tests {
             provider: core::ProviderId::Claude,
             account_id: "default".to_string(),
             account_label: None,
+            auth_method: None,
             plan: None,
             windows: vec![],
             balances: vec![],

@@ -66,7 +66,7 @@ impl Render for WidgetView {
         let configured = configured_panel_snapshots(&self.snapshots);
         let mut segments = div().flex().gap_2();
         let mut worst: Option<(String, String, f64)> = None;
-        let mut worst_win: Option<(ProviderId, String)> = None;
+        let mut worst_win: Option<(ProviderId, String, String)> = None;
         // Widget strip fits at most four account segments.
         for snap in configured.iter().take(4) {
             let tightest = snap.windows.iter().min_by(|a, b| {
@@ -96,7 +96,7 @@ impl Render for WidgetView {
                         },
                         remaining,
                     ));
-                    worst_win = Some((snap.provider, w.id.clone()));
+                    worst_win = Some((snap.provider, snap.account_id.clone(), w.id.clone()));
                 }
             }
             let below_threshold = tightest.is_some_and(|w| {
@@ -149,7 +149,7 @@ impl Render for WidgetView {
             None => String::new(),
         };
         let spark_points: Vec<(i64, f64)> = match &worst_win {
-            Some((provider, window_id)) => {
+            Some((provider, account_id, window_id)) => {
                 let now = service::now_unix();
                 let mut pts: Vec<(i64, f64)> = self
                     .shell
@@ -160,6 +160,7 @@ impl Render for WidgetView {
                         h.iter()
                             .filter(|s| {
                                 s.provider == *provider
+                                    && &s.account_id == account_id
                                     && &s.window_id == window_id
                                     && s.sampled_at_unix >= now - 86_400
                             })

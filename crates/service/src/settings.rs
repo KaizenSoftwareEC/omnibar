@@ -1354,4 +1354,50 @@ mod refresh_verify_probe {
         assert_eq!(upd4.refresh_interval_minutes, 0);
         assert!(upd4.low_power_enabled);
     }
+
+    #[test]
+    fn registry_normalization_and_patch_replace() {
+        let meta = |pr: &str, id: &str, l: Option<&str>| AccountMeta {
+            provider: pr.into(),
+            id: id.into(),
+            label: l.map(str::to_string),
+        };
+        let mut v: Vec<AccountMeta> = (1..=12)
+            .map(|i| meta("KIMI", &format!("a{i:02}"), Some("  ")))
+            .collect();
+        v.push(meta("kimi", "a02", Some("dup")));
+        v.push(meta("bogus", "x1", None));
+        v.push(meta("kimi", "   ", None));
+        v.push(meta("kimi", &"y".repeat(65), None));
+        let s = AppSettings {
+            provider_accounts: v,
+            ..Default::default()
+        };
+        let s = s.normalized();
+        let ids: Vec<&str> = s.provider_accounts.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["a01", "a02", "a03", "a04", "a05", "a06", "a07", "a08", "a09", "a10"]
+        );
+        assert_eq!(s.provider_accounts[0].label, None);
+        assert_eq!(s.provider_accounts[0].provider, "kimi");
+        let st = crate::state::AppState::new();
+        settings_update(
+            &st,
+            SettingsPatch {
+                provider_accounts: Some(vec![meta("claude", "acc-1", None)]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        settings_update(
+            &st,
+            SettingsPatch {
+                provider_accounts: Some(vec![]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(current_settings(&st).provider_accounts.is_empty());
+    }
 }

@@ -14,6 +14,7 @@ fn snap(provider: ProviderId, account: &str, used: f64) -> ProviderSnapshot {
         provider,
         account_id: account.to_string(),
         account_label: None,
+        auth_method: None,
         plan: None,
         windows: vec![QuotaWindow {
             id: "5h".into(),
@@ -155,5 +156,50 @@ fn alerts_track_accounts_independently() {
     );
     assert!(
         evaluate_credential(&mut state, ProviderId::Kimi, "acc1", Some(exp), NOW, warn).is_empty()
+    );
+}
+
+#[test]
+fn evaluate_pace_and_legacy_daily_per_account() {
+    use core::pace::{PaceReport, PaceState};
+    let mk = |acct: &str| PaceReport {
+        provider: ProviderId::Kimi,
+        account_id: acct.into(),
+        window_id: "5h".into(),
+        remaining_percent: 10.0,
+        pace_percent: Some(-20.0),
+        state: PaceState::Behind,
+        burn_rate_per_hour: Some(5.0),
+        projected_exhaustion_unix: Some(NOW + 100),
+        lasts_until_reset: Some(false),
+        daily_target_percent: None,
+        resets_at_unix: Some(NOW + 3600),
+    };
+    let mut st = AlertState::default();
+    assert_eq!(st.evaluate_pace(&[mk("acc1"), mk("acc2")]).len(), 2);
+    assert!(st.evaluate_pace(&[mk("acc1"), mk("acc2")]).is_empty());
+    // Legacy history lines (no account_id) pace against "default" only.
+    let line = r#"{"provider":"kimi","window_id":"5h","window_label":"5h","used_percent":10.0,"sampled_at_unix":1699920000}"#;
+    let mut parsed = core::history::parse_history_lines(line);
+    let today = NOW.div_euclid(86_400) * 86_400;
+    parsed[0].sampled_at_unix = today - 3600;
+    parsed.push(UsageSample {
+        sampled_at_unix: today + 3600,
+        used_percent: 60.0,
+        ..parsed[0].clone()
+    });
+    assert_eq!(
+        daily_deltas(&parsed, ProviderId::Kimi, "default", "5h", NOW)
+            .last()
+            .unwrap()
+            .delta_percent,
+        50.0
+    );
+    assert_eq!(
+        daily_deltas(&parsed, ProviderId::Kimi, "acc-x", "5h", NOW)
+            .last()
+            .unwrap()
+            .delta_percent,
+        0.0
     );
 }

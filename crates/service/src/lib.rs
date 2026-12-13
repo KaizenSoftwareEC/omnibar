@@ -17,6 +17,7 @@ mod settings;
 mod state;
 
 pub use fonts::list_fonts;
+pub use http::store_tokens_for;
 pub use login::{
     auth_login_status, cancel_login, complete_claude_login, start_antigravity_login,
     start_claude_login, start_codex_login, start_kimi_login, KimiStartInfo,
