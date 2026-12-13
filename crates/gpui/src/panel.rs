@@ -53,6 +53,7 @@ pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
 /// see NOTICE.md), painted via GPUI's tintable `svg()` element.
 #[derive(Clone, Copy)]
 pub(crate) enum MaterialIcon {
+    ArrowBack,
     Close,
     Minimize,
     Maximize,
@@ -63,6 +64,7 @@ pub(crate) enum MaterialIcon {
 
 pub(crate) fn material_icon(icon: MaterialIcon, size: f32, color: u32) -> gpui::Svg {
     let bytes: &[u8] = match icon {
+        MaterialIcon::ArrowBack => include_bytes!("../assets/icons/arrow_back.svg"),
         MaterialIcon::Close => include_bytes!("../assets/icons/close.svg"),
         MaterialIcon::Minimize => include_bytes!("../assets/icons/minimize.svg"),
         MaterialIcon::Maximize => include_bytes!("../assets/icons/maximize.svg"),
@@ -786,24 +788,8 @@ impl PanelView {
         let now = service::now_unix();
         let mut pane = div().flex().flex_col().gap_3();
 
-        pane = pane.child(
-            div()
-                .id(SharedString::from("detail-back"))
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(move |s| s.bg(rgb(t.surface_edge)))
-                .on_click(cx.listener(|this, _e, _w, cx| {
-                    this.detail = None;
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .text_sm()
-                        .child(self.locales.t(&self.lang, "nav.back")),
-                ),
-        );
+        // Back navigation lives in the header (icon next to the gear);
+        // this page intentionally starts straight at the account card.
         let all_snaps = configured_panel_snapshots(&self.snapshots);
         let siblings: Vec<&ProviderSnapshot> = all_snaps
             .iter()
@@ -1507,6 +1493,36 @@ impl Render for PanelView {
                 )),
             ));
         }
+        let mut header_actions = div().flex().items_center().gap_1();
+        if self.detail.is_some() {
+            header_actions = header_actions.child(
+                div()
+                    .id(SharedString::from("panel-back"))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(t.surface_edge)))
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.detail = None;
+                        cx.notify();
+                    }))
+                    .child(material_icon(MaterialIcon::ArrowBack, 14.0, t.text)),
+            );
+        }
+        header_actions = header_actions.child(
+            div()
+                .id(SharedString::from("open-settings"))
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(t.surface_edge)))
+                .on_click(cx.listener(|this, _event, _window, cx| {
+                    toggle_settings_window(cx, &this.shell);
+                }))
+                .child(material_icon(MaterialIcon::Settings, 14.0, t.text)),
+        );
         let element = root
             .child(
                 div()
@@ -1520,21 +1536,7 @@ impl Render for PanelView {
                         self.locales.t(&self.lang, "app.title"),
                         self.locales.t(&self.lang, "nav.overview")
                     )))
-                    .child(
-                        div().flex().items_center().gap_1().child(
-                            div()
-                                .id(SharedString::from("open-settings"))
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgb(t.surface_edge)))
-                                .on_click(cx.listener(|this, _event, _window, cx| {
-                                    toggle_settings_window(cx, &this.shell);
-                                }))
-                                .child(material_icon(MaterialIcon::Settings, 14.0, t.text)),
-                        ),
-                    ),
+                    .child(header_actions),
             )
             .child(strip)
             .child(

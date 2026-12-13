@@ -69,7 +69,6 @@
   "nav": {
     "overview": "Overview",
     "settings": "Settings",
-    "back": "Back",
     "page": "Page {{current}} of {{total}}"
   },
   "settings": {
