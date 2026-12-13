@@ -114,6 +114,7 @@ impl SettingsView {
                 .child(
                     Select::new(&self.ui_font_select)
                         .w_full()
+                        .bg(rgb(self.tokens().bar_track))
                         .placeholder(settings.font.clone())
                         .search_placeholder(self.t("settings.fontSearch")),
                 )
@@ -121,13 +122,22 @@ impl SettingsView {
                 .child(
                     Select::new(&self.mono_font_select)
                         .w_full()
+                        .bg(rgb(self.tokens().bar_track))
                         .placeholder(settings.mono_font.clone())
                         .search_placeholder(self.t("settings.fontSearch")),
                 )
                 .child(div().text_base().child(self.t("settings.fontWeight")))
-                .child(Select::new(&self.weight_select).w_full())
+                .child(
+                    Select::new(&self.weight_select)
+                        .w_full()
+                        .bg(rgb(self.tokens().bar_track)),
+                )
                 .child(div().text_base().child(self.t("settings.fontStyle")))
-                .child(Select::new(&self.style_select).w_full())
+                .child(
+                    Select::new(&self.style_select)
+                        .w_full()
+                        .bg(rgb(self.tokens().bar_track)),
+                )
                 .child(self.size_stepper(
                     cx,
                     self.t("settings.fontSize"),

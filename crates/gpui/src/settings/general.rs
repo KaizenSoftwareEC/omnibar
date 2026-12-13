@@ -206,7 +206,11 @@ impl SettingsView {
                 div()
                     .flex()
                     .gap_2()
-                    .child(Input::new(&self.threshold).flex_1())
+                    .child(
+                        Input::new(&self.threshold)
+                            .flex_1()
+                            .bg(rgb(self.tokens().bar_track)),
+                    )
                     .child(
                         Button::new("apply-threshold")
                             .label(self.t("settings.apply"))
@@ -240,7 +244,11 @@ impl SettingsView {
                 div()
                     .flex()
                     .gap_2()
-                    .child(Input::new(&self.session_threshold).flex_1())
+                    .child(
+                        Input::new(&self.session_threshold)
+                            .flex_1()
+                            .bg(rgb(self.tokens().bar_track)),
+                    )
                     .child(
                         Button::new("apply-session-threshold")
                             .label(self.t("settings.apply"))
@@ -281,7 +289,11 @@ impl SettingsView {
                 div()
                     .flex()
                     .gap_2()
-                    .child(Input::new(&self.weekly_threshold).flex_1())
+                    .child(
+                        Input::new(&self.weekly_threshold)
+                            .flex_1()
+                            .bg(rgb(self.tokens().bar_track)),
+                    )
                     .child(
                         Button::new("apply-weekly-threshold")
                             .label(self.t("settings.apply"))

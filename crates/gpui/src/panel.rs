@@ -153,6 +153,21 @@ enum CardVariant {
     Detail,
 }
 
+/// Drop shadow shared by panel cards (overview + detail sections).
+pub(crate) fn card_shadow() -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: {
+            let mut c = rgb(0x000000);
+            c.a = 0.35;
+            c.into()
+        },
+        offset: gpui::point(px(0.), px(2.)),
+        blur_radius: px(8.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
 impl PanelView {
     fn card(
         &self,
@@ -168,21 +183,7 @@ impl PanelView {
         let compact = variant == CardVariant::Compact;
         let minimal_detail = variant == CardVariant::Detail && settings.minimal_mode;
         let provider = snap.provider;
-        let shadow = if compact {
-            vec![]
-        } else {
-            vec![gpui::BoxShadow {
-                color: {
-                    let mut c = rgb(0x000000);
-                    c.a = 0.35;
-                    c.into()
-                },
-                offset: gpui::point(px(0.), px(2.)),
-                blur_radius: px(8.),
-                spread_radius: px(0.),
-                inset: false,
-            }]
-        };
+        let shadow = if compact { vec![] } else { card_shadow() };
         let account_id_c = snap.account_id.clone();
         let mut card = div()
             .flex()
@@ -414,21 +415,7 @@ impl PanelView {
         let settings = current_settings(&self.shell.service);
         let t = crate::themes::theme_tokens(&settings.theme);
         let alert_cfg = settings.alert_config();
-        let shadow = if compact {
-            vec![]
-        } else {
-            vec![gpui::BoxShadow {
-                color: {
-                    let mut c = rgb(0x000000);
-                    c.a = 0.35;
-                    c.into()
-                },
-                offset: gpui::point(px(0.), px(2.)),
-                blur_radius: px(8.),
-                spread_radius: px(0.),
-                inset: false,
-            }]
-        };
+        let shadow = if compact { vec![] } else { card_shadow() };
         let mut card = div()
             .flex()
             .flex_col()
@@ -701,6 +688,7 @@ impl PanelView {
                     .border_1()
                     .border_color(rgb(t.surface_edge))
                     .rounded_md()
+                    .shadow(card_shadow())
                     .child(
                         div()
                             .text_sm()
@@ -903,6 +891,7 @@ impl PanelView {
                     .border_1()
                     .border_color(rgb(t.surface_edge))
                     .rounded_md()
+                    .shadow(card_shadow())
                     .child(
                         div()
                             .text_base()
@@ -997,6 +986,7 @@ impl PanelView {
             .border_1()
             .border_color(rgb(t.surface_edge))
             .rounded_md()
+            .shadow(card_shadow())
             .child(
                 div()
                     .text_base()
@@ -1129,6 +1119,7 @@ impl PanelView {
                 .border_1()
                 .border_color(rgb(t.surface_edge))
                 .rounded_md()
+                .shadow(card_shadow())
                 .child(
                     div()
                         .flex()

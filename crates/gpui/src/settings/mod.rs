@@ -228,7 +228,6 @@ pub struct SettingsView {
     content_scroll: gpui::ScrollHandle,
     /// Sub-page last rendered, to reset scroll on navigation.
     page_seen: Option<Page>,
-    adding: bool,
     selected: Option<ProviderId>,
     secret: Entity<InputState>,
     claude_code: Entity<InputState>,
@@ -247,15 +246,25 @@ pub struct SettingsView {
     login_account: Option<String>,
     /// Account awaiting remove confirmation.
     confirming_remove: Option<(ProviderId, String)>,
-    confirming_reset: Option<Page>,
-    /// Account currently being renamed inline.
-    editing_account: Option<(ProviderId, String)>,
+    /// Modal overlay currently open, if any.
+    modal: Option<ModalKind>,
+    modal_scroll: gpui::ScrollHandle,
     rename_input: Entity<InputState>,
     account_label_input: Entity<InputState>,
 }
 pub mod appearance;
 pub mod general;
 pub mod providers;
+
+/// Modal overlay shown over the settings body (reset confirmation,
+/// add-account form, per-account configuration). Only one at a time;
+/// backdrop click, the close icon or Esc dismisses it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ModalKind {
+    Reset,
+    AddAccount,
+    ConfigureAccount(ProviderId, String),
+}
 
 /// How a caller means its label argument when registering an account:
 /// form saves preserve an existing label when the field is blank, an
@@ -520,7 +529,6 @@ impl SettingsView {
             widget_bars_slider,
             content_scroll: gpui::ScrollHandle::new(),
             page_seen: None,
-            adding: false,
             selected: None,
             secret,
             claude_code,
@@ -536,8 +544,8 @@ impl SettingsView {
             capturing_hotkey: None,
             login_account: None,
             confirming_remove: None,
-            confirming_reset: None,
-            editing_account: None,
+            modal: None,
+            modal_scroll: gpui::ScrollHandle::new(),
             rename_input,
             account_label_input,
         }
@@ -608,10 +616,9 @@ impl SettingsView {
     /// Deep-link target for the panel pager "+" page: land on the
     /// Providers section with the add-account picker expanded.
     pub(crate) fn open_add_account(&mut self, cx: &mut Context<Self>) {
-        self.confirming_reset = None;
         self.page = Page::ProvidersAccounts;
         self.expanded = Some(Category::Providers);
-        self.adding = true;
+        self.modal = Some(ModalKind::AddAccount);
         cx.notify();
     }
 
@@ -685,6 +692,138 @@ impl SettingsView {
 
     fn refresh(&self, cx: &mut Context<Self>) {
         Self::spawn_refresh(self.state.clone(), cx);
+    }
+
+    /// Modal overlay for the current ModalKind, painted over the whole
+    /// settings body (backdrop click, close icon or Esc dismisses).
+    fn modal_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let t = self.tokens();
+        let (title, body): (String, Div) = match &self.modal {
+            None => return None,
+            Some(ModalKind::Reset) => {
+                let page = self.page;
+                (
+                    self.t(page.label_key()),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(div().text_base().child(self.t("settings.resetConfirm")))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    Button::new("reset-modal-cancel")
+                                        .label(self.t("auth.cancel"))
+                                        .compact()
+                                        .secondary()
+                                        .on_click(cx.listener(|this, _e, _w, cx| {
+                                            this.modal = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("reset-modal-confirm")
+                                        .label(self.t("settings.resetAction"))
+                                        .compact()
+                                        .primary()
+                                        .on_click(cx.listener(move |this, _e, window, cx| {
+                                            this.modal = None;
+                                            this.reset_current_page(page, window, cx);
+                                        })),
+                                ),
+                        ),
+                )
+            }
+            Some(ModalKind::AddAccount) => {
+                (self.t("settings.addProvider"), self.add_account_modal(cx))
+            }
+            Some(ModalKind::ConfigureAccount(provider, account_id)) => (
+                self.t("settings.configureAccount"),
+                self.configure_account_modal(*provider, account_id, cx)?,
+            ),
+        };
+        Some(
+            div()
+                .id(SharedString::from("modal-backdrop"))
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg({
+                    let mut c = rgb(0x000000);
+                    c.a = 0.55;
+                    c
+                })
+                .on_click(cx.listener(|this, _e, _w, cx| {
+                    this.modal = None;
+                    this.confirming_remove = None;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id(SharedString::from("modal-card"))
+                        .on_click(cx.listener(|_this, _event: &gpui::ClickEvent, _w, cx| {
+                            cx.stop_propagation();
+                        }))
+                        .w(px(540.0))
+                        .max_h(px(560.0))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_4()
+                        .bg(rgb(t.surface))
+                        .border_1()
+                        .border_color(rgb(t.surface_edge))
+                        .rounded_lg()
+                        .shadow_lg()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(div().text_lg().child(title))
+                                .child(
+                                    div()
+                                        .id(SharedString::from("modal-close"))
+                                        .w_8()
+                                        .h_8()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_md()
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(t.bar_track)))
+                                        .on_click(cx.listener(|this, _e, _w, cx| {
+                                            this.modal = None;
+                                            this.confirming_remove = None;
+                                            cx.notify();
+                                        }))
+                                        .child(crate::panel::material_icon(
+                                            crate::panel::MaterialIcon::Close,
+                                            16.0,
+                                            t.text,
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from("modal-body"))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.modal_scroll)
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(body),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Re-sync entity-backed controls (opacity sliders, threshold
@@ -918,7 +1057,7 @@ impl SettingsView {
                 self.account_label_input.update(cx, |field, cx| {
                     field.set_value("", window, cx);
                 });
-                self.adding = false;
+                self.modal = None;
                 self.selected = None;
                 self.login_account = None;
                 self.refresh(cx);
@@ -1194,7 +1333,14 @@ impl SettingsView {
             .store
             .delete(provider, &format!("{account_id}:refresh"));
         self.confirming_remove = None;
-        self.editing_account = None;
+        if self.modal
+            == Some(ModalKind::ConfigureAccount(
+                provider,
+                account_id.to_string(),
+            ))
+        {
+            self.modal = None;
+        }
         let mut accounts = current_settings(&self.state).provider_accounts;
         accounts.retain(|a| !(a.provider == provider.vault_id() && a.id == account_id));
         self.apply(
@@ -1225,7 +1371,7 @@ impl SettingsView {
             .p_3()
             .border_r_1()
             .border_color(rgb(t.surface_edge))
-            .child(div().child(Input::new(&self.search).w_full()))
+            .child(div().child(Input::new(&self.search).w_full().bg(rgb(t.bar_track))))
             .child(
                 div()
                     .text_xs()
@@ -1267,7 +1413,7 @@ impl SettingsView {
                 .rounded_md()
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _e, _w, cx| {
-                    this.confirming_reset = None;
+                    this.modal = None;
                     if !searching
                         && this.expanded == Some(category)
                         && this.page.category() == category
@@ -1317,7 +1463,7 @@ impl SettingsView {
                         .cursor_pointer()
                         .bg(rgb(if active { t.accent } else { t.surface }))
                         .on_click(cx.listener(move |this, _e, _w, cx| {
-                            this.confirming_reset = None;
+                            this.modal = None;
                             this.page = page;
                             this.expanded = Some(category);
                             cx.notify();
@@ -1356,67 +1502,32 @@ impl Render for SettingsView {
             self.content_scroll
                 .set_offset(gpui::point(px(0.0), px(0.0)));
         }
-        // Title-row actions: "Agregar" (accounts page only) expands the
-        // add-account form; "Restablecer" resets this subcategory
-        // (confirm replaces it inline in the same row).
+        // Title-row actions: "Agregar" (accounts page only) opens the
+        // add-account modal; "Restablecer" opens the reset-confirmation
+        // modal for this subcategory.
         let mut title_actions = div().flex().items_center().gap_2();
         if self.page == Page::ProvidersAccounts {
             title_actions = title_actions.child(
                 Button::new("toggle-add")
-                    .label(self.t(if self.adding {
-                        "settings.hideUnconfigured"
-                    } else {
-                        "settings.add"
-                    }))
-                    .compact()
-                    .secondary()
-                    .on_click(cx.listener(|this, _event, _window, cx| {
-                        this.adding = !this.adding;
-                        cx.notify();
-                    })),
-            );
-        }
-        if self.confirming_reset == Some(self.page) {
-            title_actions = title_actions
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(t.critical))
-                        .child(self.t("settings.resetConfirm")),
-                )
-                .child(
-                    Button::new("reset-page-confirm")
-                        .label(self.t("settings.resetAction"))
-                        .compact()
-                        .primary()
-                        .on_click(cx.listener(|this, _e, window, cx| {
-                            let page = this.page;
-                            this.confirming_reset = None;
-                            this.reset_current_page(page, window, cx);
-                        })),
-                )
-                .child(
-                    Button::new("reset-page-cancel")
-                        .label(self.t("auth.cancel"))
-                        .compact()
-                        .secondary()
-                        .on_click(cx.listener(|this, _e, _w, cx| {
-                            this.confirming_reset = None;
-                            cx.notify();
-                        })),
-                );
-        } else {
-            title_actions = title_actions.child(
-                Button::new("reset-page")
-                    .label(self.t("settings.resetAction"))
+                    .label(self.t("settings.add"))
                     .compact()
                     .secondary()
                     .on_click(cx.listener(|this, _e, _w, cx| {
-                        this.confirming_reset = Some(this.page);
+                        this.modal = Some(ModalKind::AddAccount);
                         cx.notify();
                     })),
             );
         }
+        title_actions = title_actions.child(
+            Button::new("reset-page")
+                .label(self.t("settings.resetAction"))
+                .compact()
+                .secondary()
+                .on_click(cx.listener(|this, _e, _w, cx| {
+                    this.modal = Some(ModalKind::Reset);
+                    cx.notify();
+                })),
+        );
         let mut content = div()
             .id(SharedString::from("settings-content"))
             .overflow_y_scroll()
@@ -1513,7 +1624,7 @@ impl Render for SettingsView {
                 .child(self.sidebar(cx))
                 .child(content),
         );
-        let element = root
+        let mut element = root
             .child(
                 div()
                     .h(px(36.0))
@@ -1600,6 +1711,9 @@ impl Render for SettingsView {
                     ),
             )
             .child(body);
+        if let Some(modal) = self.modal_overlay(cx) {
+            element = element.child(modal);
+        }
         tracing::debug!(
             surface = "settings",
             ms = render_started.elapsed().as_millis() as u64,
@@ -1611,10 +1725,16 @@ impl Render for SettingsView {
             .track_focus(&self.focus_handle)
             .on_key_down(
                 cx.listener(|this, event: &gpui::KeyDownEvent, _window, cx| {
+                    let ks = &event.keystroke;
+                    if (ks.key == "escape" || ks.key == "esc") && this.modal.is_some() {
+                        this.modal = None;
+                        this.confirming_remove = None;
+                        cx.notify();
+                        return;
+                    }
                     let Some(slot) = this.capturing_hotkey else {
                         return;
                     };
-                    let ks = &event.keystroke;
                     if ks.key == "escape" || ks.key == "esc" {
                         this.capturing_hotkey = None;
                         cx.notify();
@@ -1713,7 +1833,7 @@ pub(crate) fn settings_entity(
     let fonts_handle = window.window_handle().downcast::<gpui_component::Root>();
     view.update(cx, |view, cx| {
         if open_add_account {
-            view.adding = true;
+            view.modal = Some(ModalKind::AddAccount);
         }
         view.snapshots = last_snapshots;
         SettingsView::spawn_refresh(task_state, cx);
