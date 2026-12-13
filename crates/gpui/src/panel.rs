@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 /// Panel inner width: 320px window − content padding − card padding.
 const BAR_TRACK_PX: f32 = 320.0 - 24.0 - 24.0;
+/// Panel window width; pager pages are exactly one window wide.
+const PANEL_PAGE_W_PX: f32 = 320.0;
 
 pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
     // Brand marks are vendored SVGs (assets/providers/, same artwork the
@@ -461,8 +463,20 @@ impl PanelView {
         self.cycle_page(cx, true);
     }
 
-    pub(crate) fn cycle_prev(&mut self, cx: &mut Context<Self>) {
-        self.cycle_page(cx, false);
+    /// Finish an in-flight pager drag at `end_x` (window-local):
+    /// pages according to `swipe_page`, anchored at the gesture start.
+    /// Called on mouse-up and when the drag leaves the window (a
+    /// release outside never reaches the panel, which would otherwise
+    /// leave the slide strip frozen mid-gesture).
+    fn finish_pager_drag(&mut self, end_x: f32, cx: &mut Context<Self>) {
+        let Some(drag) = self.pager_drag.take() else {
+            return;
+        };
+        let delta = end_x - drag.start_x;
+        let step = swipe_page(delta, drag.velocity_px_per_ms);
+        if step != 0 {
+            self.page_from(&drag.start_detail, step, cx);
+        }
     }
 
     fn cycle_page(&mut self, cx: &mut Context<Self>, forward: bool) {
@@ -492,6 +506,157 @@ impl PanelView {
             .map(|i| (panel[i].provider, panel[i].account_id.clone()));
         self.message = None;
         cx.notify();
+    }
+
+    /// Page contents for one pager page: the account detail when
+    /// `detail_snap` is set, otherwise the overview (or the honest
+    /// empty state when nothing is configured).
+    fn page_body(
+        &self,
+        detail_snap: Option<&ProviderSnapshot>,
+        panel: &[ProviderSnapshot],
+        s: &service::AppSettings,
+        t: &themes::ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut body = div().flex().flex_col().gap_3();
+        if let Some(snap) = detail_snap {
+            body = body.child(self.detail_view(snap, cx));
+        } else if panel.is_empty() {
+            // Honest empty state card (no providers configured yet).
+            body = body.child(
+                div()
+                    .p_3()
+                    .bg(rgb(t.surface))
+                    .border_1()
+                    .border_color(rgb(t.surface_edge))
+                    .rounded_md()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.text_dim))
+                            .child(self.locales.t(&self.lang, "settings.providersEmpty")),
+                    ),
+            );
+        } else {
+            let variant = if s.overview_layout == "compact" {
+                CardVariant::Compact
+            } else {
+                CardVariant::Detailed
+            };
+            if s.multi_account_layout == "stacked" {
+                // One card per provider group (the max counts groups in
+                // this layout); single-account providers keep plain cards.
+                for (provider, idxs) in provider_groups(&panel)
+                    .into_iter()
+                    .take(s.overview_max_providers as usize)
+                {
+                    if idxs.len() == 1 {
+                        body = body.child(self.card(&panel[idxs[0]], cx, variant, 1, 0));
+                    } else {
+                        let snaps: Vec<&ProviderSnapshot> =
+                            idxs.iter().map(|&i| &panel[i]).collect();
+                        body = body.child(self.stacked_provider_card(
+                            provider,
+                            &snaps,
+                            cx,
+                            variant == CardVariant::Compact,
+                        ));
+                    }
+                }
+            } else {
+                let mut sibling_counts: std::collections::HashMap<ProviderId, usize> =
+                    Default::default();
+                for x in panel {
+                    *sibling_counts.entry(x.provider).or_insert(0) += 1;
+                }
+                let mut sibling_seen: std::collections::HashMap<ProviderId, usize> =
+                    Default::default();
+                for snap in panel.iter().take(s.overview_max_providers as usize) {
+                    let sibling_index = {
+                        let e = sibling_seen.entry(snap.provider).or_insert(0);
+                        let i = *e;
+                        *e += 1;
+                        i
+                    };
+                    body = body.child(self.card(
+                        snap,
+                        cx,
+                        variant,
+                        sibling_counts[&snap.provider],
+                        sibling_index,
+                    ));
+                }
+            }
+        }
+
+        body
+    }
+
+    /// The pager content strip: the current page, plus — while a
+    /// horizontal drag is in flight — the neighboring page sliding in
+    /// from the side the gesture is heading to. At rest it is exactly
+    /// the previous single-page scroll container.
+    fn page_strip(
+        &self,
+        panel: &[ProviderSnapshot],
+        detail_snap: Option<&ProviderSnapshot>,
+        current_idx: Option<usize>,
+        s: &service::AppSettings,
+        t: &themes::ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use gpui_component::scroll::ScrollableElement;
+        let make_container = |body: Div, scrollable: bool| {
+            // Stateful from the start (the .id() conversion) so the
+            // scrollable variant's scrollbar wrapper keeps one type.
+            let mut container = div()
+                .id(SharedString::from(if scrollable {
+                    "panel-content"
+                } else {
+                    "panel-content-preview"
+                }))
+                .w(px(PANEL_PAGE_W_PX))
+                .flex_none()
+                .h_full()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_3();
+            if scrollable {
+                container = container
+                    .overflow_y_scroll()
+                    .track_scroll(&self.content_scroll);
+                if f32::from(self.content_scroll.max_offset().y) < 0.0 {
+                    container = container.vertical_scrollbar(&self.content_scroll);
+                }
+            }
+            container.child(body)
+        };
+        let cur_body = self.page_body(detail_snap, panel, s, t, cx);
+        let drag_delta = self
+            .pager_drag
+            .as_ref()
+            .map(|d| d.last_x - d.start_x)
+            .unwrap_or(0.0);
+        let mut strip = div().flex_1().relative().overflow_hidden();
+        if drag_delta.abs() > 2.0 && !panel.is_empty() {
+            let (offset, neighbor_after) = swipe_preview(drag_delta, PANEL_PAGE_W_PX);
+            let step = if neighbor_after { 1 } else { -1 };
+            let neighbor_snap = page_after_step(panel.len(), current_idx, step).map(|i| &panel[i]);
+            let neighbor_body = self.page_body(neighbor_snap, panel, s, t, cx);
+            let cur = make_container(cur_body, true);
+            let neighbor = make_container(neighbor_body, false);
+            let row = div().flex().flex_row().relative().left(px(offset)).h_full();
+            strip = if neighbor_after {
+                strip.child(row.child(cur).child(neighbor))
+            } else {
+                strip.child(row.child(neighbor).child(cur))
+            };
+        } else {
+            strip = strip.child(make_container(cur_body, true));
+        }
+        strip
     }
 
     fn detail_view(&self, snap: &ProviderSnapshot, cx: &mut Context<Self>) -> Div {
@@ -933,6 +1098,19 @@ fn swipe_page(delta_px: f32, velocity_px_per_ms: f32) -> i32 {
     0
 }
 
+/// Strip offset for the live slide preview: (left offset, neighbor
+/// sits after the current page). Dragging left shifts the strip left
+/// with the finger; dragging right parks the current page one width
+/// to the right so the previous page slides in from the left.
+fn swipe_preview(delta_px: f32, page_w: f32) -> (f32, bool) {
+    let clamped = delta_px.clamp(-page_w, page_w);
+    if clamped < 0.0 {
+        (clamped, true)
+    } else {
+        (clamped - page_w, false)
+    }
+}
+
 /// One localized pace line for the detail pane (state, signed pace,
 /// lasts/runs-out suffix, weekday daily target).
 pub(crate) fn pace_line(
@@ -1050,85 +1228,12 @@ impl Render for PanelView {
                 .find(|s| s.provider == *pid && &s.account_id == aid)
                 .cloned()
         });
-        let mut content = div()
-            .id(SharedString::from("panel-content"))
-            .flex()
-            .flex_1()
-            .flex_col()
-            .gap_3()
-            .p_3()
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll);
-        if let Some(snap) = &detail_snap {
-            content = content.child(self.detail_view(snap, cx));
-        } else if panel.is_empty() {
-            // Honest empty state card (no providers configured yet).
-            content = content.child(
-                div()
-                    .p_3()
-                    .bg(rgb(t.surface))
-                    .border_1()
-                    .border_color(rgb(t.surface_edge))
-                    .rounded_md()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(t.text_dim))
-                            .child(self.locales.t(&self.lang, "settings.providersEmpty")),
-                    ),
-            );
-        } else {
-            let variant = if s.overview_layout == "compact" {
-                CardVariant::Compact
-            } else {
-                CardVariant::Detailed
-            };
-            if s.multi_account_layout == "stacked" {
-                // One card per provider group (the max counts groups in
-                // this layout); single-account providers keep plain cards.
-                for (provider, idxs) in provider_groups(&panel)
-                    .into_iter()
-                    .take(s.overview_max_providers as usize)
-                {
-                    if idxs.len() == 1 {
-                        content = content.child(self.card(&panel[idxs[0]], cx, variant, 1, 0));
-                    } else {
-                        let snaps: Vec<&ProviderSnapshot> =
-                            idxs.iter().map(|&i| &panel[i]).collect();
-                        content = content.child(self.stacked_provider_card(
-                            provider,
-                            &snaps,
-                            cx,
-                            variant == CardVariant::Compact,
-                        ));
-                    }
-                }
-            } else {
-                let mut sibling_counts: std::collections::HashMap<ProviderId, usize> =
-                    Default::default();
-                for x in &panel {
-                    *sibling_counts.entry(x.provider).or_insert(0) += 1;
-                }
-                let mut sibling_seen: std::collections::HashMap<ProviderId, usize> =
-                    Default::default();
-                for snap in panel.iter().take(s.overview_max_providers as usize) {
-                    let sibling_index = {
-                        let e = sibling_seen.entry(snap.provider).or_insert(0);
-                        let i = *e;
-                        *e += 1;
-                        i
-                    };
-                    content = content.child(self.card(
-                        snap,
-                        cx,
-                        variant,
-                        sibling_counts[&snap.provider],
-                        sibling_index,
-                    ));
-                }
-            }
-        }
-
+        let current_idx = detail_snap.as_ref().and_then(|snap| {
+            panel
+                .iter()
+                .position(|x| x.provider == snap.provider && x.account_id == snap.account_id)
+        });
+        let strip = self.page_strip(&panel, detail_snap.as_ref(), current_idx, &s, &t, cx);
         let mut dots = div().flex().gap_2().justify_center().items_center();
         dots = dots.child(
             div()
@@ -1189,13 +1294,6 @@ impl Render for PanelView {
                 })),
         );
 
-        use gpui_component::scroll::ScrollableElement;
-        let content = if f32::from(self.content_scroll.max_offset().y) < 0.0 {
-            content.vertical_scrollbar(&self.content_scroll)
-        } else {
-            content
-        };
-
         let root = div()
             .size_full()
             .flex()
@@ -1228,7 +1326,8 @@ impl Render for PanelView {
                 }),
             )
             .on_mouse_move(
-                cx.listener(|this, event: &gpui::MouseMoveEvent, _window, _cx| {
+                cx.listener(|this, event: &gpui::MouseMoveEvent, _window, cx| {
+                    let mut end_x: Option<f32> = None;
                     if let Some(drag) = &mut this.pager_drag {
                         let now = std::time::Instant::now();
                         let dt_ms = now.duration_since(drag.last_at).as_secs_f32() * 1000.0;
@@ -1239,20 +1338,21 @@ impl Render for PanelView {
                         }
                         drag.last_x = x;
                         drag.last_at = now;
+                        if x < 0.0 || x > PANEL_PAGE_W_PX {
+                            end_x = Some(x);
+                        }
+                    }
+                    if let Some(x) = end_x {
+                        this.finish_pager_drag(x, cx);
+                    } else if this.pager_drag.is_some() {
+                        cx.notify();
                     }
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseUpEvent, _window, cx| {
-                    let Some(drag) = this.pager_drag.take() else {
-                        return;
-                    };
-                    let delta = f32::from(event.position.x) - drag.start_x;
-                    let step = swipe_page(delta, drag.velocity_px_per_ms);
-                    if step != 0 {
-                        this.page_from(&drag.start_detail, step, cx);
-                    }
+                    this.finish_pager_drag(f32::from(event.position.x), cx);
                 }),
             );
         let mut root = crate::themes::styled_text(root, &s);
@@ -1295,7 +1395,7 @@ impl Render for PanelView {
                         ),
                     ),
             )
-            .child(content)
+            .child(strip)
             .child(
                 div()
                     .flex()
@@ -1523,6 +1623,18 @@ mod pace_display_tests {
         assert_eq!(page_after_step(3, Some(0), -1), None);
         assert_eq!(page_after_step(3, Some(1), 0), Some(1));
         assert_eq!(page_after_step(0, None, 1), None);
+    }
+
+    #[test]
+    fn swipe_preview_offsets() {
+        // Drag left: strip shifts left with the finger, neighbor after.
+        assert_eq!(super::swipe_preview(-80.0, 320.0), (-80.0, true));
+        assert_eq!(super::swipe_preview(-400.0, 320.0), (-320.0, true));
+        // Drag right: neighbor before, strip offset so current page
+        // starts one page-width to the right and slides in.
+        assert_eq!(super::swipe_preview(80.0, 320.0), (-240.0, false));
+        assert_eq!(super::swipe_preview(400.0, 320.0), (0.0, false));
+        assert_eq!(super::swipe_preview(0.0, 320.0), (-320.0, false));
     }
 
     #[test]
