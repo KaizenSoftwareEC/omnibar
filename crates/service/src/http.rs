@@ -147,7 +147,7 @@ pub(crate) fn store_tokens(
     if stamped.expires_at_unix.is_none() {
         if let Some(ttl) = stamped.expires_in_secs {
             stamped.expires_at_unix =
-                Some(crate::pipeline::now_unix() + ttl.min(i64::MAX as u64) as i64);
+                Some(crate::pipeline::now_unix().saturating_add(ttl.min(i64::MAX as u64) as i64));
         }
     }
     let secret = serde_json::to_string(&stamped).map_err(|e| e.to_string())?;
