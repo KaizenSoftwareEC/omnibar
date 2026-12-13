@@ -205,6 +205,37 @@ fn evaluate_pace_and_legacy_daily_per_account() {
 }
 
 #[test]
+fn sort_snapshots_by_order_applies_global_registry_order() {
+    // Cross-provider order comes from the explicit order list; unknown
+    // snapshots keep their relative position after all ordered ones.
+    let mut snaps = vec![
+        snap(ProviderId::Antigravity, "acc-1", 10.0),
+        snap(ProviderId::Antigravity, "default", 20.0),
+        snap(ProviderId::Kimi, "default", 30.0),
+        snap(ProviderId::Claude, "default", 40.0),
+    ];
+    let order = vec![
+        (ProviderId::Antigravity, "default".to_string()),
+        (ProviderId::Kimi, "default".to_string()),
+        (ProviderId::Antigravity, "acc-1".to_string()),
+    ];
+    core::sort_snapshots_by_order(&mut snaps, &order);
+    let keys: Vec<(ProviderId, &str)> = snaps
+        .iter()
+        .map(|s| (s.provider, s.account_id.as_str()))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            (ProviderId::Antigravity, "default"),
+            (ProviderId::Kimi, "default"),
+            (ProviderId::Antigravity, "acc-1"),
+            (ProviderId::Claude, "default"),
+        ]
+    );
+}
+
+#[test]
 fn multi_account_order_preserves_registry_input_order() {
     // Within a provider, display order is the resolved registry order
     // (input order here), NOT label-alphabetical: a labeled default

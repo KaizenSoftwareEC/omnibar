@@ -145,6 +145,25 @@ pub fn sort_snapshots(snaps: &mut [ProviderSnapshot]) {
     snaps.sort_by(|a, b| a.provider.display_name().cmp(b.provider.display_name()));
 }
 
+/// Stable-sort snapshots by an explicit global account order
+/// (`(provider, account_id)` keys, e.g. the service registry order).
+/// Snapshots absent from the order keep their relative position after
+/// all ordered ones. This is what lets a settings reorder reflect in
+/// already-open surfaces immediately, without a refetch.
+pub fn sort_snapshots_by_order(snaps: &mut [ProviderSnapshot], order: &[(ProviderId, String)]) {
+    let index: std::collections::HashMap<(ProviderId, String), usize> = order
+        .iter()
+        .enumerate()
+        .map(|(i, key)| (key.clone(), i))
+        .collect();
+    snaps.sort_by_cached_key(|s| {
+        index
+            .get(&(s.provider, s.account_id.clone()))
+            .copied()
+            .unwrap_or(usize::MAX)
+    });
+}
+
 /// Snapshots a panel surface may show: only providers the user configured
 /// (`auth_required` dropped — a provider whose credential expired stays so
 /// its session-expired state is visible). Input order is preserved: the

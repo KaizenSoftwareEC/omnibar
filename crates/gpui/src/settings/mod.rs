@@ -941,6 +941,12 @@ impl SettingsView {
             },
             cx,
         );
+        // Instant reflection everywhere: reorder the copies the open
+        // surfaces already hold (apply() above already repaints
+        // panel/widget from the re-sorted shared snapshots); the
+        // refresh below re-fetches authoritative data in background.
+        crate::shell::order_snapshots_by_registry(&self.shell, &mut self.snapshots);
+        cx.notify();
         self.refresh(cx);
     }
 

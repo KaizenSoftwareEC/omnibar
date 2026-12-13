@@ -7,6 +7,7 @@ use crate::settings::{settings_entity, SettingsView};
 use crate::tokio_runtime;
 use crate::widget::{widget_entity, WidgetView};
 use core::alerts::{evaluate_credential, AlertState};
+use core::SecretStore as _;
 use gpui::{
     point, px, size, AnyWindowHandle, App, AppContext, AsyncApp, Bounds, SharedString,
     TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions,
@@ -781,17 +782,61 @@ fn open_settings_window_inner(cx: &mut App, shell: &Arc<Shell>, open_add_account
 /// font). Surfaces render from shared settings but nothing else notifies
 /// them: the widget has no tick/canvas, so without this it stays on the old
 /// theme until hover or the next snapshot refresh. Settings repaints itself.
+/// Reorder snapshots in place to the current registry (user) order.
+/// Used so a settings reorder reflects in already-open surfaces
+/// immediately, without waiting for the next network fetch.
+pub(crate) fn order_snapshots_by_registry(shell: &Shell, snaps: &mut Vec<core::ProviderSnapshot>) {
+    let settings = current_settings(&shell.service);
+    let global = settings.resolved_accounts_global(&|p| {
+        shell
+            .service
+            .store
+            .get(p, "default")
+            .ok()
+            .flatten()
+            .is_some_and(|v| !v.trim().is_empty())
+    });
+    let order: Vec<(core::ProviderId, String)> =
+        global.into_iter().map(|(p, id, _)| (p, id)).collect();
+    core::sort_snapshots_by_order(snaps, &order);
+}
+
 pub(crate) fn repaint_surfaces<C: AppContext>(cx: &mut C, shell: &Shell) {
     let lang = current_settings(&shell.service).language;
+    // Push the current snapshots (re-sorted to the latest registry
+    // order) so reorder/theme/language changes reflect instantly;
+    // skip when nothing has been fetched yet (views keep their own).
+    let ordered_snaps = shell
+        .last_snapshots
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let ordered_snaps = if ordered_snaps.is_empty() {
+        None
+    } else {
+        let mut sorted = ordered_snaps;
+        order_snapshots_by_registry(shell, &mut sorted);
+        if let Ok(mut slot) = shell.last_snapshots.lock() {
+            *slot = sorted.clone();
+        }
+        Some(sorted)
+    };
     if let Some(any) = shell.panel.lock().ok().and_then(|g| *g) {
         let lang = lang.clone();
+        let snaps = ordered_snaps.clone();
         with_inner::<PanelView, _, _>(any, cx, |view, cx| {
+            if let Some(snaps) = &snaps {
+                view.snapshots = snaps.clone();
+            }
             view.lang = lang;
             cx.notify();
         });
     }
     if let Some(any) = shell.widget.lock().ok().and_then(|g| *g) {
         with_inner::<WidgetView, _, _>(any, cx, |view, cx| {
+            if let Some(snaps) = &ordered_snaps {
+                view.snapshots = snaps.clone();
+            }
             view.lang = lang;
             cx.notify();
         });
