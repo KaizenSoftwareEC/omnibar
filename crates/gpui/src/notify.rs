@@ -240,3 +240,57 @@ fn sound() {
 
 #[cfg(not(windows))]
 fn sound() {}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_of;
+    use crate::i18n::Locales;
+    use core::alerts::AlertEvent;
+    use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
+
+    fn snap_with_window() -> Vec<ProviderSnapshot> {
+        vec![ProviderSnapshot {
+            provider: ProviderId::Claude,
+            plan: None,
+            windows: vec![QuotaWindow {
+                id: "5h".into(),
+                label: "5 hours".into(),
+                used_percent: 95.0,
+                resets_at_unix: None,
+                window_seconds: Some(18_000),
+            }],
+            balances: vec![],
+            status: SnapshotStatus::Ok,
+            fetched_at_unix: 0,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        }]
+    }
+
+    #[test]
+    fn pace_copy_and_silent_flag() {
+        let locales = Locales::load();
+        let snaps = snap_with_window();
+        let event = AlertEvent::PaceRunningOut {
+            provider: ProviderId::Claude,
+            window_id: "5h".into(),
+            projected_exhaustion_unix: 1_700_003_600,
+        };
+        let (title, body, sound) = copy_of(&event, &locales, "en", &snaps, 1_700_000_000);
+        assert!(title.contains("Claude"), "{title}");
+        assert!(body.contains("5 hours"), "{body}");
+        assert!(body.contains("1h 0m"), "{body}");
+        assert!(!sound, "pace alerts must stay silent");
+
+        // Past projection clamps the countdown to 0m, never negative.
+        let past = AlertEvent::PaceRunningOut {
+            provider: ProviderId::Claude,
+            window_id: "5h".into(),
+            projected_exhaustion_unix: 1_699_999_000,
+        };
+        let (_t, body, _s) = copy_of(&past, &locales, "en", &snaps, 1_700_000_000);
+        assert!(body.contains("0m"), "{body}");
+        assert!(!body.contains('-'), "{body}");
+    }
+}

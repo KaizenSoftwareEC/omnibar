@@ -117,11 +117,7 @@ impl PanelView {
                 core::alerts::classify_window(&w.id, w.window_seconds),
             )
         };
-        let critical = matches!(snap.status, SnapshotStatus::Ok)
-            && snap.windows.iter().any(|w| {
-                let r = w.remaining_percent();
-                r <= 0.0 || window_threshold(w).is_some_and(|thr| r < thr)
-            });
+        let critical = card_is_critical(snap, &alert_cfg);
         let shadow = if compact {
             vec![]
         } else {
@@ -319,14 +315,10 @@ impl PanelView {
             cx.notify();
             return;
         }
-        self.detail = match self
+        let current = self
             .detail
-            .and_then(|d| panel.iter().position(|s| s.provider == d))
-        {
-            None => Some(panel[0].provider),
-            Some(i) if i + 1 < panel.len() => Some(panel[i + 1].provider),
-            Some(_) => None,
-        };
+            .and_then(|d| panel.iter().position(|s| s.provider == d));
+        self.detail = next_cycle_index(panel.len(), current).map(|i| panel[i].provider);
         self.message = None;
         cx.notify();
     }
@@ -388,48 +380,13 @@ impl PanelView {
                             .child(self.locales.t(&self.lang, "panel.paceTitle")),
                     );
                 for report in visible {
-                    let state_key = match report.state {
-                        core::pace::PaceState::Ahead => "panel.paceAhead",
-                        core::pace::PaceState::OnTrack => "panel.paceOnTrack",
-                        core::pace::PaceState::Behind => "panel.paceBehind",
-                        core::pace::PaceState::Exhausted => "panel.paceExhausted",
-                        core::pace::PaceState::Unknown => "panel.paceOnTrack",
-                    };
                     let label = snap
                         .windows
                         .iter()
                         .find(|w| w.id == report.window_id)
                         .map(|w| self.window_label(w))
                         .unwrap_or_else(|| report.window_id.clone());
-                    let mut line = format!("{label}: {}", self.locales.t(&self.lang, state_key));
-                    if let Some(p) = report.pace_percent {
-                        line.push_str(&format!(" ({p:+.0}%)"));
-                    }
-                    if report.lasts_until_reset == Some(true) {
-                        line.push_str(&format!(
-                            " · {}",
-                            self.locales.t(&self.lang, "panel.paceLasts")
-                        ));
-                    } else if let Some(proj) = report.projected_exhaustion_unix {
-                        line.push_str(&format!(
-                            " · {}",
-                            self.locales.t_repl(
-                                &self.lang,
-                                "panel.paceRunsOut",
-                                &[("when", &countdown_text((proj - now).max(0)))],
-                            )
-                        ));
-                    }
-                    if let Some(daily) = report.daily_target_percent {
-                        line.push_str(&format!(
-                            " · {}",
-                            self.locales.t_repl(
-                                &self.lang,
-                                "panel.paceDaily",
-                                &[("value", &format!("{daily:.1}"))],
-                            )
-                        ));
-                    }
+                    let line = pace_line(report, &label, &self.locales, &self.lang, now);
                     pace_pane = pace_pane.child(div().text_sm().child(line));
                 }
                 pane = pane.child(pace_pane);
@@ -687,6 +644,80 @@ impl PanelView {
         }
         pane
     }
+}
+
+/// Card critical rule: Ok snapshots only, any window exhausted or below
+/// its effective alert threshold (baseline parity with `is_critical`).
+fn card_is_critical(snap: &ProviderSnapshot, cfg: &core::alerts::AlertConfig) -> bool {
+    matches!(snap.status, SnapshotStatus::Ok)
+        && snap.windows.iter().any(|w| {
+            let r = w.remaining_percent();
+            r <= 0.0
+                || cfg
+                    .threshold_for(
+                        snap.provider,
+                        core::alerts::classify_window(&w.id, w.window_seconds),
+                    )
+                    .is_some_and(|thr| r < thr)
+        })
+}
+
+/// Next visible page index for cycle-provider: overview(None) -> 0 ->
+/// 1 -> ... -> last -> overview(None).
+fn next_cycle_index(len: usize, current: Option<usize>) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match current {
+        None => Some(0),
+        Some(i) if i + 1 < len => Some(i + 1),
+        Some(_) => None,
+    }
+}
+
+/// One localized pace line for the detail pane (state, signed pace,
+/// lasts/runs-out suffix, weekday daily target).
+pub(crate) fn pace_line(
+    report: &core::pace::PaceReport,
+    label: &str,
+    locales: &Locales,
+    lang: &str,
+    now: i64,
+) -> String {
+    let state_key = match report.state {
+        core::pace::PaceState::Ahead => "panel.paceAhead",
+        core::pace::PaceState::OnTrack => "panel.paceOnTrack",
+        core::pace::PaceState::Behind => "panel.paceBehind",
+        core::pace::PaceState::Exhausted => "panel.paceExhausted",
+        core::pace::PaceState::Unknown => "panel.paceOnTrack",
+    };
+    let mut line = format!("{label}: {}", locales.t(lang, state_key));
+    if let Some(p) = report.pace_percent {
+        line.push_str(&format!(" ({p:+.0}%)"));
+    }
+    if report.lasts_until_reset == Some(true) {
+        line.push_str(&format!(" · {}", locales.t(lang, "panel.paceLasts")));
+    } else if let Some(proj) = report.projected_exhaustion_unix {
+        line.push_str(&format!(
+            " · {}",
+            locales.t_repl(
+                lang,
+                "panel.paceRunsOut",
+                &[("when", &countdown_text((proj - now).max(0)))],
+            )
+        ));
+    }
+    if let Some(daily) = report.daily_target_percent {
+        line.push_str(&format!(
+            " · {}",
+            locales.t_repl(
+                lang,
+                "panel.paceDaily",
+                &[("value", &format!("{daily:.1}"))],
+            )
+        ));
+    }
+    line
 }
 
 pub(crate) fn countdown_text(secs: i64) -> String {
@@ -1057,5 +1088,104 @@ mod tests {
         assert_eq!(utc_hhmm(86_399), "23:59");
         assert_eq!(utc_hhmm(1_700_000_000), "22:13");
         assert_eq!(utc_hhmm(-1), "23:59");
+    }
+}
+
+#[cfg(test)]
+mod pace_display_tests {
+    use super::{card_is_critical, next_cycle_index, pace_line};
+    use crate::i18n::Locales;
+    use core::alerts::AlertConfig;
+    use core::pace::{PaceReport, PaceState};
+    use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
+
+    fn snap(status: SnapshotStatus, used: f64) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider: ProviderId::Claude,
+            plan: None,
+            windows: vec![QuotaWindow {
+                id: "5h".into(),
+                label: "5h".into(),
+                used_percent: used,
+                resets_at_unix: None,
+                window_seconds: Some(18_000),
+            }],
+            balances: vec![],
+            status,
+            fetched_at_unix: 0,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        }
+    }
+
+    #[test]
+    fn critical_border_rules() {
+        let cfg = AlertConfig::default(); // global threshold 20
+        assert!(card_is_critical(&snap(SnapshotStatus::Ok, 85.0), &cfg));
+        assert!(!card_is_critical(&snap(SnapshotStatus::Ok, 50.0), &cfg));
+        assert!(card_is_critical(&snap(SnapshotStatus::Ok, 100.0), &cfg));
+        // Non-Ok never critical, even exhausted (baseline parity).
+        assert!(!card_is_critical(
+            &snap(SnapshotStatus::AuthExpired, 100.0),
+            &cfg
+        ));
+        assert!(!card_is_critical(
+            &snap(SnapshotStatus::Unavailable, 95.0),
+            &cfg
+        ));
+    }
+
+    #[test]
+    fn cycle_index_wraps_through_overview() {
+        assert_eq!(next_cycle_index(0, None), None);
+        assert_eq!(next_cycle_index(3, None), Some(0));
+        assert_eq!(next_cycle_index(3, Some(0)), Some(1));
+        assert_eq!(next_cycle_index(3, Some(2)), None);
+        assert_eq!(next_cycle_index(3, Some(7)), None);
+        assert_eq!(next_cycle_index(1, Some(0)), None);
+    }
+
+    #[test]
+    fn pace_line_formats_states_and_suffixes() {
+        let locales = Locales::load();
+        let base = PaceReport {
+            provider: ProviderId::Claude,
+            window_id: "5h".into(),
+            remaining_percent: 5.0,
+            pace_percent: Some(-15.0),
+            state: PaceState::Behind,
+            burn_rate_per_hour: Some(15.0),
+            projected_exhaustion_unix: Some(1_700_003_600),
+            lasts_until_reset: Some(false),
+            daily_target_percent: None,
+            resets_at_unix: Some(1_700_007_200),
+        };
+        let line = pace_line(&base, "5 hours", &locales, "en", 1_700_000_000);
+        assert!(line.contains("behind pace"), "{line}");
+        assert!(line.contains("(-15%)"), "{line}");
+        assert!(line.contains("runs out in 1h 0m"), "{line}");
+
+        let ahead = PaceReport {
+            state: PaceState::Ahead,
+            pace_percent: Some(30.0),
+            lasts_until_reset: Some(true),
+            ..base.clone()
+        };
+        let line = pace_line(&ahead, "5 hours", &locales, "en", 1_700_000_000);
+        assert!(line.contains("ahead of pace"), "{line}");
+        assert!(line.contains("lasts until reset"), "{line}");
+
+        let monthly = PaceReport {
+            daily_target_percent: Some(6.3),
+            lasts_until_reset: Some(true),
+            ..base.clone()
+        };
+        let line = pace_line(&monthly, "monthly", &locales, "en", 1_700_000_000);
+        assert!(line.contains("6.3% per weekday"), "{line}");
+
+        // Spanish state text comes from the es dictionary.
+        let line = pace_line(&base, "5 h", &locales, "es", 1_700_000_000);
+        assert!(line.contains("en déficit"), "{line}");
     }
 }

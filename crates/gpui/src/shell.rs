@@ -68,12 +68,14 @@ pub(crate) fn stamp_activity(shell: &Arc<Shell>) {
 }
 
 pub(crate) fn activity_recent(shell: &Arc<Shell>) -> bool {
-    shell
-        .last_activity
-        .lock()
-        .ok()
-        .and_then(|g| *g)
-        .is_some_and(|t| t.elapsed() < RECENT_ACTIVITY_WINDOW)
+    let last = shell.last_activity.lock().ok().and_then(|g| *g);
+    activity_recent_at(last, Instant::now())
+}
+
+/// Pure recency check (testable without the shell): activity counts as
+/// recent only strictly inside the window.
+fn activity_recent_at(last: Option<Instant>, now: Instant) -> bool {
+    last.is_some_and(|t| now.saturating_duration_since(t) < RECENT_ACTIVITY_WINDOW)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -944,4 +946,33 @@ pub(crate) fn refresh_now(cx: &mut App, shell: &Arc<Shell>) {
     let shell_c = shell.clone();
     cx.spawn(async move |cx| fetch_and_publish(cx, &shell_c).await)
         .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::activity_recent_at;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn activity_window_boundaries() {
+        let now = Instant::now();
+        assert!(!activity_recent_at(None, now));
+        assert!(activity_recent_at(Some(now), now));
+        assert!(activity_recent_at(
+            Some(now - Duration::from_secs(599)),
+            now
+        ));
+        // Exactly at the 10-minute edge: no longer recent.
+        assert!(!activity_recent_at(
+            Some(now - Duration::from_secs(600)),
+            now
+        ));
+        assert!(!activity_recent_at(
+            Some(now - Duration::from_secs(3600)),
+            now
+        ));
+        // Future timestamps (clock skew) saturate to zero elapsed: recent,
+        // never panics.
+        assert!(activity_recent_at(Some(now + Duration::from_secs(10)), now));
+    }
 }

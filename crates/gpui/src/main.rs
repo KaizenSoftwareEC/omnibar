@@ -102,32 +102,58 @@ fn run_status_cli() -> i32 {
         state.load_from_config_dir(&dir);
     }
     let snaps = tokio_runtime().block_on(service::compute_snapshots(&state));
-    let configured: Vec<_> = snaps
-        .iter()
-        .filter(|s| !matches!(s.status, core::SnapshotStatus::AuthRequired))
-        .collect();
     let Ok(json) = serde_json::to_string_pretty(&snaps) else {
         return 2;
     };
     println!("{json}");
     use std::io::Write as _;
     let _ = std::io::stdout().flush();
-    if configured.is_empty() {
-        2
-    } else if configured
-        .iter()
-        .any(|s| !matches!(s.status, core::SnapshotStatus::Ok))
-    {
-        1
-    } else {
-        0
-    }
+    status_exit_code(&snaps)
 }
 
 /// PRIMARYLANGID (low 10 bits of a LANGID) for Spanish is 0x0a
 /// (e.g. es-ES 0x040a, es-MX 0x080a); 0x04 would be Chinese.
 fn is_spanish_primary(langid: u16) -> bool {
     langid & 0x3ff == 0x0a
+}
+
+/// Exit-code mapping for `--status`: 2 when nothing is configured,
+/// 1 when some configured provider is not Ok, else 0.
+fn status_exit_code(snaps: &[core::ProviderSnapshot]) -> i32 {
+    let mut any_configured = false;
+    for snap in snaps {
+        if matches!(snap.status, core::SnapshotStatus::AuthRequired) {
+            continue;
+        }
+        any_configured = true;
+        if !matches!(snap.status, core::SnapshotStatus::Ok) {
+            return 1;
+        }
+    }
+    if any_configured {
+        0
+    } else {
+        2
+    }
+}
+
+/// Due check for the periodic refresh scheduler: Manual (0) is never due;
+/// the first poll (no fetch yet) is due; afterwards due once the effective
+/// interval has elapsed since the last fetch.
+fn refresh_due(
+    last_fetch: Option<std::time::Instant>,
+    now: std::time::Instant,
+    eff_mins: u64,
+) -> bool {
+    if eff_mins == 0 {
+        return false;
+    }
+    match last_fetch {
+        None => true,
+        Some(t) => now
+            .checked_duration_since(t)
+            .is_some_and(|d| d >= std::time::Duration::from_secs(eff_mins * 60)),
+    }
 }
 
 /// OS UI language for first-launch seeding: Spanish locales → "es", else "en".
@@ -224,13 +250,7 @@ Usage:
                     let settings = current_settings(&loop_shell.service);
                     let eff = settings
                         .effective_refresh_minutes(crate::shell::activity_recent(&loop_shell));
-                    if eff == 0 {
-                        continue;
-                    }
-                    let due = match last_fetch {
-                        None => true,
-                        Some(t) => t.elapsed() >= std::time::Duration::from_secs(eff * 60),
-                    };
+                    let due = refresh_due(last_fetch, std::time::Instant::now(), eff);
                     if due {
                         fetch_and_publish(cx, &loop_shell).await;
                         last_fetch = Some(std::time::Instant::now());
@@ -272,5 +292,54 @@ mod tests {
         assert!(is_spanish_primary(0x080a));
         assert!(!is_spanish_primary(0x0804));
         assert!(!is_spanish_primary(0x0409));
+    }
+
+    #[test]
+    fn status_exit_code_matrix() {
+        use super::status_exit_code;
+        use core::{ProviderSnapshot, SnapshotStatus};
+        let snap = |status: SnapshotStatus| ProviderSnapshot {
+            provider: core::ProviderId::Claude,
+            plan: None,
+            windows: vec![],
+            balances: vec![],
+            status,
+            fetched_at_unix: 0,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        };
+        assert_eq!(status_exit_code(&[]), 2);
+        assert_eq!(status_exit_code(&[snap(SnapshotStatus::AuthRequired)]), 2);
+        assert_eq!(
+            status_exit_code(&[snap(SnapshotStatus::Ok), snap(SnapshotStatus::AuthRequired)]),
+            0
+        );
+        assert_eq!(
+            status_exit_code(&[snap(SnapshotStatus::Ok), snap(SnapshotStatus::Unavailable)]),
+            1
+        );
+        assert_eq!(status_exit_code(&[snap(SnapshotStatus::AuthExpired)]), 1);
+        assert_eq!(
+            status_exit_code(&[snap(SnapshotStatus::RateLimited {
+                retry_after_secs: None
+            })]),
+            1
+        );
+    }
+
+    #[test]
+    fn refresh_due_boundaries() {
+        use super::refresh_due;
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        assert!(refresh_due(None, now, 5));
+        assert!(!refresh_due(None, now, 0));
+        assert!(!refresh_due(Some(now), now, 5));
+        assert!(!refresh_due(Some(now - Duration::from_secs(299)), now, 5));
+        assert!(refresh_due(Some(now - Duration::from_secs(300)), now, 5));
+        // Clock skew (last fetch in the future) is not due, never panics.
+        assert!(!refresh_due(Some(now + Duration::from_secs(10)), now, 5));
+        assert!(!refresh_due(Some(now - Duration::from_secs(3600)), now, 0));
     }
 }
