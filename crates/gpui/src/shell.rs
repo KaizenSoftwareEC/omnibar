@@ -832,11 +832,11 @@ pub(crate) fn evaluate_and_dispatch_alerts(
     if let Ok(mut state) = shell.alerts.lock() {
         events.extend(state.evaluate(snaps, &settings.alert_config(), now));
         events.extend(state.evaluate_pace(&pace_reports));
-        for (provider, exp) in credential_expiries(&shell.service) {
+        for ((provider, account), exp) in credential_expiries(&shell.service) {
             events.extend(evaluate_credential(
                 &mut state,
                 provider,
-                "default",
+                &account,
                 exp,
                 now,
                 CREDENTIAL_WARN_SECS,

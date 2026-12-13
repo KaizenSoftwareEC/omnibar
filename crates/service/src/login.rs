@@ -4,7 +4,7 @@
 
 use crate::http::{
     antigravity_client_credentials, antigravity_code_payload_env, auth_http_client, form_pairs,
-    kimi_auth_base, open_url, post_form, post_json, random_from, store_tokens,
+    kimi_auth_base, open_url, post_form, post_json, random_from, store_tokens_for,
 };
 use crate::pipeline::{compute_snapshots, parse_provider};
 use crate::settings::current_settings;
@@ -19,13 +19,14 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 
-fn set_pending_status(state: &AppState, provider: ProviderId, status: &str) {
+fn set_pending_status(state: &AppState, provider: ProviderId, account_id: &str, status: &str) {
+    let key = (provider, account_id.to_string());
     if let Ok(mut map) = state.pending_auth.lock() {
-        match map.get_mut(&provider) {
+        match map.get_mut(&key) {
             Some(p) => p.status = status.to_string(),
             None => {
                 map.insert(
-                    provider,
+                    key,
                     PendingAuth {
                         verifier: None,
                         state: None,
@@ -40,13 +41,13 @@ fn set_pending_status(state: &AppState, provider: ProviderId, status: &str) {
 
 const PKCE_ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-pub fn start_claude_login(state: &AppState) -> Result<String, String> {
+pub fn start_claude_login(state: &AppState, account_id: &str) -> Result<String, String> {
     let verifier = random_from(PKCE_ALPHABET, 64);
     let state_token = random_from(PKCE_ALPHABET, 32);
     let url = claude_authorize_url(&state_token, &pkce_challenge(&verifier));
     if let Ok(mut map) = state.pending_auth.lock() {
         map.insert(
-            ProviderId::Claude,
+            (ProviderId::Claude, account_id.to_string()),
             PendingAuth {
                 verifier: Some(verifier),
                 state: Some(state_token),
@@ -59,10 +60,14 @@ pub fn start_claude_login(state: &AppState) -> Result<String, String> {
     Ok(url)
 }
 
-pub async fn complete_claude_login(state: &AppState, code: String) -> Result<(), String> {
+pub async fn complete_claude_login(
+    state: &AppState,
+    account_id: &str,
+    code: String,
+) -> Result<(), String> {
     let pending = {
         let map = state.pending_auth.lock().map_err(|e| e.to_string())?;
-        map.get(&ProviderId::Claude)
+        map.get(&(ProviderId::Claude, account_id.to_string()))
             .cloned()
             .ok_or_else(|| "no pending Claude login".to_string())?
     };
@@ -99,13 +104,13 @@ pub async fn complete_claude_login(state: &AppState, code: String) -> Result<(),
     )
     .await?;
     if !(200..300).contains(&status) {
-        set_pending_status(&state, ProviderId::Claude, "failed:api");
+        set_pending_status(&state, ProviderId::Claude, account_id, "failed:api");
         return Err(format!("Claude token exchange HTTP {status}"));
     }
     let tokens = parse_token_response(&body)?;
-    store_tokens(&state, ProviderId::Claude, &tokens)?;
+    store_tokens_for(&state, ProviderId::Claude, account_id, &tokens)?;
     if let Ok(mut map) = state.pending_auth.lock() {
-        map.remove(&ProviderId::Claude);
+        map.remove(&(ProviderId::Claude, account_id.to_string()));
     }
     let _ = compute_snapshots(state).await;
     Ok(())
@@ -116,6 +121,7 @@ pub async fn complete_claude_login(state: &AppState, code: String) -> Result<(),
 pub(crate) async fn begin_loopback_login(
     state: &Arc<AppState>,
     provider: ProviderId,
+    account_id: &str,
     port: u16,
     verifier: String,
     expected_state: String,
@@ -127,6 +133,7 @@ pub(crate) async fn begin_loopback_login(
         .map_err(|e| format!("cannot bind loopback port {port}: {e}"))?;
     open_url(&url);
     let st = state.clone();
+    let account_id = account_id.to_string();
     tokio::spawn(async move {
         let accepted = tokio::time::timeout(Duration::from_secs(300), listener.accept()).await;
         let run = async {
@@ -188,17 +195,18 @@ pub(crate) async fn begin_loopback_login(
                 return Err(format!("token exchange HTTP {status}"));
             }
             let tokens = parse_token_response(&body)?;
-            store_tokens(&st, provider, &tokens)?;
+            store_tokens_for(&st, provider, &account_id, &tokens)?;
             Ok::<(), String>(())
         };
         match run.await {
             Ok(()) => {
-                set_pending_status(&st, provider, "complete");
+                set_pending_status(&st, provider, &account_id, "complete");
                 let _ = compute_snapshots(&st).await;
             }
             Err(reason) => set_pending_status(
                 &st,
                 provider,
+                &account_id,
                 &format!("failed:{}", reason.chars().take(80).collect::<String>()),
             ),
         }
@@ -206,12 +214,12 @@ pub(crate) async fn begin_loopback_login(
     Ok(url)
 }
 
-pub async fn start_codex_login(state: &Arc<AppState>) -> Result<String, String> {
+pub async fn start_codex_login(state: &Arc<AppState>, account_id: &str) -> Result<String, String> {
     let verifier = random_from(PKCE_ALPHABET, 64);
     let state_token = random_from(PKCE_ALPHABET, 32);
     if let Ok(mut map) = state.pending_auth.lock() {
         map.insert(
-            ProviderId::Codex,
+            (ProviderId::Codex, account_id.to_string()),
             PendingAuth {
                 verifier: Some(verifier.clone()),
                 state: Some(state_token.clone()),
@@ -221,18 +229,30 @@ pub async fn start_codex_login(state: &Arc<AppState>) -> Result<String, String> 
         );
     }
     let url = codex_authorize_url(&state_token, &pkce_challenge(&verifier));
-    begin_loopback_login(state, ProviderId::Codex, 1455, verifier, state_token, url).await
+    begin_loopback_login(
+        state,
+        ProviderId::Codex,
+        account_id,
+        1455,
+        verifier,
+        state_token,
+        url,
+    )
+    .await
 }
 
 /// Antigravity login: Google loopback flow on the official client's port.
 /// Uses the public installed-app OAuth client (env-overridable, see
 /// antigravity_client_credentials). No agy/Antigravity install required.
-pub async fn start_antigravity_login(state: &Arc<AppState>) -> Result<String, String> {
+pub async fn start_antigravity_login(
+    state: &Arc<AppState>,
+    account_id: &str,
+) -> Result<String, String> {
     let verifier = random_from(PKCE_ALPHABET, 64);
     let state_token = random_from(PKCE_ALPHABET, 32);
     if let Ok(mut map) = state.pending_auth.lock() {
         map.insert(
-            ProviderId::Antigravity,
+            (ProviderId::Antigravity, account_id.to_string()),
             PendingAuth {
                 verifier: Some(verifier.clone()),
                 state: Some(state_token.clone()),
@@ -249,6 +269,7 @@ pub async fn start_antigravity_login(state: &Arc<AppState>) -> Result<String, St
     begin_loopback_login(
         state,
         ProviderId::Antigravity,
+        account_id,
         51121,
         verifier,
         state_token,
@@ -310,7 +331,10 @@ fn kimi_identity_headers() -> Vec<(&'static str, String)> {
     ]
 }
 
-pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, String> {
+pub async fn start_kimi_login(
+    state: &Arc<AppState>,
+    account_id: &str,
+) -> Result<KimiStartInfo, String> {
     let auth_base = kimi_auth_base(current_settings(state).kimi_international).to_string();
     let client = auth_http_client();
     let owned_headers = kimi_identity_headers();
@@ -344,7 +368,7 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
     };
     if let Ok(mut map) = state.pending_auth.lock() {
         map.insert(
-            ProviderId::Kimi,
+            (ProviderId::Kimi, account_id.to_string()),
             PendingAuth {
                 verifier: None,
                 state: None,
@@ -356,20 +380,20 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
     // Background polling (independent of any window staying open): survives
     // the user closing Settings after approving in the browser.
     {
-        let device_code = state
-            .pending_auth
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&ProviderId::Kimi).and_then(|p| p.device_code.clone()));
+        let device_code = state.pending_auth.lock().ok().and_then(|m| {
+            m.get(&(ProviderId::Kimi, account_id.to_string()))
+                .and_then(|p| p.device_code.clone())
+        });
         if let Some(device_code) = device_code {
             let st = (*state).clone();
+            let account_id = account_id.to_string();
             let mut interval_secs = resp.interval.filter(|v| *v > 0).unwrap_or(5);
             tokio::spawn(async move {
                 tracing::info!(auth_base = %auth_base, "kimi device poll started");
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(15 * 60);
                 loop {
                     if tokio::time::Instant::now() >= deadline {
-                        set_pending_status(&st, ProviderId::Kimi, "failed:expired");
+                        set_pending_status(&st, ProviderId::Kimi, &account_id, "failed:expired");
                         break;
                     }
                     let owned_headers = kimi_identity_headers();
@@ -390,17 +414,32 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
                             match parse_token_response(&body) {
                                 Ok(tokens) => {
                                     let has_refresh = tokens.refresh_token.is_some();
-                                    if let Err(e) = store_tokens(&st, ProviderId::Kimi, &tokens) {
+                                    if let Err(e) = store_tokens_for(
+                                        &st,
+                                        ProviderId::Kimi,
+                                        &account_id,
+                                        &tokens,
+                                    ) {
                                         tracing::error!(error = %e, "kimi token store failed");
                                     } else {
                                         tracing::info!(has_refresh, "kimi device login complete");
                                     }
-                                    set_pending_status(&st, ProviderId::Kimi, "complete");
+                                    set_pending_status(
+                                        &st,
+                                        ProviderId::Kimi,
+                                        &account_id,
+                                        "complete",
+                                    );
                                     let _ = compute_snapshots(&st).await;
                                 }
                                 Err(e) => {
                                     tracing::warn!(error = %e, "kimi token response parse failed");
-                                    set_pending_status(&st, ProviderId::Kimi, "failed:api")
+                                    set_pending_status(
+                                        &st,
+                                        ProviderId::Kimi,
+                                        &account_id,
+                                        "failed:api",
+                                    )
                                 }
                             }
                             break;
@@ -418,22 +457,42 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
                                 "authorization_pending" => {}
                                 "slow_down" => interval_secs += 5,
                                 "expired_token" => {
-                                    set_pending_status(&st, ProviderId::Kimi, "failed:expired");
+                                    set_pending_status(
+                                        &st,
+                                        ProviderId::Kimi,
+                                        &account_id,
+                                        "failed:expired",
+                                    );
                                     break;
                                 }
                                 "access_denied" => {
-                                    set_pending_status(&st, ProviderId::Kimi, "failed:denied");
+                                    set_pending_status(
+                                        &st,
+                                        ProviderId::Kimi,
+                                        &account_id,
+                                        "failed:denied",
+                                    );
                                     break;
                                 }
                                 _ => {
-                                    set_pending_status(&st, ProviderId::Kimi, "failed:api");
+                                    set_pending_status(
+                                        &st,
+                                        ProviderId::Kimi,
+                                        &account_id,
+                                        "failed:api",
+                                    );
                                     break;
                                 }
                             }
                         }
                         Err(e) => {
                             tracing::warn!(error = %e, "kimi device poll network error");
-                            set_pending_status(&st, ProviderId::Kimi, "failed:network");
+                            set_pending_status(
+                                &st,
+                                ProviderId::Kimi,
+                                &account_id,
+                                "failed:network",
+                            );
                             break;
                         }
                     }
@@ -451,19 +510,23 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
     })
 }
 
-pub fn auth_login_status(state: &AppState, provider: String) -> Result<String, String> {
+pub fn auth_login_status(
+    state: &AppState,
+    provider: String,
+    account: String,
+) -> Result<String, String> {
     let provider = parse_provider(&provider)?;
     let map = state.pending_auth.lock().map_err(|e| e.to_string())?;
     Ok(map
-        .get(&provider)
+        .get(&(provider, account))
         .map(|p| p.status.clone())
         .unwrap_or_else(|| "none".to_string()))
 }
 
-pub fn cancel_login(state: &AppState, provider: String) -> Result<(), String> {
+pub fn cancel_login(state: &AppState, provider: String, account: String) -> Result<(), String> {
     let provider = parse_provider(&provider)?;
     if let Ok(mut map) = state.pending_auth.lock() {
-        map.remove(&provider);
+        map.remove(&(provider, account));
     }
     Ok(())
 }

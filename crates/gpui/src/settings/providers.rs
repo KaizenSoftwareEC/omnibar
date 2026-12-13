@@ -363,6 +363,7 @@ impl SettingsView {
                                         let _ = cancel_login(
                                             &this.state,
                                             provider.vault_id().to_string(),
+                                            "default".to_string(),
                                         );
                                         this.login_status = None;
                                         cx.notify();

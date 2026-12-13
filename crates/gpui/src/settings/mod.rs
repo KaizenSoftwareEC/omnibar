@@ -415,12 +415,18 @@ impl SettingsView {
             let started = crate::tokio_runtime()
                 .spawn(async move {
                     match provider {
-                        ProviderId::Claude => start_claude_login(&st).map(|_| String::new()),
-                        ProviderId::Codex => start_codex_login(&st).await.map(|_| String::new()),
-                        ProviderId::Antigravity => {
-                            start_antigravity_login(&st).await.map(|_| String::new())
+                        ProviderId::Claude => {
+                            start_claude_login(&st, "default").map(|_| String::new())
                         }
-                        ProviderId::Kimi => start_kimi_login(&st).await.map(|info| info.user_code),
+                        ProviderId::Codex => start_codex_login(&st, "default")
+                            .await
+                            .map(|_| String::new()),
+                        ProviderId::Antigravity => start_antigravity_login(&st, "default")
+                            .await
+                            .map(|_| String::new()),
+                        ProviderId::Kimi => start_kimi_login(&st, "default")
+                            .await
+                            .map(|info| info.user_code),
                     }
                 })
                 .await;
@@ -438,8 +444,12 @@ impl SettingsView {
             }
             // Poll the shared pending-auth state until the flow settles.
             loop {
-                let status = auth_login_status(&state, provider.vault_id().to_string())
-                    .unwrap_or_else(|_| "none".to_string());
+                let status = auth_login_status(
+                    &state,
+                    provider.vault_id().to_string(),
+                    "default".to_string(),
+                )
+                .unwrap_or_else(|_| "none".to_string());
                 let settled =
                     status == "complete" || status.starts_with("failed") || status == "none";
                 let _ = this.update(cx, |view, cx| {
@@ -476,7 +486,7 @@ impl SettingsView {
         let state = self.state.clone();
         cx.spawn(async move |this, cx| {
             let result = crate::tokio_runtime()
-                .spawn(async move { complete_claude_login(&state, code).await })
+                .spawn(async move { complete_claude_login(&state, "default", code).await })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 match result {

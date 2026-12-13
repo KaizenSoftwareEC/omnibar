@@ -48,13 +48,13 @@ impl SecretStore for KeyringStore {
 pub struct AppState {
     pub store: KeyringStore,
     /// Last-known-good snapshot per provider, shown stale on refresh failure.
-    pub cache: Mutex<HashMap<ProviderId, ProviderSnapshot>>,
+    pub cache: Mutex<HashMap<(ProviderId, String), ProviderSnapshot>>,
     pub settings: Mutex<AppSettings>,
     pub settings_path: Mutex<Option<PathBuf>>,
     pub history: Mutex<Vec<UsageSample>>,
     pub history_path: Mutex<Option<PathBuf>>,
     /// In-flight browser login flows, keyed by provider.
-    pub pending_auth: Mutex<HashMap<ProviderId, PendingAuth>>,
+    pub pending_auth: Mutex<HashMap<(ProviderId, String), PendingAuth>>,
 }
 
 #[derive(Debug, Clone)]
@@ -117,24 +117,32 @@ pub(crate) fn record_samples(state: &AppState, snap: &ProviderSnapshot) {
 /// Absolute credential expiry per provider (metadata only — the secret
 /// itself never leaves the vault). Providers with pasted keys, no credential,
 /// or legacy vault entries without a stamped expiry report `None`.
-pub fn credential_expiries(state: &AppState) -> HashMap<ProviderId, Option<i64>> {
-    ProviderId::all_ordered()
-        .into_iter()
-        .map(|p| {
-            // Providers with a refresh token renew silently (Kimi access
+pub fn credential_expiries(state: &AppState) -> HashMap<(ProviderId, String), Option<i64>> {
+    let settings = crate::settings::current_settings(state);
+    let mut out = HashMap::new();
+    for p in ProviderId::all_ordered() {
+        let has_default = state
+            .store
+            .get(p, "default")
+            .ok()
+            .flatten()
+            .is_some_and(|s| !s.trim().is_empty());
+        for (account_id, _label) in settings.resolved_accounts(p, has_default) {
+            // Accounts with a refresh token renew silently (Kimi access
             // tokens live ~15 min), so warning on access-token expiry
             // would spam on every rotation. Only warn when there is no
             // refresh token to renew with.
-            let exp = load_stored_credential(state, p).and_then(|c| {
+            let exp = load_stored_credential(state, p, &account_id).and_then(|c| {
                 if c.refresh_token.is_some() {
                     None
                 } else {
                     c.expires_at_unix
                 }
             });
-            (p, exp)
-        })
-        .collect()
+            out.insert((p, account_id), exp);
+        }
+    }
+    out
 }
 
 /// Load a provider's stored credential, transparently handling the
@@ -143,14 +151,15 @@ pub fn credential_expiries(state: &AppState) -> HashMap<ProviderId, Option<i64>>
 pub fn load_stored_credential(
     state: &AppState,
     provider: ProviderId,
+    account_id: &str,
 ) -> Option<core::auth::StoredCredential> {
     let default_entry = state
         .store
-        .get(provider, "default")
+        .get(provider, account_id)
         .ok()
         .flatten()
         .filter(|s| !s.trim().is_empty())?;
-    if let Ok(Some(refresh_entry)) = state.store.get(provider, "default:refresh") {
+    if let Ok(Some(refresh_entry)) = state.store.get(provider, &format!("{account_id}:refresh")) {
         if let Some(split) = crate::http::parse_split_credential(&default_entry, &refresh_entry) {
             return Some(split);
         }

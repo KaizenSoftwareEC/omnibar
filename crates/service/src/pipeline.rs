@@ -1,12 +1,12 @@
 //! Snapshot pipeline: fetch each configured provider, refresh on
 //! auth rejection, fall back to last-known-good, sample history.
 
-use crate::http::{refresh_provider, retry_after_secs, store_tokens};
+use crate::http::{refresh_provider, retry_after_secs, store_tokens_for};
 use crate::state::{record_samples, AppState};
 use core::providers::{
     parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
 };
-use core::{sort_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus};
+use core::{sort_snapshots, ProviderId, ProviderSnapshot, SecretStore, SnapshotStatus};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,13 +19,15 @@ pub fn now_unix() -> i64 {
 
 pub(crate) fn empty_snapshot(
     provider: ProviderId,
+    account_id: &str,
+    account_label: Option<String>,
     status: SnapshotStatus,
     detail: &str,
 ) -> ProviderSnapshot {
     ProviderSnapshot {
         provider,
-        account_id: "default".to_string(),
-        account_label: None,
+        account_id: account_id.to_string(),
+        account_label,
         plan: None,
         windows: Vec::new(),
         balances: Vec::new(),
@@ -198,11 +200,15 @@ pub(crate) async fn fetch_antigravity_plan(
 pub(crate) fn snapshot_from_error(
     state: &AppState,
     provider: ProviderId,
+    account_id: &str,
+    account_label: Option<String>,
     err: FetchError,
 ) -> ProviderSnapshot {
     match err {
         FetchError::AuthExpired => empty_snapshot(
             provider,
+            account_id,
+            account_label.clone(),
             SnapshotStatus::AuthExpired,
             "detail.sessionExpired",
         ),
@@ -211,10 +217,12 @@ pub(crate) fn snapshot_from_error(
                 .cache
                 .lock()
                 .ok()
-                .and_then(|c| c.get(&provider).cloned())
+                .and_then(|c| c.get(&(provider, account_id.to_string())).cloned())
                 .unwrap_or_else(|| {
                     empty_snapshot(
                         provider,
+                        account_id,
+                        account_label.clone(),
                         SnapshotStatus::Unavailable,
                         "detail.rateLimitedFallback",
                     )
@@ -230,8 +238,16 @@ pub(crate) fn snapshot_from_error(
                 .cache
                 .lock()
                 .ok()
-                .and_then(|c| c.get(&provider).cloned())
-                .unwrap_or_else(|| empty_snapshot(provider, SnapshotStatus::Unavailable, key));
+                .and_then(|c| c.get(&(provider, account_id.to_string())).cloned())
+                .unwrap_or_else(|| {
+                    empty_snapshot(
+                        provider,
+                        account_id,
+                        account_label.clone(),
+                        SnapshotStatus::Unavailable,
+                        key,
+                    )
+                });
             snap.stale = true;
             snap.detail = Some(key.to_string());
             snap.detail_value = value;
@@ -242,7 +258,7 @@ pub(crate) fn snapshot_from_error(
 
 pub(crate) fn accept_snapshot(state: &AppState, snap: ProviderSnapshot) -> ProviderSnapshot {
     if let Ok(mut cache) = state.cache.lock() {
-        cache.insert(snap.provider, snap.clone());
+        cache.insert((snap.provider, snap.account_id.clone()), snap.clone());
     }
     record_samples(state, &snap);
     snap
@@ -254,11 +270,18 @@ pub(crate) async fn resolve_snapshot(
     state: &AppState,
     client: &reqwest::Client,
     provider: ProviderId,
+    account_id: &str,
+    account_label: Option<String>,
     stored: &core::auth::StoredCredential,
 ) -> ProviderSnapshot {
     let kimi_international = crate::settings::current_settings(state).kimi_international;
+    let stamp = |mut snap: ProviderSnapshot| -> ProviderSnapshot {
+        snap.account_id = account_id.to_string();
+        snap.account_label = account_label.clone();
+        snap
+    };
     match fetch_live(client, provider, &stored.access_token, kimi_international).await {
-        Ok(snap) => accept_snapshot(state, snap),
+        Ok(snap) => accept_snapshot(state, stamp(snap)),
         Err(FetchError::AuthExpired) => {
             if let Some(refresh) = stored.refresh_token.clone() {
                 if let Ok(tokens) = refresh_provider(
@@ -268,7 +291,7 @@ pub(crate) async fn resolve_snapshot(
                 )
                 .await
                 {
-                    let _ = store_tokens(state, provider, &tokens);
+                    let _ = store_tokens_for(state, provider, account_id, &tokens);
                     return match fetch_live(
                         client,
                         provider,
@@ -277,14 +300,22 @@ pub(crate) async fn resolve_snapshot(
                     )
                     .await
                     {
-                        Ok(snap) => accept_snapshot(state, snap),
-                        Err(e) => snapshot_from_error(state, provider, e),
+                        Ok(snap) => accept_snapshot(state, stamp(snap)),
+                        Err(e) => {
+                            snapshot_from_error(state, provider, account_id, account_label, e)
+                        }
                     };
                 }
             }
-            snapshot_from_error(state, provider, FetchError::AuthExpired)
+            snapshot_from_error(
+                state,
+                provider,
+                account_id,
+                account_label,
+                FetchError::AuthExpired,
+            )
         }
-        Err(e) => snapshot_from_error(state, provider, e),
+        Err(e) => snapshot_from_error(state, provider, account_id, account_label, e),
     }
 }
 
@@ -294,23 +325,51 @@ pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
         .build()
         .unwrap_or_default();
     let mut out = Vec::with_capacity(4);
+    let settings = crate::settings::current_settings(state);
 
     for provider in ProviderId::all_ordered() {
-        let secret = crate::state::load_stored_credential(state, provider);
-
-        let Some(stored) = secret else {
+        let has_default = state
+            .store
+            .get(provider, "default")
+            .ok()
+            .flatten()
+            .is_some_and(|s| !s.trim().is_empty());
+        let accounts = settings.resolved_accounts(provider, has_default);
+        if accounts.is_empty() {
             out.push(empty_snapshot(
                 provider,
+                "default",
+                None,
                 SnapshotStatus::AuthRequired,
                 login_hint(provider),
             ));
             continue;
-        };
-
-        let snap = resolve_snapshot(state, &client, provider, &stored).await;
-        out.push(snap);
+        }
+        for (account_id, account_label) in accounts {
+            let Some(stored) = crate::state::load_stored_credential(state, provider, &account_id)
+            else {
+                out.push(empty_snapshot(
+                    provider,
+                    &account_id,
+                    account_label,
+                    SnapshotStatus::AuthRequired,
+                    login_hint(provider),
+                ));
+                continue;
+            };
+            let snap = resolve_snapshot(
+                state,
+                &client,
+                provider,
+                &account_id,
+                account_label,
+                &stored,
+            )
+            .await;
+            out.push(snap);
+        }
     }
-    sort_snapshots(&mut out); // alphabetical: Antigravity, Claude, Codex, Kimi (S1)
+    sort_snapshots(&mut out); // alphabetical by provider, then account (S1)
     out
 }
 

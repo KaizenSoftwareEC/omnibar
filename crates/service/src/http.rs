@@ -135,9 +135,10 @@ pub(crate) async fn post_json(
     Ok((status, value))
 }
 
-pub(crate) fn store_tokens(
+pub(crate) fn store_tokens_for(
     state: &AppState,
     provider: ProviderId,
+    account_id: &str,
     tokens: &TokenSet,
 ) -> Result<(), String> {
     // Stamp the absolute expiry at store time so later reads can warn about
@@ -153,17 +154,18 @@ pub(crate) fn store_tokens(
     let (entry, refresh_entry) = token_storage_parts(&stamped);
     state
         .store
-        .set(provider, "default", &entry)
+        .set(provider, account_id, &entry)
         .map_err(|e| e.to_string())?;
+    let refresh_key = format!("{account_id}:refresh");
     match &refresh_entry {
         Some(refresh_json) => {
             state
                 .store
-                .set(provider, "default:refresh", refresh_json)
+                .set(provider, &refresh_key, refresh_json)
                 .map_err(|e| e.to_string())?;
         }
         None => {
-            let _ = state.store.delete(provider, "default:refresh");
+            let _ = state.store.delete(provider, &refresh_key);
         }
     }
     Ok(())

@@ -126,6 +126,29 @@ fn clean_threshold(v: Option<f64>) -> Option<f64> {
     v.filter(|x| x.is_finite()).map(|x| x.clamp(0.0, 100.0))
 }
 
+/// One registered provider account (multi-account, ROADMAP §4). The id is
+/// the vault account name ("default" for the legacy single credential,
+/// generated ids for additional accounts); the label is display-only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccountMeta {
+    /// Provider vault id ("claude", "kimi", ...).
+    pub provider: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl Default for AccountMeta {
+    fn default() -> Self {
+        Self {
+            provider: String::new(),
+            id: String::new(),
+            label: None,
+        }
+    }
+}
+
 /// User configuration persisted next to the app (`settings.json` in the OS
 /// config dir). The frontend mirrors language/theme from here so the tray
 /// menu, widget and panel always agree.
@@ -209,6 +232,10 @@ pub struct AppSettings {
     /// Kimi international (.ai) instead of .com endpoints. Default off.
     #[serde(default)]
     pub kimi_international: bool,
+    /// Registered provider accounts (multi-account registry; secrets stay
+    /// in the OS vault). Empty means the legacy implicit "default" account.
+    #[serde(default)]
+    pub provider_accounts: Vec<AccountMeta>,
     pub alert_threshold_percent: f64,
     /// Windows toast on threshold breach (ROADMAP §1). Default on.
     #[serde(default = "default_true")]
@@ -267,6 +294,7 @@ impl Default for AppSettings {
             hotkey_cycle_enabled: false,
             hotkey_cycle_combo: DEFAULT_CYCLE_HOTKEY.to_string(),
             kimi_international: false,
+            provider_accounts: Vec::new(),
             alert_threshold_percent: 20.0,
             alerts_toast_enabled: true,
             alerts_sound_enabled: false,
@@ -379,6 +407,46 @@ impl AppSettings {
             .unwrap_or_else(|| DEFAULT_PANEL_HOTKEY.to_string());
         self.hotkey_cycle_combo = canonical_hotkey_combo(&self.hotkey_cycle_combo)
             .unwrap_or_else(|| DEFAULT_CYCLE_HOTKEY.to_string());
+        {
+            // Account registry hygiene: known providers only, unique
+            // (provider, id), at most 10 accounts per provider, trimmed
+            // ids/labels. Order is preserved (it is the display order).
+            let known: Vec<&str> = ProviderId::all_ordered()
+                .iter()
+                .map(|p| p.vault_id())
+                .collect();
+            let mut seen: std::collections::HashSet<(String, String)> = Default::default();
+            let mut counts: std::collections::HashMap<String, usize> = Default::default();
+            let mut kept: Vec<AccountMeta> = Vec::new();
+            for mut a in self.provider_accounts.drain(..) {
+                a.provider = a.provider.trim().to_ascii_lowercase();
+                a.id = a.id.trim().to_string();
+                a.label = a.label.take().and_then(|l| {
+                    let t = l.trim().to_string();
+                    if t.is_empty() {
+                        None
+                    } else {
+                        Some(t.chars().take(40).collect())
+                    }
+                });
+                if !known.contains(&a.provider.as_str())
+                    || a.id.is_empty()
+                    || a.id.chars().count() > 64
+                {
+                    continue;
+                }
+                if !seen.insert((a.provider.clone(), a.id.clone())) {
+                    continue;
+                }
+                let c = counts.entry(a.provider.clone()).or_insert(0);
+                if *c >= 10 {
+                    continue;
+                }
+                *c += 1;
+                kept.push(a);
+            }
+            self.provider_accounts = kept;
+        }
         if !self.alert_threshold_percent.is_finite() {
             self.alert_threshold_percent = 20.0;
         }
@@ -412,6 +480,26 @@ impl AppSettings {
             mins = mins.max(30);
         }
         mins
+    }
+
+    /// Accounts to resolve snapshots for, in display order: registry
+    /// entries, plus the legacy implicit "default" account first when a
+    /// credential exists for it but it is not registered yet.
+    pub fn resolved_accounts(
+        &self,
+        provider: ProviderId,
+        has_default_credential: bool,
+    ) -> Vec<(String, Option<String>)> {
+        let mut out: Vec<(String, Option<String>)> = self
+            .provider_accounts
+            .iter()
+            .filter(|a| a.provider == provider.vault_id())
+            .map(|a| (a.id.clone(), a.label.clone()))
+            .collect();
+        if has_default_credential && !out.iter().any(|(id, _)| id == "default") {
+            out.insert(0, ("default".to_string(), None));
+        }
+        out
     }
 
     /// Build the pure evaluator config from the persisted alert fields.
@@ -500,6 +588,7 @@ pub struct SettingsPatch {
     pub hotkey_cycle_enabled: Option<bool>,
     pub hotkey_cycle_combo: Option<String>,
     pub kimi_international: Option<bool>,
+    pub provider_accounts: Option<Vec<AccountMeta>>,
     pub alert_threshold_percent: Option<f64>,
     pub alerts_toast_enabled: Option<bool>,
     pub alerts_sound_enabled: Option<bool>,
@@ -607,6 +696,9 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.kimi_international {
         updated.kimi_international = v;
+    }
+    if let Some(v) = patch.provider_accounts {
+        updated.provider_accounts = v;
     }
     if let Some(alert_threshold_percent) = patch.alert_threshold_percent {
         updated.alert_threshold_percent = alert_threshold_percent;
@@ -936,6 +1028,93 @@ mod tests {
         )
         .unwrap();
         assert!(updated.kimi_international);
+    }
+
+    #[test]
+    fn account_registry_defaults_legacy_and_patch() {
+        let s = AppSettings::default();
+        assert!(s.provider_accounts.is_empty());
+        let legacy: AppSettings = serde_json::from_str::<AppSettings>(r#"{"language":"es"}"#)
+            .expect("legacy")
+            .normalized();
+        assert!(legacy.provider_accounts.is_empty());
+
+        let state = AppState::new();
+        let updated = settings_update(
+            &state,
+            SettingsPatch {
+                provider_accounts: Some(vec![AccountMeta {
+                    provider: "kimi".into(),
+                    id: "acc1".into(),
+                    label: Some("  Trabajo  ".into()),
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.provider_accounts.len(), 1);
+        assert_eq!(
+            updated.provider_accounts[0].label.as_deref(),
+            Some("Trabajo")
+        );
+    }
+
+    #[test]
+    fn account_registry_normalization_and_resolution() {
+        let mut s = AppSettings::default();
+        s.provider_accounts = vec![
+            AccountMeta {
+                provider: "bogus".into(),
+                id: "x".into(),
+                label: None,
+            },
+            AccountMeta {
+                provider: "kimi".into(),
+                id: "acc1".into(),
+                label: Some("  ".into()),
+            },
+            AccountMeta {
+                provider: "kimi".into(),
+                id: "acc1".into(),
+                label: Some("dup".into()),
+            },
+            AccountMeta {
+                provider: "kimi".into(),
+                id: "  ".into(),
+                label: None,
+            },
+        ];
+        for i in 0..12 {
+            s.provider_accounts.push(AccountMeta {
+                provider: "claude".into(),
+                id: format!("c{i}"),
+                label: None,
+            });
+        }
+        let s = s.normalized();
+        let kimi: Vec<_> = s
+            .provider_accounts
+            .iter()
+            .filter(|a| a.provider == "kimi")
+            .collect();
+        assert_eq!(kimi.len(), 1);
+        assert_eq!(kimi[0].label, None);
+        assert_eq!(
+            s.provider_accounts
+                .iter()
+                .filter(|a| a.provider == "claude")
+                .count(),
+            10
+        );
+
+        let resolved = s.resolved_accounts(ProviderId::Kimi, true);
+        assert_eq!(resolved[0].0, "default");
+        assert_eq!(resolved[1].0, "acc1");
+        let resolved = s.resolved_accounts(ProviderId::Kimi, false);
+        assert_eq!(resolved.len(), 1);
+        let resolved = s.resolved_accounts(ProviderId::Codex, true);
+        assert_eq!(resolved, vec![("default".to_string(), None)]);
+        assert!(s.resolved_accounts(ProviderId::Codex, false).is_empty());
     }
 
     #[test]
