@@ -183,3 +183,92 @@ fn monthly_daily_target_over_weekdays() {
         r.daily_target_percent
     );
 }
+
+#[test]
+fn span_gate_is_300s() {
+    let s = snap(window("w", 13.0, None, None));
+    let r = &compute_pace(
+        &s,
+        &[sample("w", 10.0, NOW - 299), sample("w", 13.0, NOW)],
+        NOW,
+    )[0];
+    assert_eq!(r.burn_rate_per_hour, None);
+    let r = &compute_pace(
+        &s,
+        &[sample("w", 10.0, NOW - 300), sample("w", 13.0, NOW)],
+        NOW,
+    )[0];
+    assert!(approx(r.burn_rate_per_hour.unwrap(), 36.0));
+}
+
+#[test]
+fn exact_20pt_drop_is_not_a_reset_boundary() {
+    let s = snap(window("w", 50.0, None, None));
+    let smp = vec![
+        sample("w", 60.0, NOW - 7200),
+        sample("w", 40.0, NOW - 3600),
+        sample("w", 50.0, NOW),
+    ];
+    assert!(approx(
+        compute_pace(&s, &smp, NOW)[0].burn_rate_per_hour.unwrap(),
+        0.0
+    ));
+    let smp = vec![
+        sample("w", 60.0, NOW - 7200),
+        sample("w", 39.99, NOW - 3600),
+        sample("w", 50.0, NOW),
+    ];
+    assert!(approx(
+        compute_pace(&s, &smp, NOW)[0].burn_rate_per_hour.unwrap(),
+        10.01
+    ));
+}
+
+#[test]
+fn noisy_least_squares_slope_hand_computed() {
+    // t=0,1000,2000,3000 y=10,12,11,15 -> num 7000 / den 5_000_000 = 5.04 %/h
+    let s = snap(window("w", 15.0, None, None));
+    let smp = vec![
+        sample("w", 10.0, NOW - 3000),
+        sample("w", 12.0, NOW - 2000),
+        sample("w", 11.0, NOW - 1000),
+        sample("w", 15.0, NOW),
+    ];
+    assert!(approx(
+        compute_pace(&s, &smp, NOW)[0].burn_rate_per_hour.unwrap(),
+        5.04
+    ));
+}
+
+#[test]
+fn lasts_at_exact_reset_equality_and_past_reset_clamp() {
+    let s = snap(window("w", 90.0, Some(NOW + 3600), None));
+    let r = &compute_pace(
+        &s,
+        &[sample("w", 80.0, NOW - 3600), sample("w", 90.0, NOW)],
+        NOW,
+    )[0];
+    assert_eq!(r.projected_exhaustion_unix, Some(NOW + 3600));
+    assert_eq!(r.lasts_until_reset, Some(true));
+    let s = snap(window("w", 80.0, Some(NOW - 3600), Some(18_000)));
+    let r = &compute_pace(&s, &[], NOW)[0];
+    assert!(approx(r.pace_percent.unwrap(), 20.0)); // past reset: ideal clamps to 0
+}
+
+#[test]
+fn monthly_weekdays_across_month_boundary() {
+    const WED: i64 = 1_706_659_200; // Wed 2024-01-31 UTC; reset Fri 2024-02-09: 7 weekdays
+    let s = ProviderSnapshot {
+        fetched_at_unix: WED,
+        ..snap(window(
+            "monthly",
+            30.0,
+            Some(WED + 9 * 86_400),
+            Some(2_592_000),
+        ))
+    };
+    assert!(approx(
+        compute_pace(&s, &[], WED)[0].daily_target_percent.unwrap(),
+        10.0
+    ));
+}

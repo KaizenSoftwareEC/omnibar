@@ -268,6 +268,11 @@ impl AlertState {
         for report in reports {
             let key = (report.provider, report.window_id.clone());
             present.insert(key.clone());
+            // Exhausted windows already alert via the Exhausted event; the
+            // pace alert must not duplicate that notification.
+            if report.state == crate::pace::PaceState::Exhausted {
+                continue;
+            }
             let Some(projected) = report.projected_exhaustion_unix else {
                 continue;
             };

@@ -409,3 +409,38 @@ fn pace_alert_silent_when_lasting_or_not_behind() {
     let ontrack = pace_report(PaceState::OnTrack, None, None, Some(NOW + 3600));
     assert!(state.evaluate_pace(&[ontrack]).is_empty());
 }
+
+#[test]
+fn pace_alert_same_resets_new_projection_stays_silent() {
+    let mut state = AlertState::default();
+    let a = pace_report(
+        core::pace::PaceState::Behind,
+        Some(NOW + 1200),
+        Some(false),
+        Some(NOW + 3600),
+    );
+    assert_eq!(state.evaluate_pace(std::slice::from_ref(&a)).len(), 1);
+    let b = pace_report(
+        core::pace::PaceState::Behind,
+        Some(NOW + 600),
+        Some(false),
+        Some(NOW + 3600),
+    );
+    assert!(state.evaluate_pace(std::slice::from_ref(&b)).is_empty());
+}
+
+#[test]
+fn pace_alert_silent_when_exhausted() {
+    // Exhaustion already alerts via the Exhausted event; the pace alert
+    // must not duplicate it in the same cycle.
+    let mut state = AlertState::default();
+    let exhausted = pace_report(
+        core::pace::PaceState::Exhausted,
+        Some(NOW),
+        Some(false),
+        Some(NOW + 3600),
+    );
+    assert!(state
+        .evaluate_pace(std::slice::from_ref(&exhausted))
+        .is_empty());
+}
