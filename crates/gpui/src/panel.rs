@@ -116,10 +116,11 @@ impl PanelView {
                 core::alerts::classify_window(&w.id, w.window_seconds),
             )
         };
-        let critical = snap.windows.iter().any(|w| {
-            let r = w.remaining_percent();
-            r <= 0.0 || window_threshold(w).is_some_and(|thr| r < thr)
-        });
+        let critical = matches!(snap.status, SnapshotStatus::Ok)
+            && snap.windows.iter().any(|w| {
+                let r = w.remaining_percent();
+                r <= 0.0 || window_threshold(w).is_some_and(|thr| r < thr)
+            });
         let shadow = if compact {
             vec![]
         } else {
@@ -218,10 +219,18 @@ impl PanelView {
                 );
             if settings.show_threshold_markers {
                 if let Some(thr) = threshold {
+                    // In used-mode the breach boundary sits at 100-thr.
+                    let marker_pct = if settings.bars_show_used {
+                        100.0 - thr
+                    } else {
+                        thr
+                    };
                     track = track.child(
                         div()
                             .absolute()
-                            .left(px(BAR_TRACK_PX * (thr.clamp(0.0, 100.0) / 100.0) as f32))
+                            .left(px(
+                                BAR_TRACK_PX * (marker_pct.clamp(0.0, 100.0) / 100.0) as f32
+                            ))
                             .top(px(0.))
                             .w(px(2.))
                             .h_full()
@@ -257,7 +266,7 @@ impl PanelView {
 
         // `detail` may carry an i18n key (translated via the shared
         // locales); expired-session copy is user-facing, never a secret.
-        if !matches!(snap.status, SnapshotStatus::Ok) {
+        if !compact && !matches!(snap.status, SnapshotStatus::Ok) {
             if let Some(detail) = &snap.detail {
                 let text = if detail.starts_with("detail.") {
                     self.locales.t(&self.lang, detail)
@@ -912,4 +921,23 @@ pub(crate) fn panel_entity(
         .detach();
     });
     view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{countdown_text, utc_hhmm};
+
+    #[test]
+    fn countdown_and_utc_boundaries() {
+        assert_eq!(countdown_text(0), "0m");
+        assert_eq!(countdown_text(3599), "59m");
+        assert_eq!(countdown_text(3600), "1h 0m");
+        assert_eq!(countdown_text(86_399), "23h 59m");
+        assert_eq!(countdown_text(86_400), "1d 0h");
+        assert_eq!(countdown_text(90_061), "1d 1h");
+        assert_eq!(utc_hhmm(0), "00:00");
+        assert_eq!(utc_hhmm(86_399), "23:59");
+        assert_eq!(utc_hhmm(1_700_000_000), "22:13");
+        assert_eq!(utc_hhmm(-1), "23:59");
+    }
 }

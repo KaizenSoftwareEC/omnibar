@@ -770,6 +770,28 @@ mod tests {
         assert_eq!(updated.overview_layout, "compact");
         assert_eq!(updated.overview_max_providers, 2);
     }
+
+    #[test]
+    fn display_partial_legacy_and_roundtrip() {
+        // Verifier probe (§6): partial legacy JSON keeps present fields,
+        // defaults the rest, and survives a serialize/parse round-trip.
+        let s: AppSettings = serde_json::from_str::<AppSettings>(
+            r#"{"language":"es","reset_format":"clock","show_balances":false,"overview_max_providers":3,"minimal_mode":true}"#,
+        )
+        .unwrap()
+        .normalized();
+        assert_eq!(s.reset_format, "clock");
+        assert!(s.minimal_mode);
+        assert!(!s.bars_show_used);
+        assert!(s.show_threshold_markers && !s.show_balances && s.show_spend);
+        assert_eq!(s.overview_layout, "detailed");
+        assert_eq!(s.overview_max_providers, 3);
+        let a = serde_json::to_string(&s).unwrap();
+        let b: AppSettings = serde_json::from_str::<AppSettings>(&a)
+            .unwrap()
+            .normalized();
+        assert_eq!(a, serde_json::to_string(&b).unwrap());
+    }
 }
 
 /// Probes contributed by the independent §5 verification pass: snap bounds

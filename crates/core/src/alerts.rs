@@ -36,7 +36,7 @@ pub fn classify_window(id: &str, window_seconds: Option<u64>) -> WindowKind {
         if secs <= 6 * 3600 {
             return WindowKind::Session;
         }
-        if secs >= 2 * 86_400 {
+        if secs >= 2 * 86_400 && secs < 14 * 86_400 {
             return WindowKind::Weekly;
         }
         return WindowKind::Other;

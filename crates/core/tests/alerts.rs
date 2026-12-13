@@ -256,6 +256,22 @@ fn is_critical_behavior_unchanged() {
 }
 
 #[test]
+fn monthly_window_with_seconds_is_not_weekly() {
+    // S2 (§6 minimal): a monthly/tertiary window reporting window_seconds
+    // (e.g. Codex array form at 30d) must classify Other, not Weekly.
+    use core::alerts::{classify_window, WindowKind};
+    assert_eq!(classify_window("arr-2", Some(2_592_000)), WindowKind::Other);
+    assert_eq!(
+        classify_window("monthly", Some(2_592_000)),
+        WindowKind::Other
+    );
+    assert_eq!(classify_window("5h", Some(18_000)), WindowKind::Session);
+    assert_eq!(classify_window("7d", Some(604_800)), WindowKind::Weekly);
+    assert_eq!(classify_window("w", Some(13 * 86_400)), WindowKind::Weekly);
+    assert_eq!(classify_window("w", Some(14 * 86_400)), WindowKind::Other);
+}
+
+#[test]
 fn provider_off_silences_exhausted() {
     // S3/S5 (verifier probe): Off must silence every alert for the provider,
     // including exhaustion at 0% remaining — and must not drive the tray red.
