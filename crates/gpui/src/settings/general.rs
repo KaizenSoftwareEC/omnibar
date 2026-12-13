@@ -380,6 +380,36 @@ impl SettingsView {
                 }
                 row
             })
+            .child(
+                div()
+                    .text_base()
+                    .child(self.t("settings.multiAccountLayout")),
+            )
+            .child({
+                let mut row = div().flex().flex_wrap().gap_2();
+                for (value, key) in [
+                    ("segmented", "settings.layoutSegmented"),
+                    ("stacked", "settings.layoutStacked"),
+                ] {
+                    let active = settings.multi_account_layout == value;
+                    let mut b =
+                        Button::new(SharedString::from(format!("multi-account-layout-{value}")))
+                            .label(self.t(key))
+                            .small()
+                            .compact();
+                    b = if active { b.primary() } else { b.secondary() };
+                    row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.apply(
+                            SettingsPatch {
+                                multi_account_layout: Some(value.to_string()),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    })));
+                }
+                row
+            })
             .child(div().text_base().child(self.t("settings.maxProviders")))
             .child({
                 let mut row = div().flex().flex_wrap().gap_2();
@@ -880,6 +910,7 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         show_balances: Some(s.show_balances),
         show_spend: Some(s.show_spend),
         overview_layout: Some(s.overview_layout.clone()),
+        multi_account_layout: Some(s.multi_account_layout.clone()),
         overview_max_providers: Some(s.overview_max_providers),
         hotkey_panel_enabled: Some(s.hotkey_panel_enabled),
         hotkey_panel_combo: Some(s.hotkey_panel_combo.clone()),

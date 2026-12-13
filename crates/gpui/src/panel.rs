@@ -113,12 +113,6 @@ impl PanelView {
         let compact = variant == CardVariant::Compact;
         let minimal_detail = variant == CardVariant::Detail && settings.minimal_mode;
         let provider = snap.provider;
-        let window_threshold = |w: &core::QuotaWindow| {
-            alert_cfg.threshold_for(
-                provider,
-                core::alerts::classify_window(&w.id, w.window_seconds),
-            )
-        };
         let critical = card_is_critical(snap, &alert_cfg);
         let shadow = if compact {
             vec![]
@@ -135,7 +129,6 @@ impl PanelView {
                 inset: false,
             }]
         };
-        let bar_h = if compact { 8.0 } else { 12.0 };
         let account_id_c = snap.account_id.clone();
         let mut card = div()
             .flex()
@@ -194,6 +187,35 @@ impl PanelView {
         }
         card = card.child(header);
 
+        let body = self.card_body(snap, &settings, &t, &alert_cfg, compact, minimal_detail);
+        card.child(body)
+    }
+
+    /// Window bars + balances + status detail shared by plain account
+    /// cards and by each account block inside a stacked provider card.
+    fn card_body(
+        &self,
+        snap: &ProviderSnapshot,
+        settings: &service::AppSettings,
+        t: &themes::ThemeTokens,
+        alert_cfg: &core::alerts::AlertConfig,
+        compact: bool,
+        minimal_detail: bool,
+    ) -> Div {
+        let provider = snap.provider;
+        let window_threshold = |w: &core::QuotaWindow| {
+            alert_cfg.threshold_for(
+                provider,
+                core::alerts::classify_window(&w.id, w.window_seconds),
+            )
+        };
+        let bar_h = if compact { 8.0 } else { 12.0 };
+        // Window bars + balances + status detail, shared by the plain
+        // card and each account block of a stacked provider card.
+        let mut body = div().flex().flex_col().gap_2();
+        if compact {
+            body = body.gap_1();
+        }
         for window in &snap.windows {
             if minimal_detail
                 && core::alerts::classify_window(&window.id, window.window_seconds)
@@ -257,7 +279,7 @@ impl PanelView {
                     );
                 }
             }
-            card = card.child(
+            body = body.child(
                 div()
                     .flex()
                     .flex_col()
@@ -276,7 +298,7 @@ impl PanelView {
 
         if settings.show_balances && !compact {
             for balance in &snap.balances {
-                card = card.child(div().text_sm().text_color(rgb(t.text_dim)).child(format!(
+                body = body.child(div().text_sm().text_color(rgb(t.text_dim)).child(format!(
                     "{}: {} {}",
                     balance.label, balance.amount, balance.currency
                 )));
@@ -292,8 +314,98 @@ impl PanelView {
                 } else {
                     detail.clone()
                 };
-                card = card.child(div().text_sm().text_color(rgb(t.text_dim)).child(text));
+                body = body.child(div().text_sm().text_color(rgb(t.text_dim)).child(text));
             }
+        }
+        body
+    }
+
+    /// Stacked multi-account overview card: one provider card holding
+    /// one block per account (chip + that account's bars). Clicking a
+    /// block opens that account's detail page, like a plain card.
+    fn stacked_provider_card(
+        &self,
+        provider: ProviderId,
+        snaps: &[&ProviderSnapshot],
+        cx: &mut Context<Self>,
+        compact: bool,
+    ) -> impl IntoElement {
+        let settings = current_settings(&self.shell.service);
+        let t = crate::themes::theme_tokens(&settings.theme);
+        let alert_cfg = settings.alert_config();
+        let critical = snaps.iter().any(|s| card_is_critical(s, &alert_cfg));
+        let shadow = if compact {
+            vec![]
+        } else {
+            vec![gpui::BoxShadow {
+                color: {
+                    let mut c = rgb(0x000000);
+                    c.a = 0.35;
+                    c.into()
+                },
+                offset: gpui::point(px(0.), px(2.)),
+                blur_radius: px(8.),
+                spread_radius: px(0.),
+                inset: false,
+            }]
+        };
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .bg(rgb(t.surface))
+            .border_1()
+            .border_color(rgb(if critical { t.critical } else { t.surface_edge }))
+            .rounded_md()
+            .shadow(shadow)
+            .id(SharedString::from(format!(
+                "stacked-{}",
+                provider.vault_id()
+            )));
+        if compact {
+            card = card.p_2().gap_1();
+        }
+        let mut header = div().flex().justify_between().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(provider_icon(provider))
+                .child(div().text_base().child(provider.display_name().to_string())),
+        );
+        if !compact {
+            if let Some(plan) = snaps.first().and_then(|s| s.plan.clone()) {
+                header = header.child(div().text_sm().text_color(rgb(t.text_dim)).child(plan));
+            }
+        }
+        card = card.child(header);
+        for (idx, snap) in snaps.iter().enumerate() {
+            let account_id = snap.account_id.clone();
+            let chip = snap.account_label.clone().unwrap_or_else(|| {
+                format!(
+                    "{} {}",
+                    self.locales.t(&self.lang, "settings.account"),
+                    idx + 1
+                )
+            });
+            let block = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .id(SharedString::from(format!(
+                    "stack-{}-{account_id}",
+                    provider.vault_id()
+                )))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _e, _w, cx| {
+                    this.detail = Some((provider, account_id.clone()));
+                    this.message = None;
+                    cx.notify();
+                }))
+                .child(div().text_sm().text_color(rgb(t.text_dim)).child(chip))
+                .child(self.card_body(snap, &settings, &t, &alert_cfg, compact, false));
+            card = card.child(block);
         }
         card
     }
@@ -707,6 +819,20 @@ fn card_is_critical(snap: &ProviderSnapshot, cfg: &core::alerts::AlertConfig) ->
 
 /// Next visible page index for cycle-provider: overview(None) -> 0 ->
 /// 1 -> ... -> last -> overview(None).
+/// Consecutive snapshots grouped by provider (panel order is
+/// provider-sorted), as (provider, snapshot indices). Used by the
+/// stacked multi-account layout; singletons render as plain cards.
+fn provider_groups(panel: &[ProviderSnapshot]) -> Vec<(ProviderId, Vec<usize>)> {
+    let mut groups: Vec<(ProviderId, Vec<usize>)> = Vec::new();
+    for (idx, snap) in panel.iter().enumerate() {
+        match groups.last_mut() {
+            Some((provider, idxs)) if *provider == snap.provider => idxs.push(idx),
+            _ => groups.push((snap.provider, vec![idx])),
+        }
+    }
+    groups
+}
+
 fn next_cycle_index(len: usize, current: Option<usize>) -> Option<usize> {
     if len == 0 {
         return None;
@@ -868,26 +994,49 @@ impl Render for PanelView {
             } else {
                 CardVariant::Detailed
             };
-            let mut sibling_counts: std::collections::HashMap<ProviderId, usize> =
-                Default::default();
-            for x in &panel {
-                *sibling_counts.entry(x.provider).or_insert(0) += 1;
-            }
-            let mut sibling_seen: std::collections::HashMap<ProviderId, usize> = Default::default();
-            for snap in panel.iter().take(s.overview_max_providers as usize) {
-                let sibling_index = {
-                    let e = sibling_seen.entry(snap.provider).or_insert(0);
-                    let i = *e;
-                    *e += 1;
-                    i
-                };
-                content = content.child(self.card(
-                    snap,
-                    cx,
-                    variant,
-                    sibling_counts[&snap.provider],
-                    sibling_index,
-                ));
+            if s.multi_account_layout == "stacked" {
+                // One card per provider group (the max counts groups in
+                // this layout); single-account providers keep plain cards.
+                for (provider, idxs) in provider_groups(&panel)
+                    .into_iter()
+                    .take(s.overview_max_providers as usize)
+                {
+                    if idxs.len() == 1 {
+                        content = content.child(self.card(&panel[idxs[0]], cx, variant, 1, 0));
+                    } else {
+                        let snaps: Vec<&ProviderSnapshot> =
+                            idxs.iter().map(|&i| &panel[i]).collect();
+                        content = content.child(self.stacked_provider_card(
+                            provider,
+                            &snaps,
+                            cx,
+                            variant == CardVariant::Compact,
+                        ));
+                    }
+                }
+            } else {
+                let mut sibling_counts: std::collections::HashMap<ProviderId, usize> =
+                    Default::default();
+                for x in &panel {
+                    *sibling_counts.entry(x.provider).or_insert(0) += 1;
+                }
+                let mut sibling_seen: std::collections::HashMap<ProviderId, usize> =
+                    Default::default();
+                for snap in panel.iter().take(s.overview_max_providers as usize) {
+                    let sibling_index = {
+                        let e = sibling_seen.entry(snap.provider).or_insert(0);
+                        let i = *e;
+                        *e += 1;
+                        i
+                    };
+                    content = content.child(self.card(
+                        snap,
+                        cx,
+                        variant,
+                        sibling_counts[&snap.provider],
+                        sibling_index,
+                    ));
+                }
             }
         }
 
@@ -1222,6 +1371,37 @@ mod pace_display_tests {
         assert_eq!(next_cycle_index(3, Some(2)), None);
         assert_eq!(next_cycle_index(3, Some(7)), None);
         assert_eq!(next_cycle_index(1, Some(0)), None);
+        // Stacked layout groups consecutive snapshots by provider.
+        let mk = |p: ProviderId, a: &str| ProviderSnapshot {
+            provider: p,
+            account_id: a.to_string(),
+            account_label: None,
+            auth_method: None,
+            plan: None,
+            windows: vec![],
+            balances: vec![],
+            status: SnapshotStatus::Ok,
+            fetched_at_unix: 0,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        };
+        let panel = vec![
+            mk(ProviderId::Antigravity, "acc-1"),
+            mk(ProviderId::Antigravity, "default"),
+            mk(ProviderId::Claude, "default"),
+            mk(ProviderId::Kimi, "default"),
+            mk(ProviderId::Kimi, "acc-9"),
+        ];
+        assert_eq!(
+            super::provider_groups(&panel),
+            vec![
+                (ProviderId::Antigravity, vec![0, 1]),
+                (ProviderId::Claude, vec![2]),
+                (ProviderId::Kimi, vec![3, 4]),
+            ]
+        );
+        assert!(super::provider_groups(&[]).is_empty());
     }
 
     #[test]

@@ -241,6 +241,11 @@ pub struct AppSettings {
     /// Overview card layout: "detailed" | "compact".
     #[serde(default)]
     pub overview_layout: String,
+    /// Multi-account overview presentation: "segmented" (one card per
+    /// account) | "stacked" (one card per provider, accounts stacked
+    /// inside). Default "segmented" (pre-feature rendering).
+    #[serde(default)]
+    pub multi_account_layout: String,
     /// Max provider cards on the overview (1..=6). Default 6.
     #[serde(default = "default_max_providers")]
     pub overview_max_providers: u64,
@@ -315,6 +320,7 @@ impl Default for AppSettings {
             show_balances: true,
             show_spend: true,
             overview_layout: "detailed".to_string(),
+            multi_account_layout: "segmented".to_string(),
             overview_max_providers: 6,
             hotkey_panel_enabled: false,
             hotkey_panel_combo: DEFAULT_PANEL_HOTKEY.to_string(),
@@ -428,6 +434,9 @@ impl AppSettings {
         }
         if !matches!(self.overview_layout.as_str(), "detailed" | "compact") {
             self.overview_layout = "detailed".to_string();
+        }
+        if !matches!(self.multi_account_layout.as_str(), "segmented" | "stacked") {
+            self.multi_account_layout = "segmented".to_string();
         }
         self.overview_max_providers = self.overview_max_providers.clamp(1, 6);
         self.hotkey_panel_combo = canonical_hotkey_combo(&self.hotkey_panel_combo)
@@ -610,6 +619,7 @@ pub struct SettingsPatch {
     pub show_balances: Option<bool>,
     pub show_spend: Option<bool>,
     pub overview_layout: Option<String>,
+    pub multi_account_layout: Option<String>,
     pub overview_max_providers: Option<u64>,
     pub hotkey_panel_enabled: Option<bool>,
     pub hotkey_panel_combo: Option<String>,
@@ -706,6 +716,9 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.overview_layout {
         updated.overview_layout = v;
+    }
+    if let Some(v) = patch.multi_account_layout {
+        updated.multi_account_layout = v;
     }
     if let Some(v) = patch.overview_max_providers {
         updated.overview_max_providers = v;
@@ -974,6 +987,28 @@ mod tests {
         assert!(legacy.show_threshold_markers && legacy.show_balances && legacy.show_spend);
         assert_eq!(legacy.overview_layout, "detailed");
         assert_eq!(legacy.overview_max_providers, 6);
+    }
+
+    #[test]
+    fn multi_account_layout_defaults_and_normalizes() {
+        let s = AppSettings::default();
+        assert_eq!(s.multi_account_layout, "segmented");
+        let mut s = AppSettings::default();
+        s.multi_account_layout = "wide".into();
+        assert_eq!(s.normalized().multi_account_layout, "segmented");
+        let mut s = AppSettings::default();
+        s.multi_account_layout = "stacked".into();
+        assert_eq!(s.normalized().multi_account_layout, "stacked");
+        let st = crate::state::AppState::new();
+        settings_update(
+            &st,
+            SettingsPatch {
+                multi_account_layout: Some("stacked".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(current_settings(&st).multi_account_layout, "stacked");
     }
 
     #[test]
