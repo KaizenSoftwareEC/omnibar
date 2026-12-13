@@ -511,6 +511,97 @@ impl SettingsView {
                             })),
                     ),
             )
+            .child(div().text_base().child(self.t("settings.shortcuts")))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.text_dim))
+                    .child(self.t("settings.shortcutsHint")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.hotkeyPanel")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new("capture-hotkey-panel")
+                                    .label(if self.capturing_hotkey == Some(HotkeySlot::Panel) {
+                                        self.t("settings.hotkeyCapturing")
+                                    } else {
+                                        settings.hotkey_panel_combo.clone()
+                                    })
+                                    .small()
+                                    .compact()
+                                    .secondary()
+                                    .on_click(cx.listener(|this, _event, _window, cx| {
+                                        this.capturing_hotkey = Some(HotkeySlot::Panel);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                gpui_component::switch::Switch::new("toggle-hotkey-panel")
+                                    .checked(settings.hotkey_panel_enabled)
+                                    .on_click(cx.listener(move |this, checked, _w, cx| {
+                                        this.apply(
+                                            SettingsPatch {
+                                                hotkey_panel_enabled: Some(*checked),
+                                                ..Default::default()
+                                            },
+                                            cx,
+                                        )
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.hotkeyCycle")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new("capture-hotkey-cycle")
+                                    .label(if self.capturing_hotkey == Some(HotkeySlot::Cycle) {
+                                        self.t("settings.hotkeyCapturing")
+                                    } else {
+                                        settings.hotkey_cycle_combo.clone()
+                                    })
+                                    .small()
+                                    .compact()
+                                    .secondary()
+                                    .on_click(cx.listener(|this, _event, _window, cx| {
+                                        this.capturing_hotkey = Some(HotkeySlot::Cycle);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                gpui_component::switch::Switch::new("toggle-hotkey-cycle")
+                                    .checked(settings.hotkey_cycle_enabled)
+                                    .on_click(cx.listener(move |this, checked, _w, cx| {
+                                        this.apply(
+                                            SettingsPatch {
+                                                hotkey_cycle_enabled: Some(*checked),
+                                                ..Default::default()
+                                            },
+                                            cx,
+                                        )
+                                    })),
+                            ),
+                    ),
+            )
             .child(div().text_base().child(self.t("settings.surfaces")))
             .child(
                 div()

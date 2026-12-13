@@ -97,6 +97,12 @@ enum Section {
 
 type FontSelectState = SelectState<SearchableVec<appearance::FontItem>>;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum HotkeySlot {
+    Panel,
+    Cycle,
+}
+
 pub struct SettingsView {
     shell: Arc<crate::shell::Shell>,
     state: Arc<AppState>,
@@ -126,6 +132,8 @@ pub struct SettingsView {
     login_status: Option<String>,
     kimi_code: Option<String>,
     autostart_on: bool,
+    focus_handle: gpui::FocusHandle,
+    capturing_hotkey: Option<HotkeySlot>,
 }
 pub mod appearance;
 pub mod general;
@@ -327,6 +335,8 @@ impl SettingsView {
             login_status: None,
             kimi_code: None,
             autostart_on: crate::autostart::is_enabled(),
+            focus_handle: cx.focus_handle(),
+            capturing_hotkey: None,
         }
     }
 
@@ -768,7 +778,53 @@ impl Render for SettingsView {
             ms = render_started.elapsed().as_millis() as u64,
             "render done"
         );
+        // Hotkey capture (ROADMAP §3): while a slot is armed, the next
+        // keydown with at least one modifier becomes its combo; Esc cancels.
         element
+            .track_focus(&self.focus_handle)
+            .on_key_down(
+                cx.listener(|this, event: &gpui::KeyDownEvent, _window, cx| {
+                    let Some(slot) = this.capturing_hotkey else {
+                        return;
+                    };
+                    let ks = &event.keystroke;
+                    if ks.key == "escape" || ks.key == "esc" {
+                        this.capturing_hotkey = None;
+                        cx.notify();
+                        return;
+                    }
+                    let mut parts: Vec<&str> = Vec::new();
+                    if ks.modifiers.control {
+                        parts.push("ctrl");
+                    }
+                    if ks.modifiers.alt {
+                        parts.push("alt");
+                    }
+                    if ks.modifiers.shift {
+                        parts.push("shift");
+                    }
+                    if parts.is_empty() {
+                        return;
+                    }
+                    let raw = format!("{}+{}", parts.join("+"), ks.key.to_lowercase());
+                    if let Some(canon) = service::canonical_hotkey_combo(&raw) {
+                        this.capturing_hotkey = None;
+                        let patch = match slot {
+                            HotkeySlot::Panel => SettingsPatch {
+                                hotkey_panel_enabled: Some(true),
+                                hotkey_panel_combo: Some(canon),
+                                ..Default::default()
+                            },
+                            HotkeySlot::Cycle => SettingsPatch {
+                                hotkey_cycle_enabled: Some(true),
+                                hotkey_cycle_combo: Some(canon),
+                                ..Default::default()
+                            },
+                        };
+                        this.apply(patch, cx);
+                    }
+                }),
+            )
     }
 }
 
@@ -778,6 +834,8 @@ pub(crate) fn settings_entity(
     shell: &Arc<crate::shell::Shell>,
 ) -> gpui::Entity<SettingsView> {
     let view = cx.new(|cx| SettingsView::new(shell.clone(), window, cx));
+    let focus_handle = view.read(cx).focus_handle.clone();
+    window.focus(&focus_handle, cx);
     let task_state = shell.service.clone();
     let anim_state = shell.service.clone();
     let last_snapshots = shell
