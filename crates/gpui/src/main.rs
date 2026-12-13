@@ -124,14 +124,19 @@ fn run_status_cli() -> i32 {
     }
 }
 
+/// PRIMARYLANGID (low 10 bits of a LANGID) for Spanish is 0x0a
+/// (e.g. es-ES 0x040a, es-MX 0x080a); 0x04 would be Chinese.
+fn is_spanish_primary(langid: u16) -> bool {
+    langid & 0x3ff == 0x0a
+}
+
 /// OS UI language for first-launch seeding: Spanish locales → "es", else "en".
 fn detected_system_language() -> &'static str {
     #[cfg(windows)]
     {
         use windows::Win32::Globalization::GetUserDefaultUILanguage;
         let lang = unsafe { GetUserDefaultUILanguage() };
-        // PRIMARYLANGID (low 10 bits) 0x04 = Spanish.
-        if lang & 0x3ff == 0x04 {
+        if is_spanish_primary(lang) {
             return "es";
         }
         return "en";
@@ -253,4 +258,19 @@ Usage:
             }
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_spanish_primary;
+
+    #[test]
+    fn is_spanish_primary_cases() {
+        // Verifier probe (§9 first-launch language): es-ES/es-MX are
+        // 0x040a/0x080a; 0x0804 is Chinese, 0x0409 is English.
+        assert!(is_spanish_primary(0x040a));
+        assert!(is_spanish_primary(0x080a));
+        assert!(!is_spanish_primary(0x0804));
+        assert!(!is_spanish_primary(0x0409));
+    }
 }

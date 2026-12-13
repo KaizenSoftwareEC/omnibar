@@ -666,8 +666,12 @@ impl SettingsView {
                             .on_click(cx.listener(|this, _event, _window, cx| {
                                 match read_preferences_import(&this.state) {
                                     Ok(imported) => {
-                                        if import_settings(&this.state, imported.clone()).is_ok() {
-                                            this.apply(patch_from_imported(&imported), cx);
+                                        // Patch from the normalized saved value so
+                                        // apply() cannot reject what import accepted.
+                                        if let Ok(saved) =
+                                            import_settings(&this.state, imported.clone())
+                                        {
+                                            this.apply(patch_from_imported(&saved), cx);
                                         } else {
                                             this.message = Some(this.t("settings.configFailed"));
                                             cx.notify();
@@ -751,24 +755,36 @@ impl SettingsView {
     }
 }
 
-/// Redact a single log line at the first token/secret-looking key.
+/// Redact a single log line at the earliest token/secret-looking key: keep
+/// everything up to that key's separator, drop the rest of the line. The
+/// earliest marker wins regardless of list order, so a later-listed secret
+/// earlier in the line cannot leak past an earlier-listed one.
 fn redact_log_line(line: &str) -> String {
     let lower = line.to_lowercase();
+    let mut earliest: Option<(usize, usize)> = None; // (marker pos, separator index)
     for marker in [
-        "access_token",
-        "refresh_token",
+        "token",
         "authorization",
         "password",
+        "passwd",
         "secret",
+        "api_key",
+        "apikey",
+        "credential",
     ] {
         if let Some(pos) = lower.find(marker) {
-            let rest = &line[pos..];
-            if let Some(sep) = rest.find([':', '=']) {
-                return format!("{} ***", &line[..pos + sep + 1]);
+            if let Some(sep) = line[pos..].find([':', '=']) {
+                let at = pos + sep;
+                if earliest.is_none_or(|(p, _)| at < p) {
+                    earliest = Some((at, at));
+                }
             }
         }
     }
-    line.to_string()
+    match earliest {
+        Some((at, _)) => format!("{} ***", &line[..at + 1]),
+        None => line.to_string(),
+    }
 }
 
 /// Write the diagnostics bundle (system summary + redacted log tail) into
@@ -879,5 +895,24 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         widget_on_startup: Some(s.widget_on_startup),
         panel_on_startup: Some(s.panel_on_startup),
         widget_position: Some(s.widget_position),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_log_line;
+
+    #[test]
+    fn redact_log_line_redacts_values() {
+        // Verifier probes (§9 diagnostics): no secret value survives,
+        // regardless of which marker appears first in the line.
+        assert!(!redact_log_line("x token=abc123 y").contains("abc123"));
+        let out = redact_log_line("password=abc access_token=xyz");
+        assert!(!out.contains("abc") && !out.contains("xyz"), "got {out:?}");
+        assert!(!redact_log_line("Authorization: Bearer abc").contains("abc"));
+        assert!(!redact_log_line("API_KEY=zzz").contains("zzz"));
+        // Marker-free lines pass through byte-identical.
+        let plain = "2026-01-01 INFO provider snapshot ready";
+        assert_eq!(redact_log_line(plain), plain);
     }
 }

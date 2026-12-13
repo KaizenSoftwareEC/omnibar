@@ -94,8 +94,11 @@ fn hotkey_thread(state: Arc<AppState>, tx: mpsc::Sender<HotkeyAction>) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
     use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY};
 
-    // Currently registered (mods, vk) per slot: [panel, cycle].
+    // Currently registered (mods, vk) per slot: [panel, cycle]. Failed
+    // attempts are remembered so a taken combo warns once per desired
+    // change instead of retrying (and logging) every poll cycle.
     let mut registered: [Option<(u32, u32)>; 2] = [None, None];
+    let mut failed: [Option<(u32, u32)>; 2] = [None, None];
     loop {
         std::thread::sleep(Duration::from_millis(250));
         // Drain pending WM_HOTKEY messages for this thread queue.
@@ -131,13 +134,14 @@ fn hotkey_thread(state: Arc<AppState>, tx: mpsc::Sender<HotkeyAction>) {
             } else {
                 None
             };
-            if want == registered[slot] {
+            if want == registered[slot] || want == failed[slot] {
                 continue;
             }
             if registered[slot].is_some() {
                 let _ = unsafe { UnregisterHotKey(None, *id) };
                 registered[slot] = None;
             }
+            failed[slot] = None;
             if let Some((mods, vk)) = want {
                 match unsafe {
                     RegisterHotKey(
@@ -149,6 +153,7 @@ fn hotkey_thread(state: Arc<AppState>, tx: mpsc::Sender<HotkeyAction>) {
                 } {
                     Ok(()) => registered[slot] = Some((mods, vk)),
                     Err(e) => {
+                        failed[slot] = Some((mods, vk));
                         tracing::warn!(combo = %combo, error = %e, "global hotkey registration failed")
                     }
                 }

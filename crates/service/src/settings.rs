@@ -56,12 +56,19 @@ pub fn canonical_hotkey_combo(raw: &str) -> Option<String> {
                 }
                 let single =
                     p.len() == 1 && p.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
-                let fkey = p.starts_with('f')
-                    && p[1..].parse::<u32>().is_ok_and(|n| (1..=12).contains(&n));
-                if !single && !fkey {
+                let fnum = if p.len() > 1 && p.starts_with('f') {
+                    p[1..].parse::<u32>().ok().filter(|n| (1..=12).contains(n))
+                } else {
+                    None
+                };
+                if single {
+                    key = Some(p);
+                } else if let Some(n) = fnum {
+                    // Normalize f01 -> f1 so stored combos stay canonical.
+                    key = Some(format!("f{n}"));
+                } else {
                     return None;
                 }
-                key = Some(p);
             }
         }
     }
@@ -951,6 +958,16 @@ mod tests {
             canonical_hotkey_combo(" ctrl + 5 "),
             Some("ctrl+5".to_string())
         );
+        assert_eq!(
+            canonical_hotkey_combo("ctrl+f01"),
+            Some("ctrl+f1".to_string())
+        );
+        assert_eq!(
+            canonical_hotkey_combo("shift+alt+ctrl+z"),
+            Some("ctrl+alt+shift+z".to_string())
+        );
+        assert_eq!(canonical_hotkey_combo("ctrl+f0"), None);
+        assert_eq!(canonical_hotkey_combo("Ctrl+CTRL+k"), None);
         // No modifier, unknown modifier, duplicated modifier, unknown key,
         // empty parts, and multi-char non-fn keys are all invalid.
         for bad in [
