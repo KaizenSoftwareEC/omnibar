@@ -66,10 +66,10 @@
 
 ## 5. Refresco (polling)
 
-- [ ] ➕ **Modo adaptativo**: 1 min si hubo actividad reciente / camino el intervalo si está idle (default en ambos) `[Ambos]` (M)
-- [ ] ➕ Frecuencias discretas Manual/1/2/5/15/30 min + "refrescar al abrir el panel" `[CodexBar]` (S)
-- [ ] ➕ **Low-power mode**: tope de auto-refresco a 30 min `[CodexBar]` (S)
-- [ ] 🟡 Hoy: intervalo fijo configurable (1–1440 min, default 5) — el adaptativo se monta encima (S)
+- [x] ✅ **Modo adaptativo**: 1 min si hubo actividad reciente (aperturas/tray actions en los últimos 10 min) / intervalo configurado si está idle `[Ambos]` (M) — toggle en Ajustes, apagado por defecto
+- [x] ✅ Frecuencias discretas Manual/1/2/5/15/30 min + "refrescar al abrir el panel" `[CodexBar]` (S) — Manual = sin auto-refresco periódico; el refresco al abrir es un toggle (on por defecto). Valores legacy fuera de la escala se ajustan al discreto más cercano (1440 → 30)
+- [x] ✅ **Low-power mode**: tope de auto-refresco a 30 min `[CodexBar]` (S) — toggle, apagado por defecto; Manual sigue siendo Manual
+- [x] ✅ El intervalo libre 1–1440 quedó reemplazado por la escala discreta de arriba; el scheduler es por vencimiento (poll de 15 s), así los cambios de cadencia aplican en vivo
 
 ## 6. Panel, widget y distribución de UI
 
@@ -136,7 +136,7 @@
 |---|---|
 | 0 | Pushear repo, validar CI + primer release (§10) |
 | 1 | **Alertas completas** (§1) — elegida como primera |
-| 2 | Refresco adaptativo + minimal + resets countdown/reloj (§5, §6) |
+| 2 | Refresco adaptativo + minimal + resets countdown/reloj (§5 ✅, §6 pendiente) |
 | 3 | Hotkey global + CLI `--status` + diagnósticos (§3, §9) |
 | 4 | Auto-update + distribución (winget/Scoop/portable) + firma (§2) |
 | 5 | Multi-cuenta + proveedores nuevos si se aprueban (§4) |

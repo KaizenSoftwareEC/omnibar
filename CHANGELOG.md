@@ -22,6 +22,11 @@ Development history before this changelog existed lives in
   system font families.
 - English/Spanish UI (shared locale dictionaries), per-surface startup toggles (widget/panel),
   low-quota alert threshold, refresh interval setting.
+- Refresh cadence controls (ROADMAP §5): discrete Manual/1/2/5/15/30 min
+  intervals (legacy free-form values snap to the nearest choice), low-power
+  cap of 30 min, adaptive 1-min polling while recently active, and optional
+  refresh when the panel opens. The scheduler is due-based, so cadence
+  changes apply live.
 - Complete low-quota alerts (ROADMAP §1): red tray icon while a provider is
   below threshold, Windows toast + optional sound + on-screen overlay,
   per-window (5h/weekly) and per-provider (Global/Custom/Off) thresholds,
