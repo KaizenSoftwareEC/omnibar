@@ -25,7 +25,7 @@ Anthropic, OpenAI, Moonshot AI and Google respectively.
 
 Monochrome UI icons in `crates/gpui/assets/icons/` are Material Icons
 (packaged by MUI as `@mui/icons-material`, `@mui/icons-material@7.3.0`:
-Close, Minimize, CropSquare, AccountCircle, Palette, Settings, Check), path
+Close, Minimize, CropSquare, AccountCircle, Palette, Settings, Check, Widgets), path
 data extracted and vendored as SVG. Material Icons are licensed under
 the Apache License 2.0 (Google LLC); MUI packages are MIT. GPUI paints
 them through its tintable `svg()` element in the active theme's color.

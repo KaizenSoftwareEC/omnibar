@@ -113,7 +113,7 @@ impl Category {
         match self {
             Category::Providers => crate::panel::MaterialIcon::Accounts,
             Category::Appearance => crate::panel::MaterialIcon::Palette,
-            Category::Widget => crate::panel::MaterialIcon::Maximize,
+            Category::Widget => crate::panel::MaterialIcon::Widgets,
             Category::General => crate::panel::MaterialIcon::Settings,
         }
     }

@@ -64,6 +64,7 @@ pub(crate) enum MaterialIcon {
     Palette,
     Settings,
     Check,
+    Widgets,
 }
 
 pub(crate) fn material_icon(icon: MaterialIcon, size: f32, color: u32) -> gpui::Svg {
@@ -79,6 +80,7 @@ pub(crate) fn material_icon(icon: MaterialIcon, size: f32, color: u32) -> gpui::
         MaterialIcon::Palette => include_bytes!("../assets/icons/palette.svg"),
         MaterialIcon::Settings => include_bytes!("../assets/icons/settings.svg"),
         MaterialIcon::Check => include_bytes!("../assets/icons/check.svg"),
+        MaterialIcon::Widgets => include_bytes!("../assets/icons/widgets.svg"),
     };
     gpui::svg()
         .data(bytes)
