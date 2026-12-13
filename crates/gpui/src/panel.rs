@@ -91,6 +91,9 @@ pub(crate) struct PanelView {
     detail: Option<(ProviderId, String)>,
     message: Option<String>,
     content_scroll: gpui::ScrollHandle,
+    /// Page last rendered, to reset scroll whenever the visible page
+    /// changes (dots, swipe, keys, card click, back).
+    page_seen: Option<Option<(ProviderId, String)>>,
     focus_handle: gpui::FocusHandle,
     pager_drag: Option<PagerDrag>,
     page_anim: Option<PageAnim>,
@@ -1450,6 +1453,11 @@ impl Render for PanelView {
             self.detail = target;
             self.page_anim = None;
         }
+        if self.page_seen != Some(self.detail.clone()) {
+            self.page_seen = Some(self.detail.clone());
+            self.content_scroll
+                .set_offset(gpui::point(px(0.0), px(0.0)));
+        }
         let detail_snap = self.detail.as_ref().and_then(|(pid, aid)| {
             panel
                 .iter()
@@ -1715,6 +1723,7 @@ pub(crate) fn panel_entity(
         detail: None,
         message: None,
         content_scroll: gpui::ScrollHandle::new(),
+        page_seen: None,
         focus_handle: cx.focus_handle(),
         pager_drag: None,
         page_anim: None,

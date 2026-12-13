@@ -227,6 +227,8 @@ pub struct SettingsView {
     widget_icons_slider: Entity<SliderState>,
     widget_bars_slider: Entity<SliderState>,
     content_scroll: gpui::ScrollHandle,
+    /// Sub-page last rendered, to reset scroll on navigation.
+    page_seen: Option<Page>,
     adding: bool,
     selected: Option<ProviderId>,
     secret: Entity<InputState>,
@@ -517,6 +519,7 @@ impl SettingsView {
             widget_icons_slider,
             widget_bars_slider,
             content_scroll: gpui::ScrollHandle::new(),
+            page_seen: None,
             adding: false,
             selected: None,
             secret,
@@ -1018,6 +1021,11 @@ impl Render for SettingsView {
         let theme_info = crate::themes::theme(&s.theme);
         let t = theme_info.tokens;
         let title_key = self.page.label_key();
+        if self.page_seen != Some(self.page) {
+            self.page_seen = Some(self.page);
+            self.content_scroll
+                .set_offset(gpui::point(px(0.0), px(0.0)));
+        }
         let mut content = div()
             .id(SharedString::from("settings-content"))
             .overflow_y_scroll()
