@@ -365,6 +365,7 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
             let st = (*state).clone();
             let mut interval_secs = resp.interval.filter(|v| *v > 0).unwrap_or(5);
             tokio::spawn(async move {
+                tracing::info!(auth_base = %auth_base, "kimi device poll started");
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(15 * 60);
                 loop {
                     if tokio::time::Instant::now() >= deadline {
@@ -388,16 +389,31 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
                         Ok((status, body)) if (200..300).contains(&status) => {
                             match parse_token_response(&body) {
                                 Ok(tokens) => {
-                                    let _ = store_tokens(&st, ProviderId::Kimi, &tokens);
+                                    let has_refresh = tokens.refresh_token.is_some();
+                                    if let Err(e) = store_tokens(&st, ProviderId::Kimi, &tokens) {
+                                        tracing::error!(error = %e, "kimi token store failed");
+                                    } else {
+                                        tracing::info!(has_refresh, "kimi device login complete");
+                                    }
                                     set_pending_status(&st, ProviderId::Kimi, "complete");
                                     let _ = compute_snapshots(&st).await;
                                 }
-                                Err(_) => set_pending_status(&st, ProviderId::Kimi, "failed:api"),
+                                Err(e) => {
+                                    tracing::warn!(error = %e, "kimi token response parse failed");
+                                    set_pending_status(&st, ProviderId::Kimi, "failed:api")
+                                }
                             }
                             break;
                         }
-                        Ok((_, body)) => {
+                        Ok((http_status, body)) => {
                             let error = body.get("error").and_then(|v| v.as_str()).unwrap_or("");
+                            if error != "authorization_pending" && error != "slow_down" {
+                                tracing::warn!(
+                                    status = http_status,
+                                    error,
+                                    "kimi device poll rejected"
+                                );
+                            }
                             match error {
                                 "authorization_pending" => {}
                                 "slow_down" => interval_secs += 5,
@@ -415,7 +431,8 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
                                 }
                             }
                         }
-                        Err(_) => {
+                        Err(e) => {
+                            tracing::warn!(error = %e, "kimi device poll network error");
                             set_pending_status(&st, ProviderId::Kimi, "failed:network");
                             break;
                         }
