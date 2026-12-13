@@ -693,6 +693,12 @@ pub(crate) fn toggle_settings_window(cx: &mut App, shell: &Arc<Shell>) {
     open_settings_window(cx, shell);
 }
 
+/// Initial Settings window size (logical px): compact on spawn, still
+/// resizable and scrollable. Reduced from 1280x860 at user request.
+fn settings_initial_size() -> (f32, f32) {
+    (960.0, 640.0)
+}
+
 pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
     open_settings_window_inner(cx, shell, false);
 }
@@ -733,7 +739,8 @@ fn open_settings_window_inner(cx: &mut App, shell: &Arc<Shell>, open_add_account
     if let Ok(mut opening) = shell.settings_opening.lock() {
         *opening = true;
     }
-    let bounds = Bounds::centered(None, size(px(1280.0), px(860.0)), cx);
+    let (settings_w, settings_h) = settings_initial_size();
+    let bounds = Bounds::centered(None, size(px(settings_w), px(settings_h)), cx);
     let shell_c = shell.clone();
     cx.spawn(async move |cx| {
         let builder_shell = shell_c.clone();
@@ -1110,8 +1117,18 @@ pub(crate) fn refresh_now(cx: &mut App, shell: &Arc<Shell>) {
 
 #[cfg(test)]
 mod tests {
-    use super::activity_recent_at;
+    use super::{activity_recent_at, settings_initial_size};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn settings_initial_size_is_compact() {
+        // Reduced from the old 1280x860 spawn size at user request,
+        // while still fitting sidebar (208) + content comfortably.
+        let (w, h) = settings_initial_size();
+        assert_eq!((w, h), (960.0, 640.0));
+        assert!(w > 208.0 + 150.0 + 64.0);
+        assert!(h >= 480.0);
+    }
 
     #[test]
     fn activity_window_boundaries() {
