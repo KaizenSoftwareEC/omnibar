@@ -854,6 +854,61 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Move one account up/down within its provider group. Display
+    /// order is registry order (stable provider sort), so this rewrites
+    /// the provider's registry entries in the new order — materializing
+    /// the implicit "default" account explicitly when it moves — and
+    /// the panel/widget follow on the next refresh.
+    fn move_account(
+        &mut self,
+        provider: ProviderId,
+        account_id: &str,
+        dir: i32,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = current_settings(&self.state);
+        let has_default = self
+            .state
+            .store
+            .get(provider, "default")
+            .ok()
+            .flatten()
+            .is_some_and(|v| !v.trim().is_empty());
+        let resolved = settings.resolved_accounts(provider, has_default);
+        let order: Vec<String> = resolved.iter().map(|(id, _)| id.clone()).collect();
+        let Some(new_order) = moved_account_order(&order, account_id, dir) else {
+            return;
+        };
+        let vault = provider.vault_id().to_string();
+        let labels: std::collections::HashMap<String, Option<String>> =
+            resolved.into_iter().collect();
+        let mut accounts = settings.provider_accounts.clone();
+        let first_idx = accounts
+            .iter()
+            .position(|a| a.provider == vault)
+            .unwrap_or(accounts.len());
+        accounts.retain(|a| a.provider != vault);
+        let insert_at = first_idx.min(accounts.len());
+        for (i, id) in new_order.iter().enumerate() {
+            accounts.insert(
+                insert_at + i,
+                AccountMeta {
+                    provider: vault.clone(),
+                    id: id.clone(),
+                    label: labels.get(id).cloned().unwrap_or(None),
+                },
+            );
+        }
+        self.apply(
+            SettingsPatch {
+                provider_accounts: Some(accounts),
+                ..Default::default()
+            },
+            cx,
+        );
+        self.refresh(cx);
+    }
+
     fn remove_provider(&mut self, provider: ProviderId, account_id: &str, cx: &mut Context<Self>) {
         // Verify the main vault entry is gone before dropping registry
         // state: a failed delete would otherwise resurrect the implicit
@@ -1254,6 +1309,25 @@ impl Render for SettingsView {
                 }),
             )
     }
+}
+
+/// Account order after moving `account_id` by `dir` (+1 down, -1 up)
+/// within its provider group. None when the move changes nothing
+/// (unknown id, at either edge, dir 0).
+pub(crate) fn moved_account_order(
+    order: &[String],
+    account_id: &str,
+    dir: i32,
+) -> Option<Vec<String>> {
+    let idx = order.iter().position(|id| id == account_id)?;
+    let target = (idx as i32 + dir).clamp(0, order.len() as i32 - 1) as usize;
+    if target == idx {
+        return None;
+    }
+    let mut out = order.to_vec();
+    let item = out.remove(idx);
+    out.insert(target, item);
+    Some(out)
 }
 
 /// Generate a fresh vault account id (never "default"), collision-checked

@@ -302,6 +302,60 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .child({
+                                let mut btn = div()
+                                    .id(SharedString::from(format!(
+                                        "move-up-{}-{account_id}",
+                                        provider.vault_id()
+                                    )))
+                                    .px_1()
+                                    .py_1()
+                                    .rounded_md()
+                                    .child(crate::panel::material_icon(
+                                        crate::panel::MaterialIcon::ArrowUp,
+                                        12.0,
+                                        if acct_index > 0 { t.text } else { t.text_dim },
+                                    ));
+                                if acct_index > 0 {
+                                    let account_up = account_id.clone();
+                                    btn = btn
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(t.bar_track)))
+                                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                                            this.move_account(provider, &account_up, -1, cx)
+                                        }));
+                                }
+                                btn
+                            })
+                            .child({
+                                let mut btn = div()
+                                    .id(SharedString::from(format!(
+                                        "move-down-{}-{account_id}",
+                                        provider.vault_id()
+                                    )))
+                                    .px_1()
+                                    .py_1()
+                                    .rounded_md()
+                                    .child(crate::panel::material_icon(
+                                        crate::panel::MaterialIcon::ArrowDown,
+                                        12.0,
+                                        if acct_index + 1 < account_count {
+                                            t.text
+                                        } else {
+                                            t.text_dim
+                                        },
+                                    ));
+                                if acct_index + 1 < account_count {
+                                    let account_down = account_id.clone();
+                                    btn = btn
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(t.bar_track)))
+                                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                                            this.move_account(provider, &account_down, 1, cx)
+                                        }));
+                                }
+                                btn
+                            })
                             .child(
                                 Button::new(SharedString::from(format!(
                                     "rename-{}-{account_id}",

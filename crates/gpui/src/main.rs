@@ -285,6 +285,28 @@ mod tests {
     use super::is_spanish_primary;
 
     #[test]
+    fn moved_account_order_swaps_within_bounds() {
+        use crate::settings::moved_account_order;
+        let order = vec![
+            "acc-1".to_string(),
+            "default".to_string(),
+            "acc-2".to_string(),
+        ];
+        assert_eq!(moved_account_order(&order, "acc-1", -1), None);
+        assert_eq!(moved_account_order(&order, "acc-2", 1), None);
+        assert_eq!(moved_account_order(&order, "missing", 1), None);
+        assert_eq!(
+            moved_account_order(&order, "default", -1).unwrap(),
+            vec!["default", "acc-1", "acc-2"]
+        );
+        assert_eq!(
+            moved_account_order(&order, "default", 1).unwrap(),
+            vec!["acc-1", "acc-2", "default"]
+        );
+        assert_eq!(moved_account_order(&order, "default", 0), None);
+    }
+
+    #[test]
     fn is_spanish_primary_cases() {
         // Verifier probe (§9 first-launch language): es-ES/es-MX are
         // 0x040a/0x080a; 0x0804 is Chinese, 0x0409 is English.

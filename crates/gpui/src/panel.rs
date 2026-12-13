@@ -1,11 +1,11 @@
 //! Panel surface: provider cards with quota bars, the per-provider
-//! detail pages (24h trend, 7-day bars, CSV export) and the painted
+//! detail pages (24h trend, 7-day bars) and the painted
 //! aurora background layer.
 
 use super::i18n::Locales;
 use super::shell::{open_settings_add_account, toggle_settings_window, Shell};
 use super::themes;
-use crate::{config_dir, tokio_runtime};
+use crate::tokio_runtime;
 use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus};
 use gpui::{
     div, px, rgb, App, AppContext, Context, Div, InteractiveElement, IntoElement, MouseButton,
@@ -54,6 +54,8 @@ pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
 #[derive(Clone, Copy)]
 pub(crate) enum MaterialIcon {
     ArrowBack,
+    ArrowUp,
+    ArrowDown,
     Close,
     Minimize,
     Maximize,
@@ -66,6 +68,8 @@ pub(crate) enum MaterialIcon {
 pub(crate) fn material_icon(icon: MaterialIcon, size: f32, color: u32) -> gpui::Svg {
     let bytes: &[u8] = match icon {
         MaterialIcon::ArrowBack => include_bytes!("../assets/icons/arrow_back.svg"),
+        MaterialIcon::ArrowUp => include_bytes!("../assets/icons/arrow_upward.svg"),
+        MaterialIcon::ArrowDown => include_bytes!("../assets/icons/arrow_downward.svg"),
         MaterialIcon::Close => include_bytes!("../assets/icons/close.svg"),
         MaterialIcon::Minimize => include_bytes!("../assets/icons/minimize.svg"),
         MaterialIcon::Maximize => include_bytes!("../assets/icons/maximize.svg"),
@@ -1064,9 +1068,27 @@ impl PanelView {
                         )
                         .child(
                             div()
-                                .text_xs()
-                                .text_color(rgb(t.text_dim))
-                                .child(crate::charts::weekday_label(d.day_start_unix, &self.lang)),
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .child(
+                                    div().text_xs().text_color(rgb(t.text_dim)).child(
+                                        weekday_parts(&crate::charts::weekday_label(
+                                            d.day_start_unix,
+                                            &self.lang,
+                                        ))
+                                        .0,
+                                    ),
+                                )
+                                .child(
+                                    div().text_xs().text_color(rgb(t.text_dim)).child(
+                                        weekday_parts(&crate::charts::weekday_label(
+                                            d.day_start_unix,
+                                            &self.lang,
+                                        ))
+                                        .1,
+                                    ),
+                                ),
                         ),
                 );
             }
@@ -1121,73 +1143,6 @@ impl PanelView {
             }
         }
 
-        // CSV export of this provider's samples (core writer).
-        let account_c = snap.account_id.clone();
-        if !settings.minimal_mode {
-            pane = pane.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .id(SharedString::from("detail-export"))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(rgb(t.surface))
-                            .border_1()
-                            .border_color(rgb(t.surface_edge))
-                            .hover(move |s| s.bg(rgb(t.surface_edge)))
-                            .on_click(cx.listener(move |this, _e, _w, cx| {
-                                let mut filtered: Vec<core::history::UsageSample> = this
-                                    .shell
-                                    .service
-                                    .history
-                                    .lock()
-                                    .map(|h| {
-                                        h.iter()
-                                            .filter(|s| {
-                                                s.provider == provider && s.account_id == account_c
-                                            })
-                                            .cloned()
-                                            .collect()
-                                    })
-                                    .unwrap_or_default();
-                                filtered.sort_by_key(|s| s.sampled_at_unix);
-                                let csv = core::history::samples_to_csv(&filtered);
-                                let path = config_dir().unwrap_or_default().join(
-                                    if account_c == "default" {
-                                        format!("history-{}.csv", provider.vault_id())
-                                    } else {
-                                        format!("history-{}-{account_c}.csv", provider.vault_id())
-                                    },
-                                );
-                                match std::fs::write(&path, csv) {
-                                    Ok(()) => this.message = Some(path.display().to_string()),
-                                    Err(_) => {
-                                        this.message = Some(
-                                            this.locales.t(&this.lang, "settings.configFailed"),
-                                        )
-                                    }
-                                }
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .child(self.locales.t(&self.lang, "stats.export")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.text_dim))
-                            .child(self.message.clone().unwrap_or_default()),
-                    ),
-            );
-        }
         pane
     }
 }
@@ -1369,6 +1324,15 @@ fn anim_offset(from: f32, to: f32, elapsed_ms: f32, duration_ms: f32) -> f32 {
 /// the generic short kind, prefixed with the model group only when
 /// the snapshot carries several groups (Antigravity), so "7 días"
 /// stays bare for single-group providers.
+/// Split a "lun 7" weekday label into (weekday, day-of-month) for
+/// stacked centered rendering in the daily chart.
+fn weekday_parts(label: &str) -> (String, String) {
+    match label.rsplit_once(' ') {
+        Some((day, num)) => (day.to_string(), num.to_string()),
+        None => (label.to_string(), String::new()),
+    }
+}
+
 fn pace_window_label(short: &str, group: &str, multi_group: bool) -> String {
     if multi_group && !group.is_empty() {
         format!("{group} {short}")
@@ -1937,6 +1901,23 @@ mod pace_display_tests {
         assert_eq!(anim_duration_ms(0.0, -22.0), 90.0);
         assert!(anim_duration_ms(-30.0, -320.0) > 90.0);
         assert_eq!(anim_duration_ms(0.0, -3200.0), 260.0);
+    }
+
+    #[test]
+    fn weekday_parts_split() {
+        assert_eq!(
+            super::weekday_parts("lun 7"),
+            ("lun".to_string(), "7".to_string())
+        );
+        assert_eq!(
+            super::weekday_parts("dom 13"),
+            ("dom".to_string(), "13".to_string())
+        );
+        assert_eq!(
+            super::weekday_parts("Mon 9"),
+            ("Mon".to_string(), "9".to_string())
+        );
+        assert_eq!(super::weekday_parts("x"), ("x".to_string(), String::new()));
     }
 
     #[test]
