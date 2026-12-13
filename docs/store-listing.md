@@ -68,4 +68,4 @@ cuota ia, antigravity, uso de claude, codex, kimi, monitor de uso, barra flotant
 
 ## Logo
 
-`docs/store/logo-300.png` (300×300, generated from `crates/gpui/assets/icon.png`).
+`docs/store/logo-1080.png` (1080×1080, upscaled from `crates/gpui/assets/icon.png` — Partner Center's 1:1 logo requires exactly 1080×1080 or 2160×2160, so the older 300×300 `logo-300.png` is below spec).
