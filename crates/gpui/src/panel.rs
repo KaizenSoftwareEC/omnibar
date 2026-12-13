@@ -695,7 +695,10 @@ pub(crate) fn pace_line(
     if let Some(p) = report.pace_percent {
         line.push_str(&format!(" ({p:+.0}%)"));
     }
-    if report.lasts_until_reset == Some(true) {
+    // Exhausted already says it all; a "runs out in 0m" suffix is noise.
+    if report.state == core::pace::PaceState::Exhausted {
+        // no suffix
+    } else if report.lasts_until_reset == Some(true) {
         line.push_str(&format!(" · {}", locales.t(lang, "panel.paceLasts")));
     } else if let Some(proj) = report.projected_exhaustion_unix {
         line.push_str(&format!(
@@ -1187,5 +1190,33 @@ mod pace_display_tests {
         // Spanish state text comes from the es dictionary.
         let line = pace_line(&base, "5 h", &locales, "es", 1_700_000_000);
         assert!(line.contains("en déficit"), "{line}");
+    }
+
+    #[test]
+    fn pace_line_exhausted_has_no_runs_out_suffix() {
+        let locales = Locales::load();
+        let exhausted = PaceReport {
+            state: PaceState::Exhausted,
+            pace_percent: Some(-40.0),
+            projected_exhaustion_unix: Some(1_700_000_000),
+            lasts_until_reset: Some(false),
+            ..PaceReport {
+                provider: ProviderId::Kimi,
+                window_id: "usage".into(),
+                remaining_percent: 0.0,
+                pace_percent: None,
+                state: PaceState::Exhausted,
+                burn_rate_per_hour: None,
+                projected_exhaustion_unix: None,
+                lasts_until_reset: None,
+                daily_target_percent: None,
+                resets_at_unix: None,
+            }
+        };
+        let line = pace_line(&exhausted, "5 horas", &locales, "es", 1_700_000_000);
+        assert!(line.contains("agotado"), "{line}");
+        assert!(!line.contains("se agota en"), "{line}");
+        let line = pace_line(&exhausted, "5 hours", &locales, "en", 1_700_000_000);
+        assert!(!line.contains("runs out"), "{line}");
     }
 }
