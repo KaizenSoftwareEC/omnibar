@@ -69,7 +69,25 @@ impl SettingsView {
                     cx,
                 )
             }))
-            .child(div().text_sm().text_color(rgb(t.text)).child(label))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(div().text_sm().text_color(rgb(t.text)).child(label))
+                    // Selected theme: check in the top-right corner.
+                    .child(if active {
+                        crate::panel::material_icon(
+                            crate::panel::MaterialIcon::Check,
+                            14.0,
+                            t.accent,
+                        )
+                        .into_any_element()
+                    } else {
+                        div().w(px(14.0)).h(px(14.0)).into_any_element()
+                    }),
+            )
             .child(
                 div()
                     .h(px(6.0))
@@ -199,9 +217,27 @@ impl SettingsView {
                         }))
                         .child(
                             div()
-                                .text_sm()
-                                .text_color(rgb(text))
-                                .child(label.to_string()),
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .w_full()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(text))
+                                        .child(label.to_string()),
+                                )
+                                // Selected theme: check in the top-right corner.
+                                .child(if active {
+                                    crate::panel::material_icon(
+                                        crate::panel::MaterialIcon::Check,
+                                        14.0,
+                                        accent,
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    div().w(px(14.0)).h(px(14.0)).into_any_element()
+                                }),
                         )
                         .child(div().h(px(6.0)).w(px(80.0)).rounded_full().bg(rgb(accent))),
                 );
