@@ -317,59 +317,13 @@ pub(crate) fn parse_split_credential(
     })
 }
 
-/// Antigravity OAuth client with env overrides (ANTIGRAVITY_OAUTH_CLIENT_ID/SECRET).
-pub(crate) fn antigravity_client_credentials() -> (String, String) {
-    let id = std::env::var("ANTIGRAVITY_OAUTH_CLIENT_ID")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| ANTIGRAVITY_CLIENT_ID.to_string());
-    let secret = std::env::var("ANTIGRAVITY_OAUTH_CLIENT_SECRET")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| ANTIGRAVITY_CLIENT_SECRET.to_string());
-    (id, secret)
-}
+mod antigravity;
+mod kimi;
 
-pub(crate) fn antigravity_refresh_payload_env(refresh_token: &str) -> Value {
-    let (id, secret) = antigravity_client_credentials();
-    serde_json::json!({
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token,
-        "client_id": id,
-        "client_secret": secret,
-    })
-}
-
-pub(crate) fn antigravity_code_payload_env(code: &str, verifier: &str) -> Value {
-    let (id, secret) = antigravity_client_credentials();
-    serde_json::json!({
-        "grant_type": "authorization_code",
-        "code": code,
-        "client_id": id,
-        "client_secret": secret,
-        "redirect_uri": core::auth::ANTIGRAVITY_REDIRECT_URI,
-        "code_verifier": verifier,
-    })
-}
-
-/// Kimi auth host by region: international (.ai) vs China (.com). The
-/// device flow, token endpoint, and client id are identical on both.
-pub(crate) fn kimi_auth_base(international: bool) -> &'static str {
-    if international {
-        "https://auth.kimi.ai"
-    } else {
-        "https://auth.kimi.com"
-    }
-}
-
-/// Kimi data API host by region (same split as the auth host).
-pub(crate) fn kimi_api_base(international: bool) -> &'static str {
-    if international {
-        "https://api.kimi.ai"
-    } else {
-        "https://api.kimi.com"
-    }
-}
+pub(crate) use antigravity::{
+    antigravity_client_credentials, antigravity_code_payload_env, antigravity_refresh_payload_env,
+};
+pub(crate) use kimi::{kimi_api_base, kimi_auth_base};
 
 /// Exchange a refresh token for a fresh TokenSet (Claude/Kimi/Codex endpoints).
 /// Providers that do not return a new refresh token keep the previous one.

@@ -25,7 +25,7 @@ pub use login::{
 pub use pipeline::{compute_snapshots, compute_snapshots_fresh, now_unix};
 pub use settings::{
     canonical_hotkey_combo, current_settings, current_theme_id, import_settings, settings_update,
-    settings_version, AccountMeta, AppSettings, ProviderAlertSetting, SettingsPatch,
+    settings_version, AccountMeta, AppSettings, ProviderAlertSetting, SettingsPatch, WidgetLayer,
     MAX_ACCOUNTS_PER_PROVIDER, REFRESH_INTERVAL_CHOICES,
 };
 pub use state::{credential_expiries, AppState, PendingAuth};

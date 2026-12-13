@@ -4,7 +4,7 @@ use crate::pipeline::now_unix;
 use crate::settings::AppSettings;
 use core::history::{parse_history_lines, prune_old, upsert_sample, UsageSample};
 use core::{ProviderId, ProviderSnapshot, SecretStore, VaultError};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -295,12 +295,157 @@ impl AppState {
             *slot = parse_history_lines(&content);
             prune_old(&mut slot, now_unix(), 30 * 86_400);
         }
+        // Seed last-known-good snapshots from persisted history so the
+        // panel/widget show the user's providers immediately at launch
+        // (marked stale, resets unknown) instead of empty surfaces
+        // until the first network fetch completes (~seconds).
+        {
+            let settings = match self.settings.lock() {
+                Ok(g) => g.clone(),
+                Err(_) => return,
+            };
+            let resolved =
+                settings.resolved_accounts_global(&|p| has_stored_credential(self, p, "default"));
+            let resolved_set: HashSet<(ProviderId, String)> =
+                resolved.iter().map(|(p, id, _)| (*p, id.clone())).collect();
+            let labels: HashMap<(ProviderId, String), Option<String>> = resolved
+                .into_iter()
+                .map(|(p, id, label)| ((p, id), label))
+                .collect();
+            let now = now_unix();
+            let hist = match self.history.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            let mut latest: HashMap<(ProviderId, String, String), &UsageSample> = HashMap::new();
+            for s in hist.iter() {
+                let key = (s.provider, s.account_id.clone(), s.window_id.clone());
+                match latest.get(&key) {
+                    Some(prev) if prev.sampled_at_unix >= s.sampled_at_unix => {}
+                    _ => {
+                        latest.insert(key, s);
+                    }
+                }
+            }
+            let mut snaps: HashMap<(ProviderId, String), ProviderSnapshot> = HashMap::new();
+            for ((provider, account_id, _wid), sample) in &latest {
+                if !resolved_set.contains(&(*provider, account_id.clone())) {
+                    continue;
+                }
+                if now - sample.sampled_at_unix > 7 * 86_400 {
+                    continue;
+                }
+                let entry = snaps
+                    .entry((*provider, account_id.clone()))
+                    .or_insert_with(|| ProviderSnapshot {
+                        provider: *provider,
+                        account_id: account_id.clone(),
+                        account_label: labels
+                            .get(&(*provider, account_id.clone()))
+                            .cloned()
+                            .flatten(),
+                        auth_method: None,
+                        plan: None,
+                        status: core::SnapshotStatus::Ok,
+                        windows: Vec::new(),
+                        balances: Vec::new(),
+                        fetched_at_unix: sample.sampled_at_unix,
+                        stale: true,
+                        detail: None,
+                        detail_value: None,
+                    });
+                entry.fetched_at_unix = entry.fetched_at_unix.max(sample.sampled_at_unix);
+                entry.windows.push(core::QuotaWindow {
+                    id: sample.window_id.clone(),
+                    label: sample.window_label.clone(),
+                    used_percent: sample.used_percent,
+                    resets_at_unix: None,
+                    window_seconds: None,
+                });
+            }
+            for snap in snaps.values_mut() {
+                snap.windows.sort_by(|a, b| a.id.cmp(&b.id));
+            }
+            if let Ok(mut cache) = self.cache.lock() {
+                for (k, v) in snaps {
+                    cache.insert(k, v);
+                }
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_seeds_cache_from_persisted_history() {
+        let dir = std::env::temp_dir().join(format!(
+            "omnibar-seed-test-{}-{}",
+            std::process::id(),
+            now_unix()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = now_unix();
+        let settings = AppSettings {
+            provider_accounts: vec![
+                crate::settings::AccountMeta {
+                    provider: "kimi".to_string(),
+                    id: "default".to_string(),
+                    label: None,
+                    widget_hidden: false,
+                },
+                crate::settings::AccountMeta {
+                    provider: "antigravity".to_string(),
+                    id: "acc-1".to_string(),
+                    label: Some("Salema".to_string()),
+                    widget_hidden: false,
+                },
+            ],
+            ..Default::default()
+        };
+        std::fs::write(
+            dir.join("settings.json"),
+            serde_json::to_string(&settings).unwrap(),
+        )
+        .unwrap();
+        let mut lines = String::new();
+        let mut push = |provider: &str, account: &str, window: &str, used: f64, at: i64| {
+            lines.push_str(
+                &serde_json::json!({"provider":provider,"account_id":account,"window_id":window,"window_label":"window.5h","used_percent":used,"sampled_at_unix":at})
+                    .to_string(),
+            );
+            lines.push('\n');
+        };
+        push("kimi", "default", "usage", 100.0, now - 3600);
+        push("kimi", "default", "usage", 42.0, now - 60);
+        push("kimi", "gone", "usage", 10.0, now - 30);
+        push(
+            "antigravity",
+            "acc-1",
+            "Gemini Models:gemini-5h",
+            25.0,
+            now - 120,
+        );
+        std::fs::write(dir.join("history.jsonl"), lines).unwrap();
+        let state = AppState::new();
+        state.load_from_config_dir(&dir);
+        let cache = state.cache.lock().unwrap();
+        let kimi = cache
+            .get(&(ProviderId::Kimi, "default".to_string()))
+            .expect("seeded kimi");
+        assert!(kimi.stale);
+        assert_eq!(kimi.windows.len(), 1);
+        assert_eq!(kimi.windows[0].used_percent, 42.0); // latest sample wins
+        let ag = cache
+            .get(&(ProviderId::Antigravity, "acc-1".to_string()))
+            .expect("seeded antigravity");
+        assert_eq!(ag.account_label.as_deref(), Some("Salema"));
+        assert!(!cache.contains_key(&(ProviderId::Kimi, "gone".to_string())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn credential_expiries_serves_fresh_cache_without_vault_reads() {

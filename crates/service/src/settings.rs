@@ -18,6 +18,10 @@ fn default_widget_opacity() -> u64 {
     100
 }
 
+fn default_widget_layout() -> String {
+    "classic".to_string()
+}
+
 /// Default global hotkey combos (ROADMAP §3), canonical form.
 pub const DEFAULT_PANEL_HOTKEY: &str = "ctrl+shift+k";
 pub const DEFAULT_CYCLE_HOTKEY: &str = "ctrl+shift+c";
@@ -337,12 +341,42 @@ pub struct AppSettings {
     /// off = normal window the desktop can cover.
     #[serde(default)]
     pub widget_always_on_top: bool,
+    /// Master widget switch: off closes the widget surface and keeps
+    /// it closed (startup opens are ignored); toggling it in Settings
+    /// opens/closes the surface immediately. Defaults on so existing
+    /// installs, which had no such gate, keep their behavior.
+    #[serde(default = "default_true")]
+    pub widget_enabled: bool,
+    /// Lock the widget at its current position: the window cannot be
+    /// dragged (creation-time `is_movable` off, drag area removed).
+    #[serde(default)]
+    pub widget_position_locked: bool,
+    /// Widget sits behind all normal windows ("desktop only"): it is
+    /// only visible where the desktop is uncovered. Wins over
+    /// `widget_always_on_top` when both flags are somehow set.
+    #[serde(default)]
+    pub widget_desktop_only: bool,
+    /// Widget disposition layout: "classic" (bar strip, default),
+    /// "rings", "minimal" (typographic column) or "donut"
+    /// (concentric rings). Unknown values normalize to "classic".
+    #[serde(default = "default_widget_layout")]
+    pub widget_layout: String,
     /// Persistent per-install device id sent to Kimi's device-flow
     /// identity headers so logins register as this device (named
     /// OmniBar) instead of an unknown one. Generated lazily on first
     /// Kimi login; never exported with portable preferences.
     #[serde(default)]
     pub device_id: Option<String>,
+}
+
+/// Effective widget window layer, derived from the persisted flags
+/// (`widget_desktop_only` wins over `widget_always_on_top`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetLayer {
+    #[default]
+    Normal,
+    AlwaysOnTop,
+    DesktopOnly,
 }
 
 impl Default for AppSettings {
@@ -395,15 +429,37 @@ impl Default for AppSettings {
             widget_icons_opacity: 100,
             widget_bars_opacity: 100,
             widget_always_on_top: false,
+            widget_enabled: true,
+            widget_position_locked: false,
+            widget_desktop_only: false,
+            widget_layout: "classic".to_string(),
             device_id: None,
         }
     }
 }
 
 impl AppSettings {
+    /// Effective widget layer: desktop-only takes precedence over
+    /// always-on-top if a hand-edited settings file sets both flags.
+    pub fn widget_layer(&self) -> WidgetLayer {
+        if self.widget_desktop_only {
+            WidgetLayer::DesktopOnly
+        } else if self.widget_always_on_top {
+            WidgetLayer::AlwaysOnTop
+        } else {
+            WidgetLayer::Normal
+        }
+    }
+
     pub(crate) fn normalized(mut self) -> Self {
         if !matches!(self.language.as_str(), "en" | "es") {
             self.language = "en".into();
+        }
+        if !matches!(
+            self.widget_layout.as_str(),
+            "classic" | "rings" | "minimal" | "donut"
+        ) {
+            self.widget_layout = "classic".into();
         }
         if !matches!(
             self.theme.as_str(),
@@ -783,6 +839,10 @@ pub struct SettingsPatch {
     pub widget_icons_opacity: Option<u64>,
     pub widget_bars_opacity: Option<u64>,
     pub widget_always_on_top: Option<bool>,
+    pub widget_enabled: Option<bool>,
+    pub widget_position_locked: Option<bool>,
+    pub widget_desktop_only: Option<bool>,
+    pub widget_layout: Option<String>,
     pub device_id: Option<Option<String>>,
 }
 
@@ -951,6 +1011,18 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.widget_always_on_top {
         updated.widget_always_on_top = v;
+    }
+    if let Some(v) = patch.widget_enabled {
+        updated.widget_enabled = v;
+    }
+    if let Some(v) = patch.widget_position_locked {
+        updated.widget_position_locked = v;
+    }
+    if let Some(v) = patch.widget_desktop_only {
+        updated.widget_desktop_only = v;
+    }
+    if let Some(v) = patch.widget_layout {
+        updated.widget_layout = v;
     }
     if let Some(v) = patch.device_id {
         updated.device_id = v;
@@ -1283,6 +1355,68 @@ mod tests {
         assert_eq!(cur.widget_icons_opacity, 55);
         assert_eq!(cur.widget_bars_opacity, 70);
         assert!(cur.widget_always_on_top);
+    }
+
+    #[test]
+    fn widget_layer_and_master_toggles_default_and_patch() {
+        let s = AppSettings::default();
+        assert!(s.widget_enabled);
+        assert!(!s.widget_position_locked);
+        assert!(!s.widget_desktop_only);
+        assert_eq!(s.widget_layer(), WidgetLayer::Normal);
+        let st = crate::state::AppState::new();
+        settings_update(
+            &st,
+            SettingsPatch {
+                widget_enabled: Some(false),
+                widget_position_locked: Some(true),
+                widget_desktop_only: Some(true),
+                widget_always_on_top: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let cur = current_settings(&st);
+        assert!(!cur.widget_enabled);
+        assert!(cur.widget_position_locked);
+        // Desktop-only wins over always-on-top when both flags are set
+        // (hand-edited settings.json); the UI selector never emits both.
+        assert_eq!(cur.widget_layer(), WidgetLayer::DesktopOnly);
+        settings_update(
+            &st,
+            SettingsPatch {
+                widget_desktop_only: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            current_settings(&st).widget_layer(),
+            WidgetLayer::AlwaysOnTop
+        );
+    }
+
+    #[test]
+    fn widget_layout_defaults_normalizes_and_patches() {
+        let s = AppSettings::default();
+        assert_eq!(s.widget_layout, "classic");
+        let mut s = AppSettings::default();
+        s.widget_layout = "donut".to_string();
+        assert_eq!(s.clone().normalized().widget_layout, "donut");
+        s.widget_layout = "bogus".to_string();
+        assert_eq!(s.clone().normalized().widget_layout, "classic");
+        s.widget_layout = String::new();
+        assert_eq!(s.normalized().widget_layout, "classic");
+        let st = crate::state::AppState::new();
+        settings_update(
+            &st,
+            SettingsPatch {
+                widget_layout: Some("rings".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(current_settings(&st).widget_layout, "rings");
     }
 
     #[test]

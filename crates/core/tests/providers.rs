@@ -80,6 +80,26 @@ fn kimi_usage_string_numbers_booster_and_total() {
 }
 
 #[test]
+fn kimi_usage_missing_used_defaults_to_zero() {
+    // Post-reset live shape: the API omits `used` when it is 0
+    // (usage.limit present, usage.used absent) — that must parse as
+    // a fresh 0%-used window, not "no quota windows" invalidResponse.
+    let v = json!({
+        "usage": {"limit": 100, "resetTime": 1797194736},
+        "limits": [{"window": {"duration": 5, "timeUnit": "HOUR"}, "detail": {"limit": 100}}],
+        "booster_wallet": {"status": "ACTIVE", "balance": {"amountLeft": 0}}
+    });
+    let snap = parse_kimi_usage(&v, NOW).unwrap();
+    let usage = snap
+        .windows
+        .iter()
+        .find(|w| w.id == "usage")
+        .expect("usage window");
+    assert_eq!(usage.used_percent, 0.0);
+    assert_eq!(usage.resets_at_unix, Some(1797194736));
+}
+
+#[test]
 fn antigravity_groups_remaining_fraction() {
     let v = json!({
         "groups": [
