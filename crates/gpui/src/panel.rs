@@ -8,8 +8,8 @@ use super::themes;
 use crate::{config_dir, tokio_runtime};
 use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus};
 use gpui::{
-    div, px, rgb, App, AppContext, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px, rgb, App, AppContext, Context, Div, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
 };
 use service::{compute_snapshots, current_settings};
 use std::sync::Arc;
@@ -86,6 +86,21 @@ pub(crate) struct PanelView {
     message: Option<String>,
     content_scroll: gpui::ScrollHandle,
     focus_handle: gpui::FocusHandle,
+    pager_drag: Option<PagerDrag>,
+}
+
+/// In-flight horizontal pager drag: start point plus a smoothed
+/// release velocity for the momentum projection in `swipe_page`.
+struct PagerDrag {
+    start_x: f32,
+    last_x: f32,
+    last_at: std::time::Instant,
+    velocity_px_per_ms: f32,
+    /// Page where the gesture started. The swipe destination is
+    /// computed from here, so a card click fired by the same gesture
+    /// cannot compound with the paging (drag from overview across a
+    /// card would otherwise open that card AND page from it).
+    start_detail: Option<(ProviderId, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -443,18 +458,37 @@ impl PanelView {
 
     /// Advance the visible page: overview -> first provider -> ... -> overview.
     pub(crate) fn cycle_next(&mut self, cx: &mut Context<Self>) {
+        self.cycle_page(cx, true);
+    }
+
+    pub(crate) fn cycle_prev(&mut self, cx: &mut Context<Self>) {
+        self.cycle_page(cx, false);
+    }
+
+    fn cycle_page(&mut self, cx: &mut Context<Self>, forward: bool) {
+        let base = self.detail.clone();
+        self.page_from(&base, if forward { 1 } else { -1 }, cx);
+    }
+
+    /// Move to the page `step` away from `base` (+1 next, -1 previous).
+    fn page_from(
+        &mut self,
+        base: &Option<(ProviderId, String)>,
+        step: i32,
+        cx: &mut Context<Self>,
+    ) {
         let panel = configured_panel_snapshots(&self.snapshots);
         if panel.is_empty() {
             self.detail = None;
             cx.notify();
             return;
         }
-        let current = self.detail.as_ref().and_then(|(p, a)| {
+        let current = base.as_ref().and_then(|(p, a)| {
             panel
                 .iter()
                 .position(|s| s.provider == *p && &s.account_id == a)
         });
-        self.detail = next_cycle_index(panel.len(), current)
+        self.detail = page_after_step(panel.len(), current, step)
             .map(|i| (panel[i].provider, panel[i].account_id.clone()));
         self.message = None;
         cx.notify();
@@ -844,6 +878,61 @@ fn next_cycle_index(len: usize, current: Option<usize>) -> Option<usize> {
     }
 }
 
+/// Inverse of `next_cycle_index`: overview wraps to the last page.
+fn prev_cycle_index(len: usize, current: Option<usize>) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    match current {
+        None => Some(len - 1),
+        Some(0) => None,
+        Some(i) if i < len => Some(i - 1),
+        Some(_) => None,
+    }
+}
+
+/// Page index `step` away from `current` (None = overview), or None
+/// for the overview itself.
+fn page_after_step(len: usize, current: Option<usize>, step: i32) -> Option<usize> {
+    match step {
+        1 => next_cycle_index(len, current),
+        -1 => prev_cycle_index(len, current),
+        _ => current,
+    }
+}
+
+/// Minimum horizontal travel before a gesture can page at all, and the
+/// projected distance (travel + velocity over the momentum horizon)
+/// that pages without a flick.
+const SWIPE_MIN_DIST_PX: f32 = 12.0;
+const SWIPE_PAGE_DIST_PX: f32 = 48.0;
+const SWIPE_FLICK_VEL_PX_PER_MS: f32 = 0.35;
+const SWIPE_MOMENTUM_MS: f32 = 180.0;
+
+/// Decide pager paging from a finished horizontal drag: +1 = next page
+/// (drag left), -1 = previous (drag right), 0 = stay. Momentum counts:
+/// velocity projected over `SWIPE_MOMENTUM_MS` adds to the travel, so a
+/// short fast flick pages like a long slow drag.
+fn swipe_page(delta_px: f32, velocity_px_per_ms: f32) -> i32 {
+    if delta_px.abs() < SWIPE_MIN_DIST_PX {
+        return 0;
+    }
+    let projected = delta_px + velocity_px_per_ms * SWIPE_MOMENTUM_MS;
+    if projected <= -SWIPE_PAGE_DIST_PX {
+        return 1;
+    }
+    if projected >= SWIPE_PAGE_DIST_PX {
+        return -1;
+    }
+    if delta_px <= -SWIPE_MIN_DIST_PX && velocity_px_per_ms <= -SWIPE_FLICK_VEL_PX_PER_MS {
+        return 1;
+    }
+    if delta_px >= SWIPE_MIN_DIST_PX && velocity_px_per_ms >= SWIPE_FLICK_VEL_PX_PER_MS {
+        return -1;
+    }
+    0
+}
+
 /// One localized pace line for the detail pane (state, signed pace,
 /// lasts/runs-out suffix, weekday daily target).
 pub(crate) fn pace_line(
@@ -1122,7 +1211,50 @@ impl Render for PanelView {
             .rounded(px(8.0))
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(t.surface_edge));
+            .border_color(rgb(t.surface_edge))
+            // Horizontal swipe paging with momentum: track the drag,
+            // project velocity on release (see `swipe_page`). Vertical
+            // content scrolling is unaffected (small x travel).
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _window, _cx| {
+                    this.pager_drag = Some(PagerDrag {
+                        start_x: f32::from(event.position.x),
+                        last_x: f32::from(event.position.x),
+                        last_at: std::time::Instant::now(),
+                        velocity_px_per_ms: 0.0,
+                        start_detail: this.detail.clone(),
+                    });
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(|this, event: &gpui::MouseMoveEvent, _window, _cx| {
+                    if let Some(drag) = &mut this.pager_drag {
+                        let now = std::time::Instant::now();
+                        let dt_ms = now.duration_since(drag.last_at).as_secs_f32() * 1000.0;
+                        let x = f32::from(event.position.x);
+                        if dt_ms > 0.0 {
+                            let inst = (x - drag.last_x) / dt_ms;
+                            drag.velocity_px_per_ms = drag.velocity_px_per_ms * 0.7 + inst * 0.3;
+                        }
+                        drag.last_x = x;
+                        drag.last_at = now;
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseUpEvent, _window, cx| {
+                    let Some(drag) = this.pager_drag.take() else {
+                        return;
+                    };
+                    let delta = f32::from(event.position.x) - drag.start_x;
+                    let step = swipe_page(delta, drag.velocity_px_per_ms);
+                    if step != 0 {
+                        this.page_from(&drag.start_detail, step, cx);
+                    }
+                }),
+            );
         let mut root = crate::themes::styled_text(root, &s);
         if theme_info.scene.is_some() {
             root = root.child(crate::backdrop::backdrop_canvas(
@@ -1246,6 +1378,7 @@ pub(crate) fn panel_entity(
         message: None,
         content_scroll: gpui::ScrollHandle::new(),
         focus_handle: cx.focus_handle(),
+        pager_drag: None,
     });
     let focus_handle = view.read(cx).focus_handle.clone();
     window.focus(&focus_handle, cx);
@@ -1336,7 +1469,10 @@ mod tests {
 
 #[cfg(test)]
 mod pace_display_tests {
-    use super::{card_is_critical, next_cycle_index, pace_line};
+    use super::{
+        card_is_critical, next_cycle_index, pace_line, page_after_step, prev_cycle_index,
+        swipe_page,
+    };
     use crate::i18n::Locales;
     use core::alerts::AlertConfig;
     use core::pace::{PaceReport, PaceState};
@@ -1363,6 +1499,47 @@ mod pace_display_tests {
             detail: None,
             detail_value: None,
         }
+    }
+
+    #[test]
+    fn prev_cycle_index_mirrors_next() {
+        assert_eq!(prev_cycle_index(0, None), None);
+        assert_eq!(prev_cycle_index(3, None), Some(2));
+        assert_eq!(prev_cycle_index(3, Some(2)), Some(1));
+        assert_eq!(prev_cycle_index(3, Some(0)), None);
+        assert_eq!(prev_cycle_index(3, Some(7)), None);
+        assert_eq!(prev_cycle_index(1, None), Some(0));
+        assert_eq!(prev_cycle_index(1, Some(0)), None);
+    }
+
+    #[test]
+    fn page_after_step_anchors_to_gesture_start() {
+        // A drag that also clicks a card must land one page from where
+        // the gesture STARTED, not from wherever the click navigated.
+        assert_eq!(page_after_step(3, None, 1), Some(0));
+        assert_eq!(page_after_step(3, Some(0), 1), Some(1));
+        assert_eq!(page_after_step(3, Some(2), 1), None);
+        assert_eq!(page_after_step(3, None, -1), Some(2));
+        assert_eq!(page_after_step(3, Some(0), -1), None);
+        assert_eq!(page_after_step(3, Some(1), 0), Some(1));
+        assert_eq!(page_after_step(0, None, 1), None);
+    }
+
+    #[test]
+    fn swipe_page_thresholds_and_momentum() {
+        // Slow drags: projected distance alone decides.
+        assert_eq!(swipe_page(0.0, 0.0), 0);
+        assert_eq!(swipe_page(-60.0, 0.0), 1);
+        assert_eq!(swipe_page(60.0, 0.0), -1);
+        assert_eq!(swipe_page(-20.0, 0.0), 0);
+        // Flicks: velocity projected over the momentum horizon decides.
+        assert_eq!(swipe_page(-20.0, -0.8), 1);
+        assert_eq!(swipe_page(20.0, 0.8), -1);
+        assert_eq!(swipe_page(-12.0, -0.35), 1);
+        // Too-small gestures never page, however fast.
+        assert_eq!(swipe_page(-10.0, -2.0), 0);
+        // Opposing velocity cancels the drag.
+        assert_eq!(swipe_page(-30.0, 0.4), 0);
     }
 
     #[test]
