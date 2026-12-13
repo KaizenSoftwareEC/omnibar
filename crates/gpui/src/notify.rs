@@ -144,6 +144,29 @@ fn copy_of(
                 false,
             )
         }
+        AlertEvent::PaceRunningOut {
+            provider,
+            window_id,
+            projected_exhaustion_unix,
+        } => {
+            let when = crate::panel::countdown_text((projected_exhaustion_unix - now_unix).max(0));
+            (
+                locales.t_repl(
+                    lang,
+                    "alerts.paceTitle",
+                    &[("provider", provider.display_name())],
+                ),
+                locales.t_repl(
+                    lang,
+                    "alerts.paceBody",
+                    &[
+                        ("window", &window_label(snaps, *provider, window_id)),
+                        ("when", &when),
+                    ],
+                ),
+                false,
+            )
+        }
         AlertEvent::CredentialExpiring { provider, .. } => (
             locales.t_repl(
                 lang,

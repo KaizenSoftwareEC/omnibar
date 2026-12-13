@@ -365,6 +365,77 @@ impl PanelView {
         );
         pane = pane.child(self.card(snap, cx, CardVariant::Detail));
 
+        // Pace/burndown from sampled history (ROADMAP §7); hidden in minimal.
+        if !settings.minimal_mode {
+            let reports = core::pace::compute_pace(snap, &samples, now);
+            let visible: Vec<&core::pace::PaceReport> = reports
+                .iter()
+                .filter(|r| r.state != core::pace::PaceState::Unknown)
+                .collect();
+            if !visible.is_empty() {
+                let mut pace_pane = div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_3()
+                    .bg(rgb(t.surface))
+                    .border_1()
+                    .border_color(rgb(t.surface_edge))
+                    .rounded_md()
+                    .child(
+                        div()
+                            .text_base()
+                            .child(self.locales.t(&self.lang, "panel.paceTitle")),
+                    );
+                for report in visible {
+                    let state_key = match report.state {
+                        core::pace::PaceState::Ahead => "panel.paceAhead",
+                        core::pace::PaceState::OnTrack => "panel.paceOnTrack",
+                        core::pace::PaceState::Behind => "panel.paceBehind",
+                        core::pace::PaceState::Exhausted => "panel.paceExhausted",
+                        core::pace::PaceState::Unknown => "panel.paceOnTrack",
+                    };
+                    let label = snap
+                        .windows
+                        .iter()
+                        .find(|w| w.id == report.window_id)
+                        .map(|w| self.window_label(w))
+                        .unwrap_or_else(|| report.window_id.clone());
+                    let mut line = format!("{label}: {}", self.locales.t(&self.lang, state_key));
+                    if let Some(p) = report.pace_percent {
+                        line.push_str(&format!(" ({p:+.0}%)"));
+                    }
+                    if report.lasts_until_reset == Some(true) {
+                        line.push_str(&format!(
+                            " · {}",
+                            self.locales.t(&self.lang, "panel.paceLasts")
+                        ));
+                    } else if let Some(proj) = report.projected_exhaustion_unix {
+                        line.push_str(&format!(
+                            " · {}",
+                            self.locales.t_repl(
+                                &self.lang,
+                                "panel.paceRunsOut",
+                                &[("when", &countdown_text((proj - now).max(0)))],
+                            )
+                        ));
+                    }
+                    if let Some(daily) = report.daily_target_percent {
+                        line.push_str(&format!(
+                            " · {}",
+                            self.locales.t_repl(
+                                &self.lang,
+                                "panel.paceDaily",
+                                &[("value", &format!("{daily:.1}"))],
+                            )
+                        ));
+                    }
+                    pace_pane = pace_pane.child(div().text_sm().child(line));
+                }
+                pane = pane.child(pace_pane);
+            }
+        }
+
         // 24h trend: short (5h/session) + long (7d/week) windows.
         let is_long = |w: &core::QuotaWindow| {
             (w.window_seconds.unwrap_or(0) >= 604_800)
@@ -618,7 +689,7 @@ impl PanelView {
     }
 }
 
-fn countdown_text(secs: i64) -> String {
+pub(crate) fn countdown_text(secs: i64) -> String {
     let d = secs / 86_400;
     let h = (secs % 86_400) / 3_600;
     let m = (secs % 3_600) / 60;

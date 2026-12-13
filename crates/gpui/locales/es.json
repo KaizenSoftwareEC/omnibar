@@ -188,10 +188,20 @@
     "resetSoonBody": "La ventana {{window}} se renueva en unos {{minutes}} minutos.",
     "credentialTitle": "Tu sesión de {{provider}} vence pronto",
     "credentialBody": "La renovaremos automáticamente, pero es posible que debas iniciar sesión otra vez.",
+    "paceTitle": "{{provider}} puede agotarse — aviso de ritmo",
+    "paceBody": "Al ritmo actual, {{window}} se agota en {{when}}, antes de renovarse.",
     "overlayDismiss": "Toca para cerrar"
   },
   "panel": {
     "resetIn": "se renueva en {{when}}",
-    "resetAt": "se renueva a las {{when}}"
+    "resetAt": "se renueva a las {{when}}",
+    "paceTitle": "Ritmo",
+    "paceAhead": "en reserva",
+    "paceOnTrack": "en ritmo",
+    "paceBehind": "en déficit",
+    "paceExhausted": "agotado",
+    "paceLasts": "dura hasta la renovación",
+    "paceRunsOut": "se agota en {{when}}",
+    "paceDaily": "{{value}}% por día laborable"
   }
 }

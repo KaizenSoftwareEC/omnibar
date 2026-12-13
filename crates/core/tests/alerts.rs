@@ -332,3 +332,78 @@ fn stored_credential_surfaces_absolute_expiry() {
     // Pasted raw keys never expire.
     assert_eq!(parse_stored_secret("sk-pasted").expires_at_unix, None);
 }
+
+fn pace_report(
+    state: core::pace::PaceState,
+    projected: Option<i64>,
+    lasts: Option<bool>,
+    resets: Option<i64>,
+) -> core::pace::PaceReport {
+    core::pace::PaceReport {
+        provider: ProviderId::Claude,
+        window_id: "5h".into(),
+        remaining_percent: 10.0,
+        pace_percent: Some(-15.0),
+        state,
+        burn_rate_per_hour: Some(15.0),
+        projected_exhaustion_unix: projected,
+        lasts_until_reset: lasts,
+        daily_target_percent: None,
+        resets_at_unix: resets,
+    }
+}
+
+#[test]
+fn pace_alert_fires_once_per_reset_cycle() {
+    use core::pace::PaceState;
+    let mut state = AlertState::default();
+    let now = NOW;
+    let behind = pace_report(
+        PaceState::Behind,
+        Some(now + 1200),
+        Some(false),
+        Some(now + 3600),
+    );
+    let events = state.evaluate_pace(&[behind.clone()]);
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        events[0],
+        AlertEvent::PaceRunningOut {
+            provider: ProviderId::Claude,
+            ..
+        }
+    ));
+    // Same cycle again: silent.
+    assert!(state.evaluate_pace(&[behind.clone()]).is_empty());
+    // Next reset cycle (new resets_at): fires again.
+    let next = core::pace::PaceReport {
+        resets_at_unix: Some(now + 3600 + 18_000),
+        projected_exhaustion_unix: Some(now + 3600 + 17_000),
+        ..behind
+    };
+    assert_eq!(state.evaluate_pace(&[next]).len(), 1);
+}
+
+#[test]
+fn pace_alert_silent_when_lasting_or_not_behind() {
+    use core::pace::PaceState;
+    let mut state = AlertState::default();
+    // Behind by pace band but projection reaches the reset: silent.
+    let lasts = pace_report(
+        PaceState::Behind,
+        Some(NOW + 7200),
+        Some(true),
+        Some(NOW + 3600),
+    );
+    assert!(state.evaluate_pace(&[lasts]).is_empty());
+    // Ahead/on-track never fire, even with a projection timestamp present.
+    let ahead = pace_report(
+        PaceState::Ahead,
+        Some(NOW + 1200),
+        Some(true),
+        Some(NOW + 3600),
+    );
+    assert!(state.evaluate_pace(&[ahead]).is_empty());
+    let ontrack = pace_report(PaceState::OnTrack, None, None, Some(NOW + 3600));
+    assert!(state.evaluate_pace(&[ontrack]).is_empty());
+}

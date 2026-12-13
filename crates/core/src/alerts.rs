@@ -140,6 +140,13 @@ pub enum AlertEvent {
         window_id: String,
         resets_at_unix: i64,
     },
+    /// Pace projection runs dry before the window resets (predictive, §7):
+    /// fires once per reset cycle while the projection stays behind.
+    PaceRunningOut {
+        provider: ProviderId,
+        window_id: String,
+        projected_exhaustion_unix: i64,
+    },
     /// The stored OAuth credential expires within the warning window.
     CredentialExpiring {
         provider: ProviderId,
@@ -162,6 +169,8 @@ pub struct AlertState {
     windows: HashMap<(ProviderId, String), WindowAlertState>,
     /// Last expiry value already warned about, per provider.
     credentials: HashMap<ProviderId, i64>,
+    /// Reset timestamp (or projection day) already pace-warned about, per window.
+    pace_warned: HashMap<(ProviderId, String), i64>,
 }
 
 impl AlertState {
@@ -245,6 +254,38 @@ impl AlertState {
         }
 
         self.windows.retain(|k, _| present.contains(k));
+        events
+    }
+}
+
+impl AlertState {
+    /// Predictive pace alerts (§7): fires `PaceRunningOut` once per reset
+    /// cycle when the projection runs dry before the reset. Reports that
+    /// last until reset (or carry no projection) stay silent.
+    pub fn evaluate_pace(&mut self, reports: &[crate::pace::PaceReport]) -> Vec<AlertEvent> {
+        let mut events = Vec::new();
+        let mut present: HashSet<(ProviderId, String)> = HashSet::new();
+        for report in reports {
+            let key = (report.provider, report.window_id.clone());
+            present.insert(key.clone());
+            let Some(projected) = report.projected_exhaustion_unix else {
+                continue;
+            };
+            if report.lasts_until_reset != Some(false) {
+                continue;
+            }
+            let dedup = report.resets_at_unix.unwrap_or(projected);
+            if self.pace_warned.get(&key) == Some(&dedup) {
+                continue;
+            }
+            self.pace_warned.insert(key, dedup);
+            events.push(AlertEvent::PaceRunningOut {
+                provider: report.provider,
+                window_id: report.window_id.clone(),
+                projected_exhaustion_unix: projected,
+            });
+        }
+        self.pace_warned.retain(|k, _| present.contains(k));
         events
     }
 }

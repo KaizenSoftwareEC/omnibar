@@ -8,6 +8,7 @@ use std::collections::HashMap;
 pub mod alerts;
 pub mod auth;
 pub mod history;
+pub mod pace;
 pub mod providers;
 use std::fmt;
 use std::sync::Mutex;

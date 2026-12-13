@@ -1,0 +1,185 @@
+use core::history::UsageSample;
+use core::pace::{compute_pace, PaceState};
+use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
+
+const NOW: i64 = 1_700_000_000;
+
+fn window(id: &str, used: f64, resets_at: Option<i64>, secs: Option<u64>) -> QuotaWindow {
+    QuotaWindow {
+        id: id.into(),
+        label: id.into(),
+        used_percent: used,
+        resets_at_unix: resets_at,
+        window_seconds: secs,
+    }
+}
+
+fn snap(w: QuotaWindow) -> ProviderSnapshot {
+    ProviderSnapshot {
+        provider: ProviderId::Claude,
+        plan: None,
+        windows: vec![w],
+        balances: vec![],
+        status: SnapshotStatus::Ok,
+        fetched_at_unix: NOW,
+        stale: false,
+        detail: None,
+        detail_value: None,
+    }
+}
+
+fn sample(window_id: &str, used: f64, at: i64) -> UsageSample {
+    UsageSample {
+        provider: ProviderId::Claude,
+        window_id: window_id.into(),
+        window_label: window_id.into(),
+        used_percent: used,
+        sampled_at_unix: at,
+    }
+}
+
+fn approx(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.01
+}
+
+#[test]
+fn ahead_of_pace_with_slower_burn() {
+    // 5h window, 1h left: ideal remaining is 20%, actual 50% → +30 spare.
+    let s = snap(window("5h", 50.0, Some(NOW + 3600), Some(18_000)));
+    let samples = vec![
+        sample("5h", 10.0, NOW - 14_400),
+        sample("5h", 30.0, NOW - 7_200),
+        sample("5h", 40.0, NOW - 3_600),
+    ];
+    let reports = compute_pace(&s, &samples, NOW);
+    assert_eq!(reports.len(), 1);
+    let r = &reports[0];
+    assert_eq!(r.state, PaceState::Ahead);
+    assert!(
+        approx(r.pace_percent.unwrap(), 30.0),
+        "pace {:?}",
+        r.pace_percent
+    );
+    assert!(
+        approx(r.burn_rate_per_hour.unwrap(), 10.0),
+        "rate {:?}",
+        r.burn_rate_per_hour
+    );
+    assert_eq!(r.projected_exhaustion_unix, Some(NOW + 18_000));
+    assert_eq!(r.lasts_until_reset, Some(true));
+    assert_eq!(r.daily_target_percent, None);
+    assert_eq!(r.resets_at_unix, Some(NOW + 3600));
+}
+
+#[test]
+fn behind_pace_and_projected_to_run_out() {
+    // Same window but 95% used: pace -15, burn 15%/h empties in 20 min,
+    // before the reset 1h away.
+    let s = snap(window("5h", 95.0, Some(NOW + 3600), Some(18_000)));
+    let samples = vec![sample("5h", 80.0, NOW - 3600), sample("5h", 95.0, NOW)];
+    let r = &compute_pace(&s, &samples, NOW)[0];
+    assert_eq!(r.state, PaceState::Behind);
+    assert!(approx(r.pace_percent.unwrap(), -15.0));
+    assert!(approx(r.burn_rate_per_hour.unwrap(), 15.0));
+    assert_eq!(r.projected_exhaustion_unix, Some(NOW + 1200));
+    assert_eq!(r.lasts_until_reset, Some(false));
+}
+
+#[test]
+fn pace_bands_at_boundaries() {
+    // Halfway through a 5h window (ideal remaining = 50).
+    let at = |used: f64| {
+        let s = snap(window("5h", used, Some(NOW + 9000), Some(18_000)));
+        compute_pace(&s, &[], NOW)[0].pace_percent.unwrap()
+    };
+    let state = |used: f64| {
+        let s = snap(window("5h", used, Some(NOW + 9000), Some(18_000)));
+        compute_pace(&s, &[], NOW)[0].state
+    };
+    assert!(approx(at(45.0), 5.0));
+    assert_eq!(state(45.0), PaceState::Ahead); // >= +5
+    assert!(approx(at(50.0), 0.0));
+    assert_eq!(state(50.0), PaceState::OnTrack);
+    assert!(approx(at(55.0), -5.0));
+    assert_eq!(state(55.0), PaceState::Behind); // <= -5
+}
+
+#[test]
+fn ideal_pace_without_samples_and_unknown_without_anything() {
+    // No samples: ideal pace still computable, rate/projection unknown.
+    let s = snap(window("5h", 50.0, Some(NOW + 3600), Some(18_000)));
+    let r = &compute_pace(&s, &[], NOW)[0];
+    assert_eq!(r.state, PaceState::Ahead);
+    assert_eq!(r.burn_rate_per_hour, None);
+    assert_eq!(r.projected_exhaustion_unix, None);
+    assert_eq!(r.lasts_until_reset, None);
+
+    // Neither reset nor samples: nothing to pace against.
+    let s = snap(window("mystery", 40.0, None, None));
+    let r = &compute_pace(&s, &[], NOW)[0];
+    assert_eq!(r.state, PaceState::Unknown);
+    assert_eq!(r.pace_percent, None);
+    assert_eq!(r.daily_target_percent, None);
+}
+
+#[test]
+fn exhausted_window_projects_now() {
+    let s = snap(window("5h", 100.0, Some(NOW + 3600), Some(18_000)));
+    let r = &compute_pace(&s, &[], NOW)[0];
+    assert_eq!(r.state, PaceState::Exhausted);
+    assert_eq!(r.projected_exhaustion_unix, Some(NOW));
+    assert_eq!(r.lasts_until_reset, Some(false));
+}
+
+#[test]
+fn slope_uses_segment_after_reset_drop() {
+    // No reset metadata: the 90→10 drop marks a reset; only the post-drop
+    // segment (10% at -8000s → 20% at -1000s) drives the rate.
+    let s = snap(window("arr-0", 20.0, None, None));
+    let samples = vec![
+        sample("arr-0", 80.0, NOW - 10_000),
+        sample("arr-0", 90.0, NOW - 9_000),
+        sample("arr-0", 10.0, NOW - 8_000),
+        sample("arr-0", 20.0, NOW - 1_000),
+    ];
+    let r = &compute_pace(&s, &samples, NOW)[0];
+    let expected_rate = 10.0 / 7_000.0 * 3_600.0;
+    assert!(
+        approx(r.burn_rate_per_hour.unwrap(), expected_rate),
+        "rate {:?}",
+        r.burn_rate_per_hour
+    );
+    assert_eq!(r.projected_exhaustion_unix, Some(NOW + 56_000));
+}
+
+#[test]
+fn flat_usage_burns_nothing_and_lasts() {
+    let s = snap(window("5h", 50.0, Some(NOW + 3600), Some(18_000)));
+    let samples = vec![sample("5h", 50.0, NOW - 3600), sample("5h", 50.0, NOW)];
+    let r = &compute_pace(&s, &samples, NOW)[0];
+    assert!(approx(r.burn_rate_per_hour.unwrap(), 0.0));
+    assert_eq!(r.projected_exhaustion_unix, None);
+    assert_eq!(r.lasts_until_reset, Some(true));
+}
+
+#[test]
+fn monthly_daily_target_over_weekdays() {
+    // 2024-01-01 00:00 UTC is a Monday. Reset in 10 days → weekdays
+    // Jan 1–5 and 8–10 = 8 days. Remaining 50% → 6.25%/weekday.
+    const MON: i64 = 1_704_067_200;
+    let s = ProviderSnapshot {
+        fetched_at_unix: MON,
+        ..snap(window(
+            "monthly",
+            50.0,
+            Some(MON + 10 * 86_400),
+            Some(2_592_000),
+        ))
+    };
+    let r = &compute_pace(&s, &[], MON)[0];
+    assert!(
+        approx(r.daily_target_percent.unwrap(), 6.25),
+        "daily {:?}",
+        r.daily_target_percent
+    );
+}

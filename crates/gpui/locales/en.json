@@ -188,10 +188,20 @@
     "resetSoonBody": "The {{window}} window resets in about {{minutes}} minutes.",
     "credentialTitle": "Your {{provider}} sign-in expires soon",
     "credentialBody": "We will refresh it automatically, but you may need to sign in again.",
+    "paceTitle": "{{provider}} may run out — pace warning",
+    "paceBody": "At the current pace, {{window}} runs out in {{when}}, before it resets.",
     "overlayDismiss": "Tap to dismiss"
   },
   "panel": {
     "resetIn": "resets in {{when}}",
-    "resetAt": "resets at {{when}}"
+    "resetAt": "resets at {{when}}",
+    "paceTitle": "Pace",
+    "paceAhead": "ahead of pace",
+    "paceOnTrack": "on pace",
+    "paceBehind": "behind pace",
+    "paceExhausted": "exhausted",
+    "paceLasts": "lasts until reset",
+    "paceRunsOut": "runs out in {{when}}",
+    "paceDaily": "{{value}}% per weekday"
   }
 }
