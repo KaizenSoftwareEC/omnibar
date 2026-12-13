@@ -1,0 +1,34 @@
+# Microsoft Store submission checklist — OmniBar v1.0.0
+
+Prepared package (same installer as the GitHub release and winget):
+
+- **File**: `OmniBar-Setup.exe` (v1.0.0, Inno Setup, per-user install, silent switches `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`, registered uninstaller)
+- **SHA256**: `8EA695DA42885B5B3CAE626C19E6BFA5E7B788CD3F0ECD1E1CE1DFBCA71751C1`
+- **Source build**: tag `v1.0.0` in this repo (release asset is the same file)
+- **Privacy policy**: https://kaizensoftwareec.github.io/omnibar/privacy-policy.html (live, GitHub Pages from `/docs`)
+- **Screenshots**: `docs/store/screenshots/01-panel.png`, `02-settings.png` (1920×1080 desktop captures)
+- **Logo**: `docs/store/logo-300.png`
+- **Listing texts**: `docs/store-listing.md` (EN primary + ES additional listing, keywords, age-rating answers)
+
+## Submission steps (Partner Center, browser — account holder only)
+
+1. [Partner Center](https://partner.microsoft.com/dashboard) → **Apps and games → + New product → MSIX or EXE app**, name: **OmniBar** (reserve the name).
+2. **Packages**: upload `OmniBar-Setup.exe`. (EXE submissions are accepted directly; the Store packages it.)
+3. **Pricing and availability**: Free; markets: all.
+4. **Properties**: category **Developer tools**; privacy policy URL above; support contact email (required for company accounts); website: https://github.com/KaizenSoftwareEC/omnibar
+5. **Store listings**: paste EN description/features/keywords from `docs/store-listing.md`, add the ES listing with the Spanish texts, upload both screenshots and the 300×300 logo.
+6. **Age ratings**: complete the questionnaire using the suggested answers in `docs/store-listing.md` (no objectionable content; no publisher data collection — credentials stay on the device).
+7. **Submission options / Notes for certification** (important): the app needs the *tester's own* provider accounts to show live quota. Suggested note:
+   > OmniBar is a quota viewer for AI services (Antigravity, Claude, Codex, Kimi). It launches to a tray icon and an edge widget; without signing in it shows guided empty states and full Settings. Live quota data requires the user's own provider credentials (browser sign-in or pasted access key, stored only in Windows Credential Manager) — testers can verify launch, navigation, settings persistence and empty/error states without an account. No account creation is required inside the app itself.
+8. Submit for certification. Typical turnaround: a few days; expect possible feedback loops on listing metadata.
+
+## Known certification risks
+
+- **Functional tests without credentials**: mitigated by the notes above; empty states are fully navigable (Settings, panel, widget).
+- **Unsigned EXE**: accepted for Store EXE submissions (Store signs the packaged app); SmartScreen does not apply inside the Store channel.
+- **Network behavior**: outbound HTTPS only to the four provider endpoints listed in the privacy policy; no analytics/telemetry (stated in the policy and true in code).
+
+## After approval
+
+- Announce the Store link in the GitHub release notes and README.
+- Future versions: bump `version` in the root `Cargo.toml` + `MyAppVersion` in `packaging/omnibar.iss`, rebuild, replace the GitHub release asset (or cut v1.0.1), update the winget manifest hash, and create a new Store submission with the new package.
