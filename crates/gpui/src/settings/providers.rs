@@ -2,6 +2,7 @@
 //! paste-key save/remove and browser/device login forms.
 
 use super::*;
+use gpui::Focusable;
 
 /// Union of account ids already in use for a provider: configured
 /// snapshots plus registry entries. One definition shared by the
@@ -445,17 +446,21 @@ impl SettingsView {
                 // entry) means the picker must mint a fresh account id,
                 // never reuse the legacy "default" slot.
                 let already = !ids_for_gen.is_empty();
-                row = row.child(pick_btn.on_click(cx.listener(
-                    move |this, _event, _window, cx| {
+                row = row.child(
+                    pick_btn.on_click(cx.listener(move |this, _event, window, cx| {
                         this.selected = Some(provider);
+                        // Land keyboard focus in the secret field so the
+                        // expanded form is ready to type into.
+                        let secret_handle = this.secret.read(cx).focus_handle(cx);
+                        window.focus(&secret_handle, cx);
                         this.login_account = if already {
                             Some(super::generate_account_id(&ids_for_gen))
                         } else {
                             None
                         };
                         cx.notify();
-                    },
-                )));
+                    })),
+                );
             }
             picker = picker.child(row);
             pane = pane.child(picker);

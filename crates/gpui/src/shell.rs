@@ -3,7 +3,7 @@
 //! guard, and snapshot publishing to open surfaces + tray.
 
 use crate::panel::{panel_entity, PanelView};
-use crate::settings::settings_entity;
+use crate::settings::{settings_entity, SettingsView};
 use crate::tokio_runtime;
 use crate::widget::{widget_entity, WidgetView};
 use core::alerts::{evaluate_credential, AlertState};
@@ -671,6 +671,17 @@ pub(crate) fn toggle_settings_window(cx: &mut App, shell: &Arc<Shell>) {
 }
 
 pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
+    open_settings_window_inner(cx, shell, false);
+}
+
+/// Open Settings on the add-account form (panel pager "+" deep-link):
+/// creates the window with the intent, or activates the existing one
+/// and expands the picker in place.
+pub(crate) fn open_settings_add_account(cx: &mut App, shell: &Arc<Shell>) {
+    open_settings_window_inner(cx, shell, true);
+}
+
+fn open_settings_window_inner(cx: &mut App, shell: &Arc<Shell>, open_add_account: bool) {
     stamp_activity(shell);
     tracing::debug!("open_settings_window");
     if let Some(any) = shell.settings.lock().ok().and_then(|g| *g) {
@@ -680,6 +691,11 @@ pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
                 .update(cx, |_root, window, _cx| window.activate_window())
                 .is_ok()
             {
+                if open_add_account {
+                    with_inner::<SettingsView, _, _>(any, cx, |view, cx| {
+                        view.open_add_account(cx);
+                    });
+                }
                 return;
             }
         }
@@ -698,6 +714,7 @@ pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
     let shell_c = shell.clone();
     cx.spawn(async move |cx| {
         let builder_shell = shell_c.clone();
+        let add_account = open_add_account;
         let opened = cx
             .open_window(
                 WindowOptions {
@@ -712,7 +729,7 @@ pub(crate) fn open_settings_window(cx: &mut App, shell: &Arc<Shell>) {
                     tracing::debug!(surface = "settings", "builder enter");
                     hide_native_border(window);
                     log_first_frame(window, "settings");
-                    let view = settings_entity(window, cx, &builder_shell);
+                    let view = settings_entity(window, cx, &builder_shell, add_account);
                     let root = cx.new(|cx| gpui_component::Root::new(view, window, cx));
                     tracing::debug!(
                         surface = "settings",

@@ -440,6 +440,14 @@ impl SettingsView {
         );
     }
 
+    /// Deep-link target for the panel pager "+" page: land on the
+    /// Providers section with the add-account picker expanded.
+    pub(crate) fn open_add_account(&mut self, cx: &mut Context<Self>) {
+        self.section = Section::Providers;
+        self.adding = true;
+        cx.notify();
+    }
+
     fn t(&self, key: &str) -> String {
         self.locales.t(&self.lang, key)
     }
@@ -1031,6 +1039,7 @@ pub(crate) fn settings_entity(
     window: &mut Window,
     cx: &mut App,
     shell: &Arc<crate::shell::Shell>,
+    open_add_account: bool,
 ) -> gpui::Entity<SettingsView> {
     let view = cx.new(|cx| SettingsView::new(shell.clone(), window, cx));
     let focus_handle = view.read(cx).focus_handle.clone();
@@ -1048,6 +1057,9 @@ pub(crate) fn settings_entity(
     // and the font selects stayed empty forever.
     let fonts_handle = window.window_handle().downcast::<gpui_component::Root>();
     view.update(cx, |view, cx| {
+        if open_add_account {
+            view.adding = true;
+        }
         view.snapshots = last_snapshots;
         SettingsView::spawn_refresh(task_state, cx);
         cx.spawn(async move |_this, cx| {

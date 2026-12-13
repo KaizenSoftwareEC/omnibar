@@ -3,7 +3,7 @@
 //! aurora background layer.
 
 use super::i18n::Locales;
-use super::shell::{toggle_settings_window, Shell};
+use super::shell::{open_settings_add_account, toggle_settings_window, Shell};
 use super::themes;
 use crate::{config_dir, tokio_runtime};
 use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus};
@@ -1080,6 +1080,25 @@ impl Render for PanelView {
                     })),
             );
         }
+
+        // Terminal "+" pager page: deep-links to Settings → add account
+        // (an action, not a detail page, so it stays out of the cycle).
+        dots = dots.child(
+            div()
+                .id(SharedString::from("dot-add-account"))
+                .w(px(12.0))
+                .h(px(8.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(rgb(t.text_dim))
+                .cursor_pointer()
+                .child("+")
+                .on_click(cx.listener(|this, _e, _w, cx| {
+                    open_settings_add_account(cx, &this.shell);
+                })),
+        );
 
         use gpui_component::scroll::ScrollableElement;
         let content = if f32::from(self.content_scroll.max_offset().y) < 0.0 {
