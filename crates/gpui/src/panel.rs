@@ -258,12 +258,38 @@ impl PanelView {
         if compact {
             body = body.gap_1();
         }
-        for window in &snap.windows {
-            if minimal_detail
-                && core::alerts::classify_window(&window.id, window.window_seconds)
-                    == core::alerts::WindowKind::Other
-            {
-                continue;
+        let visible: Vec<&core::QuotaWindow> = snap
+            .windows
+            .iter()
+            .filter(|window| {
+                !(minimal_detail
+                    && core::alerts::classify_window(&window.id, window.window_seconds)
+                        == core::alerts::WindowKind::Other)
+            })
+            .collect();
+        // Multi-model providers (Antigravity): label each model group
+        // once as a subheader instead of repeating it on every bar.
+        let mut distinct_groups: Vec<String> = Vec::new();
+        for w in &visible {
+            let g = window_group(&w.id);
+            if !g.is_empty() && !distinct_groups.contains(&g) {
+                distinct_groups.push(g);
+            }
+        }
+        let multi_group = distinct_groups.len() > 1;
+        let mut prev_group = String::new();
+        for window in visible {
+            let group = window_group(&window.id);
+            if multi_group && !group.is_empty() && group != prev_group {
+                body = body.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.group_label(&group)),
+                );
+            }
+            if !group.is_empty() {
+                prev_group = group.clone();
             }
             let remaining = window.remaining_percent();
             let used = window.used_percent.clamp(0.0, 100.0);
@@ -282,7 +308,7 @@ impl PanelView {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().child(self.window_label(window)));
+                .child(div().child(self.short_window_label(window)));
             if let Some(reset) = self.reset_text(window, &settings) {
                 label_row =
                     label_row.child(div().text_xs().text_color(rgb(t.text_dim)).child(reset));
@@ -480,6 +506,34 @@ impl PanelView {
             self.locales.t(&self.lang, &window.label)
         } else {
             window.label.clone()
+        }
+    }
+
+    /// Card label for a window: the generic short kind ("5 horas",
+    /// "7 días") shared by every provider, keeping a scoped model
+    /// suffix when the raw label carries one ("7 días · Sonnet").
+    /// Kinds without a short form keep their full label.
+    fn short_window_label(&self, window: &core::QuotaWindow) -> String {
+        let Some(key) = short_kind_key(window) else {
+            return self.window_label(window);
+        };
+        let base = self.locales.t(&self.lang, key);
+        if window.label.starts_with("window.") {
+            if let Some(suffix) = window.label.split(" · ").nth(1) {
+                let suffix = suffix.trim();
+                if !suffix.is_empty() {
+                    return format!("{base} · {suffix}");
+                }
+            }
+        }
+        base
+    }
+
+    /// Display name for a model group (short localized form when known).
+    fn group_label(&self, group: &str) -> String {
+        match group_label_key(group) {
+            Some(key) => self.locales.t(&self.lang, key),
+            None => group.to_string(),
         }
     }
 
@@ -1120,6 +1174,51 @@ fn card_is_critical(snap: &ProviderSnapshot, cfg: &core::alerts::AlertConfig) ->
 /// Consecutive snapshots grouped by provider (panel order is
 /// provider-sorted), as (provider, snapshot indices). Used by the
 /// stacked multi-account layout; singletons render as plain cards.
+/// Model-group prefix of a window id ("Gemini Models:gemini-weekly"
+/// -> "Gemini Models"), or empty for flat providers.
+fn window_group(id: &str) -> String {
+    match id.split_once(':') {
+        Some((group, _)) => group.trim().to_string(),
+        None => String::new(),
+    }
+}
+
+/// Locale key for a known model group, when the raw API group name maps
+/// to a short display name.
+fn group_label_key(group: &str) -> Option<&'static str> {
+    let g = group.to_ascii_lowercase();
+    if g.contains("gemini") {
+        Some("window.groupGemini")
+    } else if g.contains("claude") || g.contains("gpt") {
+        Some("window.groupClaudeGpt")
+    } else {
+        None
+    }
+}
+
+/// Generic short label key for a window by duration/type — the same
+/// wording for every provider ("5 horas", "7 días", ...). None keeps
+/// the window's own full label (monthly, code-review, ...).
+fn short_kind_key(window: &core::QuotaWindow) -> Option<&'static str> {
+    if let Some(secs) = window.window_seconds {
+        return match secs {
+            0..=5400 => Some("window.1h"),
+            5401..=21600 => Some("window.5h"),
+            21601..=129600 => Some("window.1d"),
+            129601..=1209600 => Some("window.7d"),
+            _ => None,
+        };
+    }
+    let id = window.id.to_ascii_lowercase();
+    if id.contains("5h") || id.contains("session") || id.contains("primary") {
+        Some("window.5h")
+    } else if id.contains("7d") || id.contains("week") || id.contains("secondary") {
+        Some("window.7d")
+    } else {
+        None
+    }
+}
+
 fn provider_groups(panel: &[ProviderSnapshot]) -> Vec<(ProviderId, Vec<usize>)> {
     let mut groups: Vec<(ProviderId, Vec<usize>)> = Vec::new();
     for (idx, snap) in panel.iter().enumerate() {
@@ -1708,8 +1807,9 @@ mod tests {
 #[cfg(test)]
 mod pace_display_tests {
     use super::{
-        anim_duration_ms, anim_offset, card_is_critical, ease_out_cubic, next_cycle_index,
-        pace_line, page_after_step, prev_cycle_index, swipe_page,
+        anim_duration_ms, anim_offset, card_is_critical, ease_out_cubic, group_label_key,
+        next_cycle_index, pace_line, page_after_step, prev_cycle_index, short_kind_key, swipe_page,
+        window_group,
     };
     use crate::i18n::Locales;
     use core::alerts::AlertConfig;
@@ -1780,6 +1880,54 @@ mod pace_display_tests {
         assert_eq!(anim_duration_ms(0.0, -22.0), 90.0);
         assert!(anim_duration_ms(-30.0, -320.0) > 90.0);
         assert_eq!(anim_duration_ms(0.0, -3200.0), 260.0);
+    }
+
+    #[test]
+    fn window_group_and_short_kind_keys() {
+        // Antigravity ids carry the model group as a prefix.
+        assert_eq!(window_group("Gemini Models:gemini-weekly"), "Gemini Models");
+        assert_eq!(
+            window_group("Claude and GPT models:3p-weekly"),
+            "Claude and GPT models"
+        );
+        assert_eq!(window_group("5h"), "");
+        assert_eq!(group_label_key("Gemini Models"), Some("window.groupGemini"));
+        assert_eq!(
+            group_label_key("Claude and GPT models"),
+            Some("window.groupClaudeGpt")
+        );
+        assert_eq!(group_label_key("Other"), None);
+        // Generic short labels by duration, then by id shape.
+        let by_secs = |secs: u64| QuotaWindow {
+            id: "x".into(),
+            label: "x".into(),
+            used_percent: 0.0,
+            resets_at_unix: None,
+            window_seconds: Some(secs),
+        };
+        assert_eq!(short_kind_key(&by_secs(3600)), Some("window.1h"));
+        assert_eq!(short_kind_key(&by_secs(18000)), Some("window.5h"));
+        assert_eq!(short_kind_key(&by_secs(86400)), Some("window.1d"));
+        assert_eq!(short_kind_key(&by_secs(604800)), Some("window.7d"));
+        assert_eq!(short_kind_key(&by_secs(2592000)), None);
+        let by_id = |id: &str| QuotaWindow {
+            id: id.into(),
+            label: "x".into(),
+            used_percent: 0.0,
+            resets_at_unix: None,
+            window_seconds: None,
+        };
+        assert_eq!(short_kind_key(&by_id("session")), Some("window.5h"));
+        assert_eq!(short_kind_key(&by_id("weekly_all")), Some("window.7d"));
+        assert_eq!(
+            short_kind_key(&by_id("Gemini Models:gemini-5h")),
+            Some("window.5h")
+        );
+        assert_eq!(
+            short_kind_key(&by_id("Claude and GPT models:3p-weekly")),
+            Some("window.7d")
+        );
+        assert_eq!(short_kind_key(&by_id("monthly")), None);
     }
 
     #[test]

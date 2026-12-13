@@ -36,7 +36,9 @@
     "geminiWeekly": "Límite semanal de Gemini",
     "geminiFiveHour": "Límite de 5 horas de Gemini",
     "claudeWeekly": "Límite semanal de Claude/GPT",
-    "claudeFiveHour": "Límite de 5 horas de Claude/GPT"
+    "claudeFiveHour": "Límite de 5 horas de Claude/GPT",
+    "groupGemini": "Gemini",
+    "groupClaudeGpt": "Claude / GPT"
   },
   "balance": {
     "extraUsageLeft": "Crédito extra restante",
