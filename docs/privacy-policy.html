@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OmniBar Privacy Policy</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1a1a1a; }
+h1 { font-size: 1.6rem; }
+code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>OmniBar Privacy Policy</h1>
+<p>Last updated: December 13, 2026</p>
+<p>OmniBar is local-first.</p>
+<ul>
+<li>No OmniBar account, server, analytics, telemetry, crash reporting or ads.</li>
+<li>Secrets (API keys / OAuth tokens you paste) are stored only in the Windows
+Credential Manager via the OS keyring, used only by the Rust service, and
+never shown in the UI, written to logs, or included in error messages.
+The app is a single native GPUI process &mdash; there is no web renderer.</li>
+<li>Network requests go directly from your machine to the provider endpoints:
+<code>api.anthropic.com</code> (Claude usage), <code>chatgpt.com</code> (Codex usage),
+<code>api.kimi.com</code> (Kimi usages), <code>daily-cloudcode-pa.googleapis.com</code>
+(Antigravity quota summary). No other destination receives your credentials.</li>
+<li>Cached snapshots shown as <code>STALE</code> after a failed refresh live only in
+process memory for the current run.</li>
+<li>Deleting a provider entry in <em>Connect accounts</em> removes its secret from the
+Credential Manager.</li>
+</ul>
+<p>Sanitized snapshots (percentages, plan names, balances, reset times) are
+still account information &mdash; treat screenshots of the panel accordingly.</p>
+</body>
+</html>
