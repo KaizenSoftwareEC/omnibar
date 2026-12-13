@@ -55,7 +55,7 @@
 
 ## 4. Cuentas y proveedores
 
-- [ ] ➕ **Multi-cuenta por proveedor**: hasta 10 cuentas, renombrar/reordenar/borrar (con confirmación), badges de método (Key/OAuth) `[Kimi]` (L)
+- [x] ✅ **Multi-cuenta por proveedor**: hasta 10 cuentas, renombrar/borrar (con confirmación), badges de método (Key/OAuth) `[Kimi]` (L) — registro en `settings.json`, secretos por cuenta en el vault (partidos si son grandes); reordenar por drag diferido (el orden es el del registro/etiqueta)
   - Hoy: exactamente 1 credencial por proveedor (`provider:default` en el vault). Requiere migración sin perder secretos guardados.
 - [ ] ➕ Claves API extra por cuenta (hasta 5) solo para atribuir uso local — solo tiene sentido si se aprueba el escaneo de logs (§7) `[Kimi]` (M)
 - [ ] ➕ **DeepSeek** (saldo CNY total/recargado) y **GLM Coding Plan** (5h/semanal, planes por créditos) como proveedores nuevos `[Kimi]` (M c/u)
@@ -125,7 +125,7 @@
 ## 11. Decisiones de producto a tomar antes de implementar
 
 1. **Logs locales (S3)**: ¿se mantiene "sin escanear CLIs ni logs de sesión"? Bloquea stats de tokens, dashboard Usage & Spend y claves extra de atribución. Pace (§7) NO depende de esto.
-2. **Multi-cuenta**: ¿vale el refactor del vault (hoy 1 credencial/proveedor) y la migración de secretos existentes?
+2. **Multi-cuenta**: ¿vale el refactor del vault (hoy 1 credencial/proveedor) y la migración de secretos existentes? — **Resuelto (2026-12-12): sí, implementado**; la credencial legacy `default` migra transparente como cuenta principal.
 3. **Auto-update**: ¿actualizador propio con feed de GitHub + llave pública, o chequeo manual con badge (estilo Kimi) sin descargar solo?
 4. **Alcance de proveedores**: ¿se suman DeepSeek/GLM (planes con cuota oficial por API) o se sigue con los 4 actuales?
 5. **Plugins/hooks de CodexBar** (JS de usuario, ejecutables por evento): ¿entran alguna vez o quedan fuera de alcance v1? Recomendación: fuera por ahora.
@@ -139,7 +139,7 @@
 | 2 | Refresco adaptativo + display §6 parcial (§5 ✅, §6 ✅/pendiente mixto) |
 | 3 | Hotkey global + CLI `--status` + diagnósticos (§3, §9) ✅ |
 | 4 | Auto-update + distribución (winget/Scoop/portable) + firma (§2) |
-| 5 | Multi-cuenta + proveedores nuevos si se aprueban (§4) |
+| 5 | Multi-cuenta (§4 ✅) + proveedores nuevos si se aprueban (§4) |
 | 6 | Pace/burndown desde historial propio (§7) ✅ |
 | 7 | Widget orb/opacidad/fullscreen + fondo con imagen propia + densidad (§6, §8) |
 | 8 | Solo si se revisa S3: stats locales y Usage & Spend (§7) |

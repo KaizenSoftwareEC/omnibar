@@ -22,6 +22,12 @@ Development history before this changelog existed lives in
   system font families.
 - English/Spanish UI (shared locale dictionaries), per-surface startup toggles (widget/panel),
   low-quota alert threshold, refresh interval setting.
+- Multi-account support (ROADMAP §4): up to 10 accounts per provider with
+  labels, rename/delete (with confirmation), and OAuth/API-key badges.
+  Existing single credentials migrate transparently as the "default"
+  account; secrets stay per-account in the OS vault (split across two
+  entries when large). Panel, detail pages, widget, history, pace and
+  alerts are all account-aware.
 - Pace/burndown (ROADMAP §7): per-window pace state (ahead/on-track/
   behind) from the app's own sampled history, projected exhaustion vs
   reset, and weekday daily targets for monthly quotas — shown in the
