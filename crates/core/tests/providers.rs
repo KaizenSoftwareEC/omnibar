@@ -98,6 +98,34 @@ fn antigravity_groups_remaining_fraction() {
     assert!((snap.windows[0].used_percent - 34.0).abs() < 1e-6);
     assert!((snap.windows[1].used_percent - 75.0).abs() < 1e-6);
     assert_eq!(snap.plan.as_deref(), Some("Google AI Pro"));
+    assert_eq!(snap.windows[0].label, "window.geminiFiveHour");
+    assert_eq!(snap.windows[1].label, "window.geminiWeekly");
+}
+
+#[test]
+fn antigravity_real_groups_map_to_model_labels() {
+    // Live shape: both weekly buckets share displayName "Weekly Limit
+    // Remaining"; the group name is what distinguishes Gemini from
+    // Claude/GPT, so labels must come from group + bucket kind.
+    let v = json!({
+        "groups": [
+            {"displayName": "Gemini Models", "buckets": [
+                {"bucketId": "gemini-weekly", "displayName": "Weekly Limit Remaining", "remainingFraction": 1.0, "resetTime": 1797717091},
+                {"bucketId": "gemini-5h", "displayName": "Five Hour Limit Remaining", "remainingFraction": 1.0, "resetTime": 1797145990}
+            ]},
+            {"displayName": "Claude and GPT models", "buckets": [
+                {"bucketId": "3p-weekly", "displayName": "Weekly Limit Remaining", "remainingFraction": 0.0, "resetTime": 1797284783}
+            ]}
+        ]
+    });
+    let snap = parse_antigravity_quota(&v, None, NOW).unwrap();
+    assert_eq!(snap.windows.len(), 3);
+    assert_eq!(snap.windows[0].label, "window.geminiWeekly");
+    assert_eq!(snap.windows[1].label, "window.geminiFiveHour");
+    assert_eq!(snap.windows[2].label, "window.claudeWeekly");
+    // ids keep the group prefix (history/pace keying unchanged).
+    assert_eq!(snap.windows[2].id, "Claude and GPT models:3p-weekly");
+    assert!((snap.windows[2].used_percent - 100.0).abs() < 1e-6);
 }
 
 #[test]

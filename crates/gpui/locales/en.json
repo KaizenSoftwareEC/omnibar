@@ -33,7 +33,11 @@
     "primary": "primary",
     "secondary": "secondary",
     "codeReview": "code review",
-    "total": "Total quota"
+    "total": "Total quota",
+    "geminiWeekly": "Gemini weekly limit",
+    "geminiFiveHour": "Gemini 5-hour limit",
+    "claudeWeekly": "Claude/GPT weekly limit",
+    "claudeFiveHour": "Claude/GPT 5-hour limit"
   },
   "balance": {
     "extraUsageLeft": "Extra usage left",

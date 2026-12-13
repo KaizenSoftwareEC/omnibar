@@ -424,19 +424,43 @@ pub fn parse_antigravity_quota(
                 .or_else(|| bucket.get("remaining").and_then(|r| get_f64(r, &["value"])));
             let Some(remaining) = remaining else { continue };
             let bucket_id = get_str(bucket, &["bucketId", "id"]).unwrap_or("bucket");
-            let label = get_str(bucket, &["displayName", "label"])
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    if bucket_id.contains("week") || bucket_id.contains("7d") {
-                        "window.7d".into()
-                    } else if bucket_id.contains("session") || bucket_id.contains("5h") {
-                        "window.5h".into()
-                    } else if group_name.is_empty() {
-                        bucket_id.to_string()
-                    } else {
-                        format!("{group_name} · {bucket_id}")
-                    }
-                });
+            // Model-group labels: the API reuses one displayName ("Weekly
+            // Limit Remaining") for both the Gemini and the Claude/GPT
+            // weekly buckets, so derive a localized key from group + kind
+            // instead of surfacing the raw English bucket name.
+            let bucket_lower = bucket_id.to_ascii_lowercase();
+            let group_lower = group_name.to_ascii_lowercase();
+            let kind = if bucket_lower.contains("week") || bucket_lower.contains("7d") {
+                Some("Weekly")
+            } else if bucket_lower.contains("session") || bucket_lower.contains("5h") {
+                Some("FiveHour")
+            } else {
+                None
+            };
+            let label = match (
+                group_lower.contains("gemini"),
+                group_lower.contains("claude") || group_lower.contains("gpt"),
+                kind,
+            ) {
+                (true, _, Some("Weekly")) => "window.geminiWeekly".to_string(),
+                (true, _, Some("FiveHour")) => "window.geminiFiveHour".to_string(),
+                (_, true, Some("Weekly")) => "window.claudeWeekly".to_string(),
+                (_, true, Some("FiveHour")) => "window.claudeFiveHour".to_string(),
+                _ => get_str(bucket, &["displayName", "label"])
+                    .map(str::to_string)
+                    .unwrap_or_else(|| match kind {
+                        Some("Weekly") => "window.7d".to_string(),
+                        Some("FiveHour") => "window.5h".to_string(),
+                        Some(_) => bucket_id.to_string(),
+                        None => {
+                            if group_name.is_empty() {
+                                bucket_id.to_string()
+                            } else {
+                                format!("{group_name} · {bucket_id}")
+                            }
+                        }
+                    }),
+            };
             let reset = bucket
                 .get("resetTime")
                 .or_else(|| bucket.get("reset_time"))
