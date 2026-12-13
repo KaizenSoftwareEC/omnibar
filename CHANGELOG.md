@@ -22,6 +22,12 @@ Development history before this changelog existed lives in
   system font families.
 - English/Spanish UI (shared locale dictionaries), per-surface startup toggles (widget/panel),
   low-quota alert threshold, refresh interval setting.
+- Fase 3 quick wins (ROADMAP §3/§9): local panel shortcuts (Ctrl+1-9,
+  Ctrl+R), recordable global hotkeys for toggling the panel and cycling
+  providers (off by default), headless `omnibar --status` JSON CLI with
+  0/1/2 exit codes, system-language seeding on first launch, diagnostics
+  export (redacted log tail) with open-logs-folder, and portable
+  preferences export/import as JSON.
 - Panel display options (ROADMAP §6): per-window reset captions with
   countdown or clock format, minimal detail mode (short/weekly windows
   only), used-vs-remaining bars with threshold markers, balance/spend

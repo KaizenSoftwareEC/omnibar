@@ -48,10 +48,10 @@
 
 ## 3. Atajos de teclado y CLI `[Ambos]`
 
-- [ ] ➕ **Hotkey global grabable** (ej. `Ctrl+Shift+K`, off por defecto) para mostrar/ocultar el panel `[Kimi]` (M)
-- [ ] ➕ Atajos locales tipo `Ctrl+1..9` para ir a la página del proveedor, `Ctrl+R` refrescar (el menú contextual de navegador ya está suprimido) `[CodexBar]` (S)
-- [ ] ➕ **CLI `--status`**: `omnibar.exe --status` imprime JSON de snapshots, exit codes 0/1/2 `[Kimi]` (M)
-- [ ] ➕ "Cycle provider" (rotar proveedor visible) como segundo atajo global `[CodexBar]` (S)
+- [x] ✅ **Hotkey global grabable** (ej. `Ctrl+Shift+K`, off por defecto) para mostrar/ocultar el panel `[Kimi]` (M) — grabador en Ajustes; hilo de registro propio con relectura de settings
+- [x] ✅ Atajos locales tipo `Ctrl+1..9` para ir a la página del proveedor, `Ctrl+R` refrescar `[CodexBar]` (S) — en el panel con foco
+- [x] ✅ **CLI `--status`**: `omnibar.exe --status` imprime JSON de snapshots, exit codes 0/1/2 `[Kimi]` (M) — 0 todos los configurados Ok, 1 alguno no-Ok, 2 ninguno configurado
+- [x] ✅ "Cycle provider" (rotar proveedor visible) como segundo atajo global `[CodexBar]` (S) — segundo hotkey grabable, off por defecto
 
 ## 4. Cuentas y proveedores
 
@@ -107,12 +107,12 @@
 ## 9. Ajustes: estructura y extras de configuración
 
 - [ ] ➕ Paneles nuevos en Ajustes según features que entren: **Notificaciones**, **Avanzado** (servidor HTTP local, ocultar info personal, deshabilitar keychain), **About** (versión + updates) `[CodexBar]` (M)
-- [ ] ➕ **Diagnósticos**: exportar logs redactados, abrir carpeta de logs `[Kimi]` (S)
-- [ ] ➕ **Preferencias portables**: exportar/importar ajustes JSON (hoy `settings.json` vive en el config dir) `[CodexBar]` (S)
+- [x] ✅ **Diagnósticos**: exportar logs redactados, abrir carpeta de logs `[Kimi]` (S) — exporta omnibar-diagnostics.txt en la carpeta de configuración
+- [x] ✅ **Preferencias portables**: exportar/importar ajustes JSON `[CodexBar]` (S) — exporta omnibar-settings-export.json; importar lee omnibar-settings-import.json de la misma carpeta y reemplaza todo (normalizado)
 - [ ] ➕ Buscador y ordenamiento de la lista de proveedores en Ajustes (alfabético / por reset semanal, filtro "solo habilitados", deshacer orden) `[CodexBar]` (M)
 - [ ] ➕ Reordenar proveedores con drag en Ajustes (el orden alfabético en panel se mantiene) `[CodexBar]` (S)
 - [ ] 🟡 Hoy: sidebar Proveedores/Apariencia/General estilo Gentle Shell (Kimi usa tarjetas colapsables en 1 columna; CodexBar, sidebar con panes — nuestro modelo ya está del lado CodexBar)
-- [ ] ➕ Detección de idioma del sistema al primer arranque (hoy default EN; pendiente histórico) (S)
+- [x] ✅ Detección de idioma del sistema al primer arranque (S) — solo cuando no existe settings.json; es si el idioma UI del SO es español
 
 ## 10. Repo open source (ya configurado, pendiente de validación)
 
@@ -137,7 +137,7 @@
 | 0 | Pushear repo, validar CI + primer release (§10) |
 | 1 | **Alertas completas** (§1) — elegida como primera |
 | 2 | Refresco adaptativo + display §6 parcial (§5 ✅, §6 ✅/pendiente mixto) |
-| 3 | Hotkey global + CLI `--status` + diagnósticos (§3, §9) |
+| 3 | Hotkey global + CLI `--status` + diagnósticos (§3, §9) ✅ |
 | 4 | Auto-update + distribución (winget/Scoop/portable) + firma (§2) |
 | 5 | Multi-cuenta + proveedores nuevos si se aprueban (§4) |
 | 6 | Pace/burndown desde historial propio (§7) |
