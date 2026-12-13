@@ -120,7 +120,17 @@ pub fn credential_expiries(state: &AppState) -> HashMap<ProviderId, Option<i64>>
     ProviderId::all_ordered()
         .into_iter()
         .map(|p| {
-            let exp = load_stored_credential(state, p).and_then(|c| c.expires_at_unix);
+            // Providers with a refresh token renew silently (Kimi access
+            // tokens live ~15 min), so warning on access-token expiry
+            // would spam on every rotation. Only warn when there is no
+            // refresh token to renew with.
+            let exp = load_stored_credential(state, p).and_then(|c| {
+                if c.refresh_token.is_some() {
+                    None
+                } else {
+                    c.expires_at_unix
+                }
+            });
             (p, exp)
         })
         .collect()
