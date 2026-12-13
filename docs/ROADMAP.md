@@ -83,7 +83,7 @@
 - [x] ✅ Formato de reset elegible: **countdown vs hora de reloj** `[CodexBar]` (S) — las cards ahora muestran la renovación por ventana (antes no se mostraba); reloj = hora local HH:MM
 - [x] ✅ Barras "como restante / como usado", marcadores de umbral sobre las barras, toggles de mostrar créditos/saldos/gastos `[CodexBar]` (S) — el modo usado también cambia el % numérico; marcador en el umbral efectivo por ventana
 - [x] ✅ Layout del Overview **Detailed/Compact** y máximo de proveedores visibles (hasta 6) `[CodexBar]` (S) — el máximo acota las cards del overview; las páginas de detalle no cambian
-- [ ] ➕ Layout multi-cuenta Segmented/Stacked — depende de §4 `[CodexBar]` (M)
+- [x] ✅ Layout multi-cuenta Segmented/Stacked — depende de §4 `[CodexBar]` (M) — setting `multi_account_layout` en Ajustes → General: Segmented = una card por cuenta (default), Stacked = una card por proveedor con un bloque por cuenta adentro (chip + barras; click abre el detalle de esa cuenta)
 
 ## 7. Historial, analytics y pace
 
