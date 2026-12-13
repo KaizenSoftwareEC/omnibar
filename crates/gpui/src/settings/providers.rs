@@ -305,7 +305,7 @@ impl SettingsView {
                                     },
                                 )),
                             )
-                            .child(if account_count < 10 {
+                            .child(if existing_ids.len() < MAX_ACCOUNTS_PER_PROVIDER {
                                 let ids_c = existing_ids.clone();
                                 div().child(
                                     Button::new(SharedString::from(format!(
@@ -419,7 +419,6 @@ impl SettingsView {
                 } else {
                     pick_btn.secondary()
                 };
-                let already = configured.iter().any(|x| x.provider == provider);
                 let ids_for_gen: Vec<String> = {
                     let mut ids: Vec<String> = configured
                         .iter()
@@ -433,6 +432,10 @@ impl SettingsView {
                     }
                     ids
                 };
+                // Any existing account (configured snapshot OR registry
+                // entry) means the picker must mint a fresh account id,
+                // never reuse the legacy "default" slot.
+                let already = !ids_for_gen.is_empty();
                 row = row.child(pick_btn.on_click(cx.listener(
                     move |this, _event, _window, cx| {
                         this.selected = Some(provider);

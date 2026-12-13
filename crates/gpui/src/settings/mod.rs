@@ -23,10 +23,11 @@ use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::IndexPath;
 use gpui_component::Sizable;
 use service::{
-    auth_login_status, cancel_login, complete_claude_login, compute_snapshots, current_settings,
-    import_settings, list_fonts, settings_update, start_antigravity_login, start_claude_login,
-    start_codex_login, start_kimi_login, store_tokens_for, AccountMeta, AppSettings, AppState,
-    ProviderAlertSetting, SettingsPatch,
+    account_slot_available, auth_login_status, cancel_login, complete_claude_login,
+    compute_snapshots, current_settings, import_settings, list_fonts, settings_update,
+    start_antigravity_login, start_claude_login, start_codex_login, start_kimi_login,
+    store_tokens_for, AccountMeta, AppSettings, AppState, ProviderAlertSetting, SettingsPatch,
+    MAX_ACCOUNTS_PER_PROVIDER,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -593,6 +594,13 @@ impl SettingsView {
         }
         let account = self.form_account();
         let label = self.form_label(cx);
+        // Refuse a new account beyond the cap before writing any secret
+        // (service storage enforces the same guard for token sets).
+        if !account_slot_available(&self.state, provider, &account) {
+            self.message = Some(self.t("settings.saveFailed"));
+            cx.notify();
+            return;
+        }
         // Pasted TokenSet JSON goes through the shared (split-aware) token
         // storage; anything else is a raw key stored as-is for this account.
         let stored: Result<(), String> = match serde_json::from_str::<core::auth::TokenSet>(&secret)

@@ -135,12 +135,83 @@ pub(crate) async fn post_json(
     Ok((status, value))
 }
 
+/// Whether storing a credential for `account_id` would stay within the
+/// per-provider account cap. The legacy `default` account always fits (it
+/// resolves implicitly), as does an already-registered account; a *new*
+/// account fits only while the effective count — registry entries plus
+/// the implicit `default` when it holds a credential — is below the cap.
+/// Pure decision over the registry snapshot so callers (paste-key flow)
+/// can refuse *before* writing a secret that normalization would orphan.
+pub fn account_slot_available(state: &AppState, provider: ProviderId, account_id: &str) -> bool {
+    if account_id == "default" {
+        return true;
+    }
+    let settings = crate::settings::current_settings(state);
+    let vault = provider.vault_id();
+    let mut registered: Vec<&str> = settings
+        .provider_accounts
+        .iter()
+        .filter(|a| a.provider == vault)
+        .map(|a| a.id.as_str())
+        .collect();
+    if registered.contains(&account_id) {
+        return true;
+    }
+    let has_default_credential = state
+        .store
+        .get(provider, "default")
+        .ok()
+        .flatten()
+        .is_some_and(|v| !v.trim().is_empty());
+    if has_default_credential && !registered.contains(&"default") {
+        registered.push("default");
+    }
+    registered.len() < crate::settings::MAX_ACCOUNTS_PER_PROVIDER
+}
+
+/// Persist registry metadata for a freshly stored non-default account.
+/// Done service-side (not left to the Settings UI poll loop) so a login
+/// that completes after Settings closed cannot orphan its credential:
+/// resolution only sees registered accounts plus the implicit `default`.
+/// An existing entry keeps its label (the UI may refine it afterwards).
+fn register_stored_account(state: &AppState, provider: ProviderId, account_id: &str) {
+    if account_id == "default" {
+        return;
+    }
+    let vault = provider.vault_id().to_string();
+    let mut accounts = crate::settings::current_settings(state).provider_accounts;
+    if accounts
+        .iter()
+        .any(|a| a.provider == vault && a.id == account_id)
+    {
+        return;
+    }
+    accounts.push(crate::settings::AccountMeta {
+        provider: vault,
+        id: account_id.to_string(),
+        label: None,
+    });
+    let _ = crate::settings::settings_update(
+        state,
+        crate::settings::SettingsPatch {
+            provider_accounts: Some(accounts),
+            ..Default::default()
+        },
+    );
+}
+
 pub fn store_tokens_for(
     state: &AppState,
     provider: ProviderId,
     account_id: &str,
     tokens: &TokenSet,
 ) -> Result<(), String> {
+    // Refuse a brand-new account beyond the cap *before* writing any
+    // secret: registry normalization would silently drop its metadata
+    // and orphan the vault entry while the flow reported success.
+    if !account_slot_available(state, provider, account_id) {
+        return Err("account limit reached for provider".to_string());
+    }
     // Stamp the absolute expiry at store time so later reads can warn about
     // credentials nearing expiry (ROADMAP §1). Relative `expires_in_secs`
     // alone cannot be turned back into a deadline.
@@ -168,6 +239,9 @@ pub fn store_tokens_for(
             let _ = state.store.delete(provider, &refresh_key);
         }
     }
+    // Register service-side so resolution can see this account even if
+    // the Settings UI that started the login is already gone.
+    register_stored_account(state, provider, account_id);
     Ok(())
 }
 
@@ -403,6 +477,74 @@ mod tests {
         assert_eq!(cred.access_token.len(), 1500);
         assert_eq!(cred.refresh_token, None);
         assert_eq!(cred.expires_at_unix, Some(99));
+    }
+
+    #[test]
+    fn account_slot_and_registration_respect_cap() {
+        use core::ProviderId;
+        let st = crate::state::AppState::new();
+        // Fresh provider: a new account fits, and service-side
+        // registration makes it resolvable without any UI poll.
+        assert!(super::account_slot_available(
+            &st,
+            ProviderId::Kimi,
+            "acc-1"
+        ));
+        super::register_stored_account(&st, ProviderId::Kimi, "acc-1");
+        let accounts = crate::settings::current_settings(&st).provider_accounts;
+        assert!(accounts
+            .iter()
+            .any(|a| a.provider == "kimi" && a.id == "acc-1" && a.label.is_none()));
+        // Legacy default never needs registration and always fits.
+        super::register_stored_account(&st, ProviderId::Kimi, "default");
+        assert!(super::account_slot_available(
+            &st,
+            ProviderId::Kimi,
+            "default"
+        ));
+        assert!(!crate::settings::current_settings(&st)
+            .provider_accounts
+            .iter()
+            .any(|a| a.id == "default"));
+        // At the cap a *new* account is refused, existing ones still fit.
+        let mut full: Vec<crate::settings::AccountMeta> = vec![crate::settings::AccountMeta {
+            provider: "kimi".to_string(),
+            id: "acc-1".to_string(),
+            label: Some("mine".to_string()),
+        }];
+        full.extend((2..=10).map(|i| crate::settings::AccountMeta {
+            provider: "kimi".to_string(),
+            id: format!("acc-{i:02}"),
+            label: None,
+        }));
+        crate::settings::settings_update(
+            &st,
+            crate::settings::SettingsPatch {
+                provider_accounts: Some(full),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!super::account_slot_available(
+            &st,
+            ProviderId::Kimi,
+            "acc-new"
+        ));
+        assert!(super::account_slot_available(
+            &st,
+            ProviderId::Kimi,
+            "acc-1"
+        ));
+        // Re-registering an existing account preserves its label.
+        super::register_stored_account(&st, ProviderId::Kimi, "acc-1");
+        let accounts = crate::settings::current_settings(&st).provider_accounts;
+        assert_eq!(
+            accounts
+                .iter()
+                .find(|a| a.id == "acc-1")
+                .and_then(|a| a.label.as_deref()),
+            Some("mine")
+        );
     }
 
     #[test]

@@ -129,6 +129,10 @@ fn clean_threshold(v: Option<f64>) -> Option<f64> {
 /// One registered provider account (multi-account, ROADMAP §4). The id is
 /// the vault account name ("default" for the legacy single credential,
 /// generated ids for additional accounts); the label is display-only.
+/// Hard cap on accounts per provider (ROADMAP §4). The implicit legacy
+/// `default` account counts toward the cap when it carries a credential.
+pub const MAX_ACCOUNTS_PER_PROVIDER: usize = 10;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccountMeta {
@@ -439,7 +443,7 @@ impl AppSettings {
                     continue;
                 }
                 let c = counts.entry(a.provider.clone()).or_insert(0);
-                if *c >= 10 {
+                if *c >= MAX_ACCOUNTS_PER_PROVIDER {
                     continue;
                 }
                 *c += 1;
