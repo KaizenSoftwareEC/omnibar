@@ -95,12 +95,8 @@ fn window_bars(
     snap.windows
         .iter()
         .filter_map(|w| {
-            // Optional per-kind filters from Settings → General → Widget.
-            let shown = match core::alerts::classify_window(&w.id, w.window_seconds) {
-                core::alerts::WindowKind::Session => settings.widget_show_session,
-                core::alerts::WindowKind::Weekly => settings.widget_show_weekly,
-                core::alerts::WindowKind::Other => settings.widget_show_other,
-            };
+            // Optional per-kind filters (Settings → Barrita → Funcionalidad).
+            let shown = crate::panel::kind_visible(settings, w);
             if !shown {
                 return None;
             }

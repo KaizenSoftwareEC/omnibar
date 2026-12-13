@@ -271,9 +271,10 @@ impl PanelView {
             .windows
             .iter()
             .filter(|window| {
-                !(minimal_detail
-                    && core::alerts::classify_window(&window.id, window.window_seconds)
-                        == core::alerts::WindowKind::Other)
+                kind_visible(settings, window)
+                    && !(minimal_detail
+                        && core::alerts::classify_window(&window.id, window.window_seconds)
+                            == core::alerts::WindowKind::Other)
             })
             .collect();
         // Multi-model providers (Antigravity): label each model group
@@ -869,7 +870,14 @@ impl PanelView {
             let reports = core::pace::compute_pace(snap, &samples, now);
             let visible: Vec<&core::pace::PaceReport> = reports
                 .iter()
-                .filter(|r| r.state != core::pace::PaceState::Unknown)
+                .filter(|r| {
+                    r.state != core::pace::PaceState::Unknown
+                        && snap
+                            .windows
+                            .iter()
+                            .find(|w| w.id == r.window_id)
+                            .map_or(true, |w| kind_visible(&settings, w))
+                })
                 .collect();
             if !visible.is_empty() {
                 let mut pace_pane = div()
@@ -933,14 +941,19 @@ impl PanelView {
                     .to_lowercase()
                     .contains("session")
         };
-        let long = snap.windows.iter().find(|w| is_long(w));
-        let short = snap
+        let visible_windows: Vec<&core::QuotaWindow> = snap
             .windows
             .iter()
-            .find(|w| Some(w.id.as_str()) != long.map(|l| l.id.as_str()) && is_short(w));
+            .filter(|w| kind_visible(&settings, w))
+            .collect();
+        let long = visible_windows.iter().find(|w| is_long(w)).copied();
+        let short = visible_windows
+            .iter()
+            .find(|w| Some(w.id.as_str()) != long.map(|l| l.id.as_str()) && is_short(w))
+            .copied();
         let picked: Vec<&core::QuotaWindow> = [short, long].into_iter().flatten().collect();
         let picked: Vec<&core::QuotaWindow> = if picked.is_empty() {
-            snap.windows.iter().take(2).collect()
+            visible_windows.iter().take(2).copied().collect()
         } else {
             picked
         };
@@ -1030,6 +1043,7 @@ impl PanelView {
         if let Some(primary) = snap
             .windows
             .iter()
+            .filter(|w| kind_visible(&settings, w))
             .max_by_key(|w| w.window_seconds.unwrap_or(0))
         {
             let deltas =
@@ -1187,6 +1201,16 @@ fn group_label_key(group: &str) -> Option<&'static str> {
         Some("window.groupClaudeGpt")
     } else {
         None
+    }
+}
+
+/// Whether a window kind is currently shown (Settings → Barrita →
+/// Funcionalidad toggles; shared by panel cards and the widget).
+pub(crate) fn kind_visible(settings: &service::AppSettings, window: &core::QuotaWindow) -> bool {
+    match core::alerts::classify_window(&window.id, window.window_seconds) {
+        core::alerts::WindowKind::Session => settings.widget_show_session,
+        core::alerts::WindowKind::Weekly => settings.widget_show_weekly,
+        core::alerts::WindowKind::Other => settings.widget_show_other,
     }
 }
 
@@ -1829,8 +1853,8 @@ mod tests {
 mod pace_display_tests {
     use super::{
         anim_duration_ms, anim_offset, card_is_critical, ease_out_cubic, group_label_key,
-        next_cycle_index, pace_line, pace_window_label, page_after_step, prev_cycle_index,
-        short_kind_key, swipe_page, window_group,
+        kind_visible, next_cycle_index, pace_line, pace_window_label, page_after_step,
+        prev_cycle_index, short_kind_key, swipe_page, window_group,
     };
     use crate::i18n::Locales;
     use core::alerts::AlertConfig;
@@ -1918,6 +1942,27 @@ mod pace_display_tests {
             ("Mon".to_string(), "9".to_string())
         );
         assert_eq!(super::weekday_parts("x"), ("x".to_string(), String::new()));
+    }
+
+    #[test]
+    fn kind_visible_follows_widget_toggles() {
+        let win = |secs: u64| QuotaWindow {
+            id: "x".into(),
+            label: "x".into(),
+            used_percent: 0.0,
+            resets_at_unix: None,
+            window_seconds: Some(secs),
+        };
+        let mut settings = service::AppSettings::default();
+        assert!(kind_visible(&settings, &win(604800)));
+        settings.widget_show_weekly = false;
+        assert!(!kind_visible(&settings, &win(604800)));
+        assert!(kind_visible(&settings, &win(18000)));
+        settings.widget_show_session = false;
+        assert!(!kind_visible(&settings, &win(18000)));
+        assert!(kind_visible(&settings, &win(2592000)));
+        settings.widget_show_other = false;
+        assert!(!kind_visible(&settings, &win(2592000)));
     }
 
     #[test]

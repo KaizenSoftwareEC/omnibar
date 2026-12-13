@@ -186,7 +186,7 @@
     "descKeys": "Panel shortcuts and recordable global hotkeys.",
     "descData": "Diagnostics, logs and portable preferences.",
     "descWidgetStyle": "Widget background, border, icon and bar translucency.",
-    "descWidgetFunction": "Which limits the widget shows and how its window behaves.",
+    "descWidgetFunction": "Which limits are shown in the widget and panel, and how its window behaves.",
     "navAccounts": "Accounts",
     "navStartup": "Startup",
     "navRefresh": "Refresh",

@@ -186,7 +186,7 @@
     "descKeys": "Atajos del panel y hotkeys globales grabables.",
     "descData": "Diagnósticos, registros y preferencias portables.",
     "descWidgetStyle": "Translucidez del fondo, bordes, iconos y barras de la barrita.",
-    "descWidgetFunction": "Qué límites muestra la barrita y cómo se comporta su ventana.",
+    "descWidgetFunction": "Qué límites se ven en la barrita y en el panel, y cómo se comporta su ventana.",
     "navAccounts": "Cuentas",
     "navStartup": "Arranque",
     "navRefresh": "Refresco",
