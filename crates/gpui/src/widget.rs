@@ -1,6 +1,7 @@
-//! GPUI widget bar: fixed 288×72 surface with per-provider mini
-//! segments (brand code + tightest-window bar) and the worst-provider
-//! line. Draggable by the surface itself (clicks after a >6px drag are
+//! GPUI widget bar: 288px-wide surface (height grows with the tallest
+//! window stack) with per-account mini segments (brand icon + one
+//! stacked bar per quota window) and the worst-provider line.
+//! Draggable by the surface itself (clicks after a >6px drag are
 //! suppressed); a plain click opens the panel. Sparkline/chart detail is
 //! T12; the bar itself is the at-a-glance surface.
 
@@ -56,6 +57,29 @@ impl WidgetView {
     }
 }
 
+/// One stacked mini-bar per quota window, in snapshot order (Antigravity:
+/// Gemini weekly, Gemini 5h, Claude/GPT weekly). Each entry is
+/// (remaining %, below-threshold) so color is decided per window, not by
+/// the tightest one. A windowless snapshot keeps the single full bar.
+fn window_bars(snap: &ProviderSnapshot, alert_cfg: &core::alerts::AlertConfig) -> Vec<(f64, bool)> {
+    if snap.windows.is_empty() {
+        return vec![(100.0, false)];
+    }
+    snap.windows
+        .iter()
+        .map(|w| {
+            let remaining = w.remaining_percent();
+            let below = alert_cfg
+                .threshold_for(
+                    snap.provider,
+                    core::alerts::classify_window(&w.id, w.window_seconds),
+                )
+                .is_some_and(|t| remaining < t);
+            (remaining, below)
+        })
+        .collect()
+}
+
 impl Render for WidgetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_started = std::time::Instant::now();
@@ -99,19 +123,26 @@ impl Render for WidgetView {
                     worst_win = Some((snap.provider, snap.account_id.clone(), w.id.clone()));
                 }
             }
-            let below_threshold = tightest.is_some_and(|w| {
-                alert_cfg
-                    .threshold_for(
-                        snap.provider,
-                        core::alerts::classify_window(&w.id, w.window_seconds),
-                    )
-                    .is_some_and(|t| remaining < t)
-            });
-            let fill = if below_threshold {
-                t.critical
-            } else {
-                t.accent
-            };
+            // Stack one mini-bar per window (Gemini above Claude on
+            // Antigravity) instead of only the tightest window.
+            let mut bars = div().flex().flex_col().gap_1();
+            for (bar_remaining, below) in window_bars(snap, &alert_cfg) {
+                let fill = if below { t.critical } else { t.accent };
+                bars = bars.child(
+                    div()
+                        .w(px(44.0))
+                        .h(px(4.0))
+                        .rounded_full()
+                        .bg(rgb(t.bar_track))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(px(44.0 * (bar_remaining / 100.0) as f32))
+                                .rounded_full()
+                                .bg(rgb(fill)),
+                        ),
+                );
+            }
             segments = segments.child(
                 div()
                     .w(px(52.0))
@@ -120,20 +151,7 @@ impl Render for WidgetView {
                     .items_center()
                     .gap_1()
                     .child(crate::panel::provider_icon(snap.provider))
-                    .child(
-                        div()
-                            .w(px(44.0))
-                            .h(px(6.0))
-                            .rounded_full()
-                            .bg(rgb(t.bar_track))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(px(44.0 * (remaining / 100.0) as f32))
-                                    .rounded_full()
-                                    .bg(rgb(fill)),
-                            ),
-                    ),
+                    .child(bars),
             );
         }
         if configured.is_empty() {
@@ -253,6 +271,57 @@ impl Render for WidgetView {
             "render done"
         );
         element
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_bars;
+    use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
+
+    fn snap(windows: Vec<QuotaWindow>) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider: ProviderId::Antigravity,
+            account_id: "default".to_string(),
+            account_label: None,
+            auth_method: Some("oauth".to_string()),
+            plan: None,
+            windows,
+            balances: vec![],
+            status: SnapshotStatus::Ok,
+            fetched_at_unix: 0,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        }
+    }
+
+    fn win(id: &str, used: f64) -> QuotaWindow {
+        QuotaWindow {
+            id: id.to_string(),
+            label: id.to_string(),
+            used_percent: used,
+            resets_at_unix: None,
+            window_seconds: None,
+        }
+    }
+
+    #[test]
+    fn window_bars_stack_every_window_in_order_with_per_window_threshold() {
+        // Antigravity shape: Gemini weekly on top, Gemini 5h, then the
+        // Claude/GPT weekly bucket — each bar flags its own threshold.
+        let s = snap(vec![
+            win("Gemini Models:gemini-weekly", 30.0),
+            win("Gemini Models:gemini-5h", 95.0),
+            win("Claude and GPT models:3p-weekly", 100.0),
+        ]);
+        let cfg = core::alerts::AlertConfig::default();
+        assert_eq!(
+            window_bars(&s, &cfg),
+            vec![(70.0, false), (5.0, true), (0.0, true)]
+        );
+        // No windows: a single full placeholder bar, as before.
+        assert_eq!(window_bars(&snap(vec![]), &cfg), vec![(100.0, false)]);
     }
 }
 

@@ -559,17 +559,31 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
     if let Ok(mut opening) = shell.widget_opening.lock() {
         *opening = true;
     }
+    // Height grows with the tallest window stack (Antigravity shows up
+    // to 4 bars per account); 72px is the single-bar baseline.
+    let max_windows = shell
+        .last_snapshots
+        .lock()
+        .map(|g| {
+            core::configured_panel_snapshots(&g)
+                .iter()
+                .map(|s| s.windows.len())
+                .max()
+                .unwrap_or(1)
+        })
+        .unwrap_or(1);
+    let height = 72.0 + ((max_windows.saturating_sub(1) as f32) * 8.0).min(24.0);
     let bounds = match current_settings(&shell.service).widget_position {
         Some((x, y)) => WindowBounds::Windowed(Bounds {
             origin: point(px(x as f32), px(y as f32)),
-            size: size(px(288.0), px(72.0)),
+            size: size(px(288.0), px(height)),
         }),
-        None => match spawn_position(None, 288, 72) {
+        None => match spawn_position(None, 288, height.round() as i32) {
             Some((x, y)) => WindowBounds::Windowed(Bounds {
                 origin: point(px(x as f32), px(y as f32)),
-                size: size(px(288.0), px(72.0)),
+                size: size(px(288.0), px(height)),
             }),
-            None => WindowBounds::Windowed(Bounds::centered(None, size(px(288.0), px(72.0)), cx)),
+            None => WindowBounds::Windowed(Bounds::centered(None, size(px(288.0), px(height)), cx)),
         },
     };
     let shell_c = shell.clone();
