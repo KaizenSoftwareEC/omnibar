@@ -602,6 +602,85 @@ impl SettingsView {
                             ),
                     ),
             )
+            .child(div().text_base().child(self.t("settings.diagnostics")))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.text_dim))
+                    .child(self.t("settings.importPrefsHint")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        Button::new("diagnostics-export")
+                            .label(self.t("settings.exportDiagnostics"))
+                            .small()
+                            .compact()
+                            .secondary()
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                match write_diagnostics(this) {
+                                    Ok(path) => this.message = Some(path.display().to_string()),
+                                    Err(_) => this.message = Some(this.t("settings.configFailed")),
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("open-logs-folder")
+                            .label(self.t("settings.openLogsFolder"))
+                            .small()
+                            .compact()
+                            .secondary()
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                if open_config_dir() {
+                                    this.message = Some(this.t("settings.configSaved"));
+                                } else {
+                                    this.message = Some(this.t("settings.configFailed"));
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("prefs-export")
+                            .label(self.t("settings.exportPrefs"))
+                            .small()
+                            .compact()
+                            .secondary()
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                match write_preferences_export(this) {
+                                    Ok(path) => this.message = Some(path.display().to_string()),
+                                    Err(_) => this.message = Some(this.t("settings.configFailed")),
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("prefs-import")
+                            .label(self.t("settings.importPrefs"))
+                            .small()
+                            .compact()
+                            .primary()
+                            .on_click(cx.listener(|this, _event, _window, cx| {
+                                match read_preferences_import(&this.state) {
+                                    Ok(imported) => {
+                                        if import_settings(&this.state, imported.clone()).is_ok() {
+                                            this.apply(patch_from_imported(&imported), cx);
+                                        } else {
+                                            this.message = Some(this.t("settings.configFailed"));
+                                            cx.notify();
+                                        }
+                                    }
+                                    Err(_) => {
+                                        this.message = Some(this.t("settings.configFailed"));
+                                        cx.notify();
+                                    }
+                                }
+                            })),
+                    ),
+            )
             .child(div().text_base().child(self.t("settings.surfaces")))
             .child(
                 div()
@@ -669,5 +748,136 @@ impl SettingsView {
                     ),
             );
         pane
+    }
+}
+
+/// Redact a single log line at the first token/secret-looking key.
+fn redact_log_line(line: &str) -> String {
+    let lower = line.to_lowercase();
+    for marker in [
+        "access_token",
+        "refresh_token",
+        "authorization",
+        "password",
+        "secret",
+    ] {
+        if let Some(pos) = lower.find(marker) {
+            let rest = &line[pos..];
+            if let Some(sep) = rest.find([':', '=']) {
+                return format!("{} ***", &line[..pos + sep + 1]);
+            }
+        }
+    }
+    line.to_string()
+}
+
+/// Write the diagnostics bundle (system summary + redacted log tail) into
+/// the config dir, following the CSV export pattern. Contains no secrets:
+/// settings carry no credentials and log lines are redacted above.
+fn write_diagnostics(view: &SettingsView) -> Result<std::path::PathBuf, String> {
+    let dir = crate::config_dir().ok_or_else(|| "no config dir".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let settings = current_settings(&view.state);
+    let mut out = format!(
+        "OmniBar diagnostics\nversion: {}\nos: {}/{}\nlanguage: {}\n\nproviders:\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        settings.language
+    );
+    for snap in configured_panel_snapshots(&view.snapshots) {
+        let worst = snap
+            .worst_remaining_percent()
+            .map(|p| format!("{p:.0}%"))
+            .unwrap_or_else(|| "-".to_string());
+        out.push_str(&format!(
+            "- {} {:?} worst={}\n",
+            snap.provider.display_name(),
+            snap.status,
+            worst
+        ));
+    }
+    out.push_str("\nsettings:\n");
+    out.push_str(&serde_json::to_string_pretty(&settings).unwrap_or_default());
+    out.push_str("\n\nlog tail (redacted):\n");
+    let log = std::fs::read_to_string(dir.join("omnibar.log")).unwrap_or_default();
+    let tail: Vec<&str> = log.lines().rev().take(200).collect();
+    for line in tail.iter().rev() {
+        out.push_str(&redact_log_line(line));
+        out.push('\n');
+    }
+    let path = dir.join("omnibar-diagnostics.txt");
+    std::fs::write(&path, out).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+fn open_config_dir() -> bool {
+    let Some(dir) = crate::config_dir() else {
+        return false;
+    };
+    #[cfg(windows)]
+    let spawned = std::process::Command::new("explorer").arg(&dir).spawn();
+    #[cfg(not(windows))]
+    let spawned = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    spawned.is_ok()
+}
+
+fn write_preferences_export(view: &SettingsView) -> Result<std::path::PathBuf, String> {
+    let dir = crate::config_dir().ok_or_else(|| "no config dir".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("omnibar-settings-export.json");
+    let text =
+        serde_json::to_string_pretty(&current_settings(&view.state)).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+fn read_preferences_import(state: &AppState) -> Result<AppSettings, String> {
+    let _ = state;
+    let dir = crate::config_dir().ok_or_else(|| "no config dir".to_string())?;
+    let text = std::fs::read_to_string(dir.join("omnibar-settings-import.json"))
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str::<AppSettings>(&text).map_err(|e| e.to_string())
+}
+
+/// Map a whole imported settings value onto the patch the view applies, so
+/// the usual apply side effects (theme, repaint, saved message) run once.
+fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
+    SettingsPatch {
+        language: Some(s.language.clone()),
+        theme: Some(s.theme.clone()),
+        font: Some(s.font.clone()),
+        mono_font: Some(s.mono_font.clone()),
+        font_weight: Some(s.font_weight),
+        font_style: Some(s.font_style.clone()),
+        font_size: Some(s.font_size),
+        mono_font_size: Some(s.mono_font_size),
+        line_height: Some(s.line_height),
+        refresh_interval_minutes: Some(s.refresh_interval_minutes),
+        low_power_enabled: Some(s.low_power_enabled),
+        refresh_adaptive_enabled: Some(s.refresh_adaptive_enabled),
+        refresh_on_panel_open: Some(s.refresh_on_panel_open),
+        reset_format: Some(s.reset_format.clone()),
+        minimal_mode: Some(s.minimal_mode),
+        bars_show_used: Some(s.bars_show_used),
+        show_threshold_markers: Some(s.show_threshold_markers),
+        show_balances: Some(s.show_balances),
+        show_spend: Some(s.show_spend),
+        overview_layout: Some(s.overview_layout.clone()),
+        overview_max_providers: Some(s.overview_max_providers),
+        hotkey_panel_enabled: Some(s.hotkey_panel_enabled),
+        hotkey_panel_combo: Some(s.hotkey_panel_combo.clone()),
+        hotkey_cycle_enabled: Some(s.hotkey_cycle_enabled),
+        hotkey_cycle_combo: Some(s.hotkey_cycle_combo.clone()),
+        alert_threshold_percent: Some(s.alert_threshold_percent),
+        alerts_toast_enabled: Some(s.alerts_toast_enabled),
+        alerts_sound_enabled: Some(s.alerts_sound_enabled),
+        alerts_overlay_enabled: Some(s.alerts_overlay_enabled),
+        alert_session_threshold_percent: Some(s.alert_session_threshold_percent),
+        alert_weekly_threshold_percent: Some(s.alert_weekly_threshold_percent),
+        provider_thresholds: Some(s.provider_thresholds.clone()),
+        widget_on_startup: Some(s.widget_on_startup),
+        panel_on_startup: Some(s.panel_on_startup),
+        widget_position: Some(s.widget_position),
     }
 }

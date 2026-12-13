@@ -24,8 +24,9 @@ use gpui_component::IndexPath;
 use gpui_component::Sizable;
 use service::{
     auth_login_status, cancel_login, complete_claude_login, compute_snapshots, current_settings,
-    list_fonts, settings_update, start_antigravity_login, start_claude_login, start_codex_login,
-    start_kimi_login, AppState, ProviderAlertSetting, SettingsPatch,
+    import_settings, list_fonts, settings_update, start_antigravity_login, start_claude_login,
+    start_codex_login, start_kimi_login, AppSettings, AppState, ProviderAlertSetting,
+    SettingsPatch,
 };
 use std::collections::HashMap;
 use std::sync::Arc;

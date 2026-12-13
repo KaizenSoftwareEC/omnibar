@@ -124,6 +124,31 @@ fn run_status_cli() -> i32 {
     }
 }
 
+/// OS UI language for first-launch seeding: Spanish locales → "es", else "en".
+fn detected_system_language() -> &'static str {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Globalization::GetUserDefaultUILanguage;
+        let lang = unsafe { GetUserDefaultUILanguage() };
+        // PRIMARYLANGID (low 10 bits) 0x04 = Spanish.
+        if lang & 0x3ff == 0x04 {
+            return "es";
+        }
+        return "en";
+    }
+    #[cfg(not(windows))]
+    {
+        let lang = std::env::var("LC_ALL")
+            .or_else(|_| std::env::var("LANG"))
+            .unwrap_or_default();
+        if lang.to_lowercase().starts_with("es") {
+            "es"
+        } else {
+            "en"
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--status") {
@@ -152,8 +177,25 @@ Usage:
             // app-config dir, credentials in the OS vault. The app lives
             // tray-only until a surface opens.
             let state = Arc::new(AppState::new());
+            // First launch (no settings file yet): seed the UI language from
+            // the OS instead of the English default (ROADMAP §9).
+            let first_launch = config_dir()
+                .map(|d| !d.join("settings.json").exists())
+                .unwrap_or(false);
             if let Some(dir) = config_dir() {
                 state.load_from_config_dir(&dir);
+            }
+            if first_launch {
+                let detected = detected_system_language();
+                if detected != current_settings(&state).language {
+                    let _ = service::settings_update(
+                        &state,
+                        service::SettingsPatch {
+                            language: Some(detected.to_string()),
+                            ..Default::default()
+                        },
+                    );
+                }
             }
             let shell = Arc::new(Shell::new(state));
             {

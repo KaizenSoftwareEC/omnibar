@@ -500,6 +500,17 @@ pub struct SettingsPatch {
     pub widget_position: Option<Option<(i32, i32)>>,
 }
 
+/// Replace all settings wholesale with imported ones (portable preferences,
+/// ROADMAP §9): normalized and persisted exactly like a patch update.
+pub fn import_settings(state: &AppState, imported: AppSettings) -> Result<AppSettings, String> {
+    let updated = imported.normalized();
+    if let Ok(mut guard) = state.settings.lock() {
+        *guard = updated.clone();
+    }
+    persist_settings(state, &updated)?;
+    Ok(updated)
+}
+
 /// Merge-update persisted settings. Shells own side effects (events,
 /// tray rebuilds).
 pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSettings, String> {
@@ -874,6 +885,22 @@ mod tests {
         assert!(!updated.show_threshold_markers && !updated.show_balances && !updated.show_spend);
         assert_eq!(updated.overview_layout, "compact");
         assert_eq!(updated.overview_max_providers, 2);
+    }
+
+    #[test]
+    fn import_settings_replaces_and_normalizes() {
+        let state = AppState::new();
+        let imported: AppSettings = serde_json::from_str::<AppSettings>(
+            r#"{"language":"es","refresh_interval_minutes":7,"overview_layout":"wide","hotkey_panel_enabled":true,"hotkey_panel_combo":"SHIFT+CTRL+P"}"#,
+        )
+        .unwrap();
+        let saved = import_settings(&state, imported).unwrap();
+        assert_eq!(saved.language, "es");
+        assert_eq!(saved.refresh_interval_minutes, 5);
+        assert_eq!(saved.overview_layout, "detailed");
+        assert_eq!(saved.hotkey_panel_combo, "ctrl+shift+p");
+        assert!(saved.hotkey_panel_enabled);
+        assert_eq!(current_settings(&state).overview_layout, "detailed");
     }
 
     #[test]
