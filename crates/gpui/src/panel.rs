@@ -1547,13 +1547,7 @@ impl Render for PanelView {
                     .gap_1()
                     .px_3()
                     .pb_2()
-                    .child(dots)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.text_dim))
-                            .child(self.locales.t(&self.lang, "app.footer")),
-                    ),
+                    .child(dots),
             );
         tracing::debug!(
             surface = "panel",

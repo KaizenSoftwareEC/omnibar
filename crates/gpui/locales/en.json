@@ -6,8 +6,7 @@
     "theme": "Theme",
     "language": "Language",
     "loading": "Loading quotas…",
-    "empty": "No data yet. Open the desktop app and sign in to see your usage.",
-    "footer": "Your data stays on your computer · No tracking"
+    "empty": "No data yet. Open the desktop app and sign in to see your usage."
   },
   "widget": {
     "noData": "no data",

@@ -6,8 +6,7 @@
     "theme": "Tema",
     "language": "Idioma",
     "loading": "Cargando cuotas…",
-    "empty": "Aún no hay datos. Abre la app de escritorio e inicia sesión para ver tu uso.",
-    "footer": "Tus datos se quedan en tu computadora · Sin rastreo"
+    "empty": "Aún no hay datos. Abre la app de escritorio e inicia sesión para ver tu uso."
   },
   "widget": {
     "noData": "sin datos",
