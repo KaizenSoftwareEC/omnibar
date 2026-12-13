@@ -8,7 +8,7 @@
 //! provider CLI logs are ever read (project S3 decision).
 
 use crate::history::UsageSample;
-use crate::{ProviderId, ProviderSnapshot};
+use crate::{ProviderId, ProviderSnapshot, SnapshotStatus};
 
 /// Pace band in percentage points: at or beyond ±5 the state is Ahead/Behind.
 pub const PACE_BAND_PERCENT: f64 = 5.0;
@@ -52,6 +52,27 @@ pub fn compute_pace(
     samples: &[UsageSample],
     now_unix: i64,
 ) -> Vec<PaceReport> {
+    // Freshness gate, mirroring the alert engine: stale or non-Ok snapshots
+    // never produce a pace state or projection (and therefore can never
+    // fire a predictive pace alert from outdated remaining quota).
+    if !matches!(snap.status, SnapshotStatus::Ok) || snap.stale {
+        return snap
+            .windows
+            .iter()
+            .map(|w| PaceReport {
+                provider: snap.provider,
+                window_id: w.id.clone(),
+                remaining_percent: w.remaining_percent(),
+                pace_percent: None,
+                state: PaceState::Unknown,
+                burn_rate_per_hour: None,
+                projected_exhaustion_unix: None,
+                lasts_until_reset: None,
+                daily_target_percent: None,
+                resets_at_unix: w.resets_at_unix,
+            })
+            .collect();
+    }
     snap.windows
         .iter()
         .map(|w| pace_one(snap.provider, w, samples, now_unix))

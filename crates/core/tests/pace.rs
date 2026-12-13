@@ -185,6 +185,25 @@ fn monthly_daily_target_over_weekdays() {
 }
 
 #[test]
+fn stale_or_non_ok_snapshot_yields_unknown_without_projection() {
+    // Would be Behind + runs out if fresh — stale/non-Ok must stay silent.
+    let mut stale = snap(window("5h", 95.0, Some(NOW + 3600), Some(18_000)));
+    stale.stale = true;
+    let smp = vec![sample("5h", 80.0, NOW - 3600), sample("5h", 95.0, NOW)];
+    let r = &compute_pace(&stale, &smp, NOW)[0];
+    assert_eq!(r.state, PaceState::Unknown);
+    assert_eq!(r.pace_percent, None);
+    assert_eq!(r.projected_exhaustion_unix, None);
+    assert_eq!(r.lasts_until_reset, None);
+
+    let mut down = snap(window("5h", 95.0, Some(NOW + 3600), Some(18_000)));
+    down.status = SnapshotStatus::Unavailable;
+    let r = &compute_pace(&down, &smp, NOW)[0];
+    assert_eq!(r.state, PaceState::Unknown);
+    assert_eq!(r.projected_exhaustion_unix, None);
+}
+
+#[test]
 fn span_gate_is_300s() {
     let s = snap(window("w", 13.0, None, None));
     let r = &compute_pace(
