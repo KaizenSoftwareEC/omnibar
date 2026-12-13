@@ -364,7 +364,7 @@ fn pace_alert_fires_once_per_reset_cycle() {
         Some(false),
         Some(now + 3600),
     );
-    let events = state.evaluate_pace(&[behind.clone()]);
+    let events = state.evaluate_pace(std::slice::from_ref(&behind));
     assert_eq!(events.len(), 1);
     assert!(matches!(
         events[0],
@@ -374,7 +374,9 @@ fn pace_alert_fires_once_per_reset_cycle() {
         }
     ));
     // Same cycle again: silent.
-    assert!(state.evaluate_pace(&[behind.clone()]).is_empty());
+    assert!(state
+        .evaluate_pace(std::slice::from_ref(&behind))
+        .is_empty());
     // Next reset cycle (new resets_at): fires again.
     let next = core::pace::PaceReport {
         resets_at_unix: Some(now + 3600 + 18_000),
