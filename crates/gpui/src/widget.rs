@@ -339,15 +339,32 @@ pub(crate) fn widget_entity(
             let mut saved = current_settings(&pos_shell.service).widget_position;
             let mut pending: Option<(i32, i32)> = None;
             let mut stable_polls: u32 = 0;
+            // Set when this press actually persisted a new position; only
+            // then may the watcher disarm itself after ~1 s stable. A
+            // press held still has saved nothing, so the watch stays armed
+            // until the drag/release it is waiting for.
+            let mut saved_this_press = false;
+            let mut last_idle_poll = std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(2))
+                .unwrap_or_else(std::time::Instant::now);
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(250))
                     .await;
-                // Idle fast-path: no drag armed and nothing to persist —
-                // skip the main-thread window update entirely. A mouse
-                // down arms the watch (see WidgetView::on_mouse_down).
-                if !drag_watch.load(std::sync::atomic::Ordering::Relaxed) && pending.is_none() {
-                    continue;
+                let armed = drag_watch.load(std::sync::atomic::Ordering::Relaxed);
+                if !armed {
+                    saved_this_press = false;
+                    if pending.is_none() {
+                        // Idle: poll at most every 2 s instead of never —
+                        // a release landing before the next armed poll, or
+                        // a window-manager move with no press, is still
+                        // observed (then persisted via `pending` at full
+                        // cadence) instead of reverting on restart.
+                        if last_idle_poll.elapsed() < std::time::Duration::from_secs(2) {
+                            continue;
+                        }
+                        last_idle_poll = std::time::Instant::now();
+                    }
                 }
                 let pos = window_handle.update(cx, |_view, window, _cx| {
                     let origin = window.bounds().origin;
@@ -365,12 +382,14 @@ pub(crate) fn widget_entity(
                 if Some(pos) == saved {
                     pending = None;
                     stable_polls += 1;
-                    if stable_polls >= 4 {
-                        // ~1 s unmoved after a save (or at rest): disarm
-                        // until the next mouse-down. Covers the move-loop
-                        // case where mouse_up never arrives; a resume
-                        // within the window keeps polling via `pending`.
+                    if saved_this_press && stable_polls >= 4 {
+                        // ~1 s unmoved after this press saved a position:
+                        // disarm until the next mouse-down. Covers the
+                        // move-loop case where mouse_up never arrives; a
+                        // resume afterwards is still caught by the 2 s
+                        // idle poll above.
                         drag_watch.store(false, std::sync::atomic::Ordering::Relaxed);
+                        saved_this_press = false;
                         stable_polls = 0;
                     }
                     continue;
@@ -386,6 +405,7 @@ pub(crate) fn widget_entity(
                     );
                     tracing::debug!(?pos, "widget position saved");
                     saved = Some(pos);
+                    saved_this_press = true;
                     pending = None;
                 } else {
                     pending = Some(pos);

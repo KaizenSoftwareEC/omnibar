@@ -796,8 +796,10 @@ pub fn import_settings(state: &AppState, imported: AppSettings) -> Result<AppSet
     if let Ok(mut guard) = state.settings.lock() {
         *guard = updated.clone();
     }
-    persist_settings(state, &updated)?;
+    // Bump before persisting (see import_settings caller note): pollers
+    // must see the change even if the disk write then fails.
     bump_settings_version(state);
+    persist_settings(state, &updated)?;
     Ok(updated)
 }
 
@@ -962,8 +964,10 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     if let Ok(mut guard) = state.settings.lock() {
         *guard = updated.clone();
     }
-    persist_settings(state, &updated)?;
+    // Bump before persisting: in-memory settings already changed, so
+    // version pollers (hotkeys) must re-diff even if the disk write fails.
     bump_settings_version(state);
+    persist_settings(state, &updated)?;
     Ok(updated)
 }
 
