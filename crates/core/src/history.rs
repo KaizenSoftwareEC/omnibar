@@ -47,16 +47,36 @@ pub fn prune_old(samples: &mut Vec<UsageSample>, now_unix: i64, retention_secs: 
 }
 
 /// Parse JSONL history file content, skipping malformed lines (fail-soft:
-/// a torn last write must not break startup).
+/// a torn last write must not break startup). Lines are appended
+/// chronologically, so the collapse candidate for a sample is always the
+/// last occurrence of its (provider, account, window) key; an index map
+/// keeps the parse O(n) instead of a reverse scan per line.
 pub fn parse_history_lines(content: &str) -> Vec<UsageSample> {
-    let mut out = Vec::new();
+    let mut out: Vec<UsageSample> = Vec::new();
+    let mut last_at: std::collections::HashMap<(ProviderId, String, String), usize> =
+        std::collections::HashMap::new();
     for line in content.lines() {
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
         if let Ok(sample) = serde_json::from_str::<UsageSample>(line) {
-            upsert_sample(&mut out, sample);
+            let key = (
+                sample.provider,
+                sample.account_id.clone(),
+                sample.window_id.clone(),
+            );
+            match last_at.get(&key) {
+                Some(&idx) if sample.sampled_at_unix - out[idx].sampled_at_unix < 60 => {
+                    out[idx].used_percent = sample.used_percent;
+                    out[idx].window_label = sample.window_label;
+                    out[idx].sampled_at_unix = sample.sampled_at_unix;
+                }
+                _ => {
+                    last_at.insert(key, out.len());
+                    out.push(sample);
+                }
+            }
         }
     }
     out
@@ -177,6 +197,32 @@ mod tests {
         };
         assert!(upsert_sample(&mut samples, later));
         assert_eq!(samples.len(), 2);
+    }
+
+    #[test]
+    fn parse_history_lines_collapses_within_a_minute() {
+        let mk = |pct: f64, at: i64| {
+            serde_json::to_string(&UsageSample {
+                provider: ProviderId::Kimi,
+                account_id: "default".to_string(),
+                window_id: "5h".into(),
+                window_label: "window.5h".into(),
+                used_percent: pct,
+                sampled_at_unix: at,
+            })
+            .unwrap()
+        };
+        let content = format!(
+            "{}\n{}\n{}\n",
+            mk(10.0, 1000),
+            mk(20.0, 1030),
+            mk(30.0, 1200)
+        );
+        let parsed = parse_history_lines(&content);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].used_percent, 20.0);
+        assert_eq!(parsed[0].sampled_at_unix, 1030);
+        assert_eq!(parsed[1].used_percent, 30.0);
     }
 
     #[test]

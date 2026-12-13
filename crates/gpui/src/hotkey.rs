@@ -7,9 +7,9 @@
 //! through an mpsc channel, like tray events.
 
 use crate::shell::{dispatch_tray_action, Shell, TrayAction};
+use service::AppState;
 #[cfg(windows)]
 use service::{current_settings, settings_version};
-use service::AppState;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 

@@ -58,7 +58,13 @@ pub(crate) enum FetchError {
     Unavailable(&'static str, Option<i64>),
 }
 
+/// How long an Antigravity plan label stays cached. Plans change on
+/// upgrades/downgrades only; an hour of label staleness is invisible.
+pub const PLAN_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
+
 pub(crate) async fn fetch_live(
+    state: &AppState,
+    account_id: &str,
     client: &reqwest::Client,
     provider: ProviderId,
     token: &str,
@@ -150,10 +156,30 @@ pub(crate) async fn fetch_live(
     };
     let mut snap = parsed.map_err(|_| FetchError::Unavailable("detail.invalidResponse", None))?;
     if provider == ProviderId::Antigravity {
-        // Best-effort plan label from loadCodeAssist (quota already parsed).
-        if let Ok(plan) = fetch_antigravity_plan(client, token).await {
-            if !plan.is_empty() {
-                snap.plan = Some(plan);
+        // Best-effort plan label from loadCodeAssist (quota already
+        // parsed), cached per account: it is a second request on every
+        // refresh for a value that only changes on plan upgrades.
+        let cached = state
+            .plan_cache
+            .lock()
+            .ok()
+            .and_then(|c| c.get(account_id).cloned())
+            .filter(|(at, _)| at.elapsed() < PLAN_CACHE_TTL)
+            .map(|(_, plan)| plan);
+        match cached {
+            Some(plan) => snap.plan = Some(plan),
+            None => {
+                if let Ok(plan) = fetch_antigravity_plan(client, token).await {
+                    if !plan.is_empty() {
+                        if let Ok(mut c) = state.plan_cache.lock() {
+                            c.insert(
+                                account_id.to_string(),
+                                (std::time::Instant::now(), plan.clone()),
+                            );
+                        }
+                        snap.plan = Some(plan);
+                    }
+                }
             }
         }
     }
@@ -293,7 +319,16 @@ pub(crate) async fn resolve_snapshot(
         );
         snap
     };
-    match fetch_live(client, provider, &stored.access_token, kimi_international).await {
+    match fetch_live(
+        state,
+        account_id,
+        client,
+        provider,
+        &stored.access_token,
+        kimi_international,
+    )
+    .await
+    {
         Ok(snap) => accept_snapshot(state, stamp(snap)),
         Err(FetchError::AuthExpired) => {
             if let Some(refresh) = stored.refresh_token.clone() {
@@ -306,6 +341,8 @@ pub(crate) async fn resolve_snapshot(
                 {
                     let _ = store_tokens_for(state, provider, account_id, &tokens);
                     return match fetch_live(
+                        state,
+                        account_id,
                         client,
                         provider,
                         &tokens.access_token,
@@ -353,10 +390,7 @@ pub async fn compute_snapshots_fresh(state: &AppState) -> Vec<ProviderSnapshot> 
     compute_snapshots_coalesced(state, true).await
 }
 
-async fn compute_snapshots_coalesced(
-    state: &AppState,
-    force: bool,
-) -> Vec<ProviderSnapshot> {
+async fn compute_snapshots_coalesced(state: &AppState, force: bool) -> Vec<ProviderSnapshot> {
     let _guard = state.fetch_lock.lock().await;
     if !force {
         if let Ok(slot) = state.fetch_cache.lock() {

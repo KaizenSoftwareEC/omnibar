@@ -25,7 +25,10 @@ struct FrameData {
 }
 
 enum Cmd {
-    SetScene { code: String, colors: String },
+    SetScene {
+        code: String,
+        colors: String,
+    },
     /// Drop the engine entirely (theme without a scene): frees the
     /// QuickJS runtime instead of leaving it generating frames nobody paints.
     ClearScene,
@@ -97,8 +100,7 @@ fn player_for(surface: &'static str) -> &'static Player {
             }
             let mut active = false;
             if let Some(engine) = &engine {
-                let (w, h, last_paint) =
-                    *thread_size.lock().unwrap_or_else(|p| p.into_inner());
+                let (w, h, last_paint) = *thread_size.lock().unwrap_or_else(|p| p.into_inner());
                 active = backdrop_active(w, h, last_paint, Instant::now());
                 if active {
                     let t = epoch.elapsed().as_secs_f64();

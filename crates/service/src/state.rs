@@ -72,6 +72,10 @@ pub struct AppState {
     /// account every minute; entries refresh on TTL expiry or when tokens
     /// are stored.
     pub expiry_cache: Mutex<Option<(i64, HashMap<(ProviderId, String), Option<i64>>)>>,
+    /// Antigravity plan labels by account_id with fetch instant: the
+    /// loadCodeAssist call would otherwise double every Antigravity
+    /// refresh for a label that changes on plan upgrades only.
+    pub plan_cache: Mutex<HashMap<String, (std::time::Instant, String)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -250,6 +254,7 @@ impl AppState {
             fetch_lock: tokio::sync::Mutex::new(()),
             fetch_cache: Mutex::new(None),
             expiry_cache: Mutex::new(None),
+            plan_cache: Mutex::new(HashMap::new()),
         }
     }
 
