@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageSample {
     pub provider: ProviderId,
+    /// Owning account ("default" for legacy lines without the field).
+    #[serde(default = "crate::default_account_id")]
+    pub account_id: String,
     pub window_id: String,
     pub window_label: String,
     /// 0..=100
@@ -22,6 +25,7 @@ pub struct UsageSample {
 pub fn upsert_sample(samples: &mut Vec<UsageSample>, sample: UsageSample) {
     if let Some(last) = samples.iter_mut().rev().find(|s| {
         s.provider == sample.provider
+            && s.account_id == sample.account_id
             && s.window_id == sample.window_id
             && sample.sampled_at_unix - s.sampled_at_unix < 60
     }) {
@@ -66,13 +70,16 @@ pub struct DayDelta {
 pub fn daily_deltas(
     samples: &[UsageSample],
     provider: ProviderId,
+    account_id: &str,
     window_id: &str,
     now_unix: i64,
 ) -> Vec<DayDelta> {
     let today_start = now_unix.div_euclid(86_400) * 86_400;
     let mut series: Vec<&UsageSample> = samples
         .iter()
-        .filter(|s| s.provider == provider && s.window_id == window_id)
+        .filter(|s| {
+            s.provider == provider && s.account_id == account_id && s.window_id == window_id
+        })
         .collect();
     series.sort_by_key(|s| s.sampled_at_unix);
 
@@ -132,6 +139,7 @@ mod tests {
     fn parse_history_lines_skips_garbage() {
         let line = serde_json::to_string(&UsageSample {
             provider: ProviderId::Kimi,
+            account_id: "default".to_string(),
             window_id: "5h".into(),
             window_label: "window.5h".into(),
             used_percent: 10.0,

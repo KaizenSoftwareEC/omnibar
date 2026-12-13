@@ -4,6 +4,7 @@ use core::ProviderId;
 fn sample(provider: ProviderId, window: &str, used: f64, at: i64) -> UsageSample {
     UsageSample {
         provider,
+        account_id: "default".to_string(),
         window_id: window.into(),
         window_label: format!("label-{window}"),
         used_percent: used,
@@ -47,7 +48,7 @@ fn daily_deltas_use_last_sample_before_day_as_baseline() {
         sample(ProviderId::Codex, "7d", 44.0, day + 3600),
         sample(ProviderId::Codex, "7d", 47.5, day + 7200), // today last
     ];
-    let deltas = daily_deltas(&samples, ProviderId::Codex, "7d", day + 7200);
+    let deltas = daily_deltas(&samples, ProviderId::Codex, "default", "7d", day + 7200);
     assert_eq!(deltas.len(), 7);
     let today = deltas.last().unwrap();
     assert_eq!(today.day_start_unix, day);
@@ -60,6 +61,7 @@ fn daily_deltas_use_last_sample_before_day_as_baseline() {
 fn csv_export_has_header_and_escapes_labels() {
     let samples = vec![UsageSample {
         provider: ProviderId::Kimi,
+        account_id: "default".to_string(),
         window_id: "5h".into(),
         window_label: "5, hour".into(),
         used_percent: 12.5,

@@ -19,6 +19,8 @@ fn window(id: &str, used_percent: f64) -> QuotaWindow {
 fn snap(provider: ProviderId, windows: Vec<QuotaWindow>) -> ProviderSnapshot {
     ProviderSnapshot {
         provider,
+        account_id: "default".to_string(),
+        account_label: None,
         plan: None,
         windows,
         balances: vec![],
@@ -208,10 +210,19 @@ fn credential_expiring_fires_once_per_expiry_value() {
     let mut state = AlertState::default();
     let week = 7 * 86_400;
     // Pasted keys have no expiry: never fires.
-    assert!(evaluate_credential(&mut state, ProviderId::Codex, None, NOW, week).is_empty());
+    assert!(
+        evaluate_credential(&mut state, ProviderId::Codex, "default", None, NOW, week).is_empty()
+    );
     // Expiry in 3 days: fires once.
     let exp = NOW + 3 * 86_400;
-    let events = evaluate_credential(&mut state, ProviderId::Codex, Some(exp), NOW, week);
+    let events = evaluate_credential(
+        &mut state,
+        ProviderId::Codex,
+        "default",
+        Some(exp),
+        NOW,
+        week,
+    );
     assert_eq!(events.len(), 1);
     assert!(matches!(
         events[0],
@@ -220,27 +231,48 @@ fn credential_expiring_fires_once_per_expiry_value() {
             ..
         }
     ));
-    assert!(
-        evaluate_credential(&mut state, ProviderId::Codex, Some(exp), NOW + 3600, week).is_empty()
-    );
+    assert!(evaluate_credential(
+        &mut state,
+        ProviderId::Codex,
+        "default",
+        Some(exp),
+        NOW + 3600,
+        week
+    )
+    .is_empty());
     // Token rotated (new expiry): fires again for the new value.
     let exp2 = NOW + 6 * 86_400;
     assert_eq!(
-        evaluate_credential(&mut state, ProviderId::Codex, Some(exp2), NOW, week).len(),
+        evaluate_credential(
+            &mut state,
+            ProviderId::Codex,
+            "default",
+            Some(exp2),
+            NOW,
+            week
+        )
+        .len(),
         1
     );
     // Expiry far away or already past: no warning.
     assert!(evaluate_credential(
         &mut state,
         ProviderId::Claude,
+        "default",
         Some(NOW + 30 * 86_400),
         NOW,
         week
     )
     .is_empty());
-    assert!(
-        evaluate_credential(&mut state, ProviderId::Kimi, Some(NOW - 10), NOW, week).is_empty()
-    );
+    assert!(evaluate_credential(
+        &mut state,
+        ProviderId::Kimi,
+        "default",
+        Some(NOW - 10),
+        NOW,
+        week
+    )
+    .is_empty());
 }
 
 #[test]
@@ -341,6 +373,7 @@ fn pace_report(
 ) -> core::pace::PaceReport {
     core::pace::PaceReport {
         provider: ProviderId::Claude,
+        account_id: "default".to_string(),
         window_id: "5h".into(),
         remaining_percent: 10.0,
         pace_percent: Some(-15.0),

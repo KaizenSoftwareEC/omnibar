@@ -20,6 +20,8 @@ fn all_ordered_is_alphabetical_antigravity_claude_codex_kimi() {
 fn sort_snapshots_orders_by_display_name() {
     let mk = |p: ProviderId| ProviderSnapshot {
         provider: p,
+        account_id: "default".to_string(),
+        account_label: None,
         plan: None,
         windows: vec![],
         balances: vec![],
@@ -78,6 +80,8 @@ fn memory_secret_store_round_trips_and_deletes() {
 fn snap(provider: ProviderId, status: SnapshotStatus) -> ProviderSnapshot {
     ProviderSnapshot {
         provider,
+        account_id: "default".to_string(),
+        account_label: None,
         plan: None,
         windows: vec![],
         balances: vec![],

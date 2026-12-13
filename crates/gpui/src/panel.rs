@@ -501,7 +501,8 @@ impl PanelView {
             .iter()
             .max_by_key(|w| w.window_seconds.unwrap_or(0))
         {
-            let deltas = core::history::daily_deltas(&samples, provider, &primary.id, now);
+            let deltas =
+                core::history::daily_deltas(&samples, provider, &snap.account_id, &primary.id, now);
             let max_delta = deltas
                 .iter()
                 .map(|d| d.delta_percent)
@@ -1105,6 +1106,8 @@ mod pace_display_tests {
     fn snap(status: SnapshotStatus, used: f64) -> ProviderSnapshot {
         ProviderSnapshot {
             provider: ProviderId::Claude,
+            account_id: "default".to_string(),
+            account_label: None,
             plan: None,
             windows: vec![QuotaWindow {
                 id: "5h".into(),
@@ -1154,6 +1157,7 @@ mod pace_display_tests {
         let locales = Locales::load();
         let base = PaceReport {
             provider: ProviderId::Claude,
+            account_id: "default".to_string(),
             window_id: "5h".into(),
             remaining_percent: 5.0,
             pace_percent: Some(-15.0),
@@ -1202,6 +1206,7 @@ mod pace_display_tests {
             lasts_until_reset: Some(false),
             ..PaceReport {
                 provider: ProviderId::Kimi,
+                account_id: "default".to_string(),
                 window_id: "usage".into(),
                 remaining_percent: 0.0,
                 pace_percent: None,

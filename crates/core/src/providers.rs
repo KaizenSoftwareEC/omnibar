@@ -116,6 +116,8 @@ fn window(id: &str, label: &str, used: f64, reset: Option<i64>, secs: Option<u64
 fn base(provider: ProviderId, now: i64) -> ProviderSnapshot {
     ProviderSnapshot {
         provider,
+        account_id: "default".to_string(),
+        account_label: None,
         plan: None,
         windows: Vec::new(),
         balances: Vec::new(),

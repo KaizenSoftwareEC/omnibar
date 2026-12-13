@@ -17,6 +17,8 @@ fn window(id: &str, used: f64, resets_at: Option<i64>, secs: Option<u64>) -> Quo
 fn snap(w: QuotaWindow) -> ProviderSnapshot {
     ProviderSnapshot {
         provider: ProviderId::Claude,
+        account_id: "default".to_string(),
+        account_label: None,
         plan: None,
         windows: vec![w],
         balances: vec![],
@@ -31,6 +33,7 @@ fn snap(w: QuotaWindow) -> ProviderSnapshot {
 fn sample(window_id: &str, used: f64, at: i64) -> UsageSample {
     UsageSample {
         provider: ProviderId::Claude,
+        account_id: "default".to_string(),
         window_id: window_id.into(),
         window_label: window_id.into(),
         used_percent: used,

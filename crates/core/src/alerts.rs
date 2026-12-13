@@ -120,23 +120,27 @@ pub enum AlertEvent {
     /// Remaining percent crossed below the effective threshold.
     ThresholdBreach {
         provider: ProviderId,
+        account_id: String,
         window_id: String,
         remaining_percent: f64,
     },
     /// Remaining percent hit zero (session exhausted).
     Exhausted {
         provider: ProviderId,
+        account_id: String,
         window_id: String,
     },
     /// A previously breached/exhausted window is healthy again.
     Restored {
         provider: ProviderId,
+        account_id: String,
         window_id: String,
         remaining_percent: f64,
     },
     /// The window resets within the configured horizon.
     ResetSoon {
         provider: ProviderId,
+        account_id: String,
         window_id: String,
         resets_at_unix: i64,
     },
@@ -144,12 +148,14 @@ pub enum AlertEvent {
     /// fires once per reset cycle while the projection stays behind.
     PaceRunningOut {
         provider: ProviderId,
+        account_id: String,
         window_id: String,
         projected_exhaustion_unix: i64,
     },
     /// The stored OAuth credential expires within the warning window.
     CredentialExpiring {
         provider: ProviderId,
+        account_id: String,
         expires_at_unix: i64,
     },
 }
@@ -166,11 +172,11 @@ struct WindowAlertState {
 /// entries for windows/providers no longer present are pruned on evaluate.
 #[derive(Debug, Default, Clone)]
 pub struct AlertState {
-    windows: HashMap<(ProviderId, String), WindowAlertState>,
+    windows: HashMap<(ProviderId, String, String), WindowAlertState>,
     /// Last expiry value already warned about, per provider.
-    credentials: HashMap<ProviderId, i64>,
+    credentials: HashMap<(ProviderId, String), i64>,
     /// Reset timestamp (or projection day) already pace-warned about, per window.
-    pace_warned: HashMap<(ProviderId, String), i64>,
+    pace_warned: HashMap<(ProviderId, String, String), i64>,
 }
 
 impl AlertState {
@@ -190,12 +196,12 @@ impl AlertState {
         now_unix: i64,
     ) -> Vec<AlertEvent> {
         let mut events = Vec::new();
-        let mut present: HashSet<(ProviderId, String)> = HashSet::new();
+        let mut present: HashSet<(ProviderId, String, String)> = HashSet::new();
 
         for snap in snaps {
             let gated = matches!(snap.status, SnapshotStatus::Ok) && !snap.stale;
             for window in &snap.windows {
-                let key = (snap.provider, window.id.clone());
+                let key = (snap.provider, snap.account_id.clone(), window.id.clone());
                 present.insert(key.clone());
                 let st = self.windows.entry(key).or_default();
                 if !gated {
@@ -218,17 +224,20 @@ impl AlertState {
                 if exhausted_now && !st.exhausted {
                     events.push(AlertEvent::Exhausted {
                         provider: snap.provider,
+                        account_id: snap.account_id.clone(),
                         window_id: window.id.clone(),
                     });
                 } else if !breached_now && (st.breached || st.exhausted) {
                     events.push(AlertEvent::Restored {
                         provider: snap.provider,
+                        account_id: snap.account_id.clone(),
                         window_id: window.id.clone(),
                         remaining_percent: remaining,
                     });
                 } else if breached_now && !exhausted_now && !st.breached {
                     events.push(AlertEvent::ThresholdBreach {
                         provider: snap.provider,
+                        account_id: snap.account_id.clone(),
                         window_id: window.id.clone(),
                         remaining_percent: remaining,
                     });
@@ -245,6 +254,7 @@ impl AlertState {
                         st.reset_soon_for = Some(resets_at);
                         events.push(AlertEvent::ResetSoon {
                             provider: snap.provider,
+                            account_id: snap.account_id.clone(),
                             window_id: window.id.clone(),
                             resets_at_unix: resets_at,
                         });
@@ -264,9 +274,13 @@ impl AlertState {
     /// last until reset (or carry no projection) stay silent.
     pub fn evaluate_pace(&mut self, reports: &[crate::pace::PaceReport]) -> Vec<AlertEvent> {
         let mut events = Vec::new();
-        let mut present: HashSet<(ProviderId, String)> = HashSet::new();
+        let mut present: HashSet<(ProviderId, String, String)> = HashSet::new();
         for report in reports {
-            let key = (report.provider, report.window_id.clone());
+            let key = (
+                report.provider,
+                report.account_id.clone(),
+                report.window_id.clone(),
+            );
             present.insert(key.clone());
             // Exhausted windows already alert via the Exhausted event; the
             // pace alert must not duplicate that notification.
@@ -286,6 +300,7 @@ impl AlertState {
             self.pace_warned.insert(key, dedup);
             events.push(AlertEvent::PaceRunningOut {
                 provider: report.provider,
+                account_id: report.account_id.clone(),
                 window_id: report.window_id.clone(),
                 projected_exhaustion_unix: projected,
             });
@@ -302,19 +317,22 @@ impl AlertState {
 pub fn evaluate_credential(
     state: &mut AlertState,
     provider: ProviderId,
+    account_id: &str,
     expires_at_unix: Option<i64>,
     now_unix: i64,
     warn_within_secs: i64,
 ) -> Vec<AlertEvent> {
+    let key = (provider, account_id.to_string());
     let Some(exp) = expires_at_unix else {
-        state.credentials.remove(&provider);
+        state.credentials.remove(&key);
         return Vec::new();
     };
     let until = exp - now_unix;
-    if until > 0 && until <= warn_within_secs && state.credentials.get(&provider) != Some(&exp) {
-        state.credentials.insert(provider, exp);
+    if until > 0 && until <= warn_within_secs && state.credentials.get(&key) != Some(&exp) {
+        state.credentials.insert(key, exp);
         return vec![AlertEvent::CredentialExpiring {
             provider,
+            account_id: account_id.to_string(),
             expires_at_unix: exp,
         }];
     }

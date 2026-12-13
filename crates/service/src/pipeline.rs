@@ -24,6 +24,8 @@ pub(crate) fn empty_snapshot(
 ) -> ProviderSnapshot {
     ProviderSnapshot {
         provider,
+        account_id: "default".to_string(),
+        account_label: None,
         plan: None,
         windows: Vec::new(),
         balances: Vec::new(),

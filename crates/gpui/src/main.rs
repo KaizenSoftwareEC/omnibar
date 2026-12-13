@@ -300,6 +300,8 @@ mod tests {
         use core::{ProviderSnapshot, SnapshotStatus};
         let snap = |status: SnapshotStatus| ProviderSnapshot {
             provider: core::ProviderId::Claude,
+            account_id: "default".to_string(),
+            account_label: None,
             plan: None,
             windows: vec![],
             balances: vec![],

@@ -50,14 +50,21 @@ pub(crate) fn dispatch(
 fn window_label(
     snaps: &[ProviderSnapshot],
     provider: core::ProviderId,
+    account_id: &str,
     window_id: &str,
     locales: &crate::i18n::Locales,
     lang: &str,
 ) -> String {
     let label = snaps
         .iter()
-        .filter(|s| s.provider == provider)
+        .filter(|s| s.provider == provider && s.account_id == account_id)
         .find_map(|s| s.windows.iter().find(|w| w.id == window_id))
+        .or_else(|| {
+            snaps
+                .iter()
+                .filter(|s| s.provider == provider)
+                .find_map(|s| s.windows.iter().find(|w| w.id == window_id))
+        })
         .map(|w| w.label.clone())
         .unwrap_or_else(|| window_id.to_string());
     // Parser labels may be i18n keys ("window.claudeWeekly"); translate
@@ -81,6 +88,7 @@ fn copy_of(
     match event {
         AlertEvent::ThresholdBreach {
             provider,
+            account_id,
             window_id,
             remaining_percent,
         } => (
@@ -96,7 +104,7 @@ fn copy_of(
                     ("percent", &pct(*remaining_percent)),
                     (
                         "window",
-                        &window_label(snaps, *provider, window_id, locales, lang),
+                        &window_label(snaps, *provider, account_id, window_id, locales, lang),
                     ),
                 ],
             ),
@@ -104,6 +112,7 @@ fn copy_of(
         ),
         AlertEvent::Exhausted {
             provider,
+            account_id,
             window_id,
         } => (
             locales.t_repl(
@@ -116,13 +125,14 @@ fn copy_of(
                 "alerts.exhaustedBody",
                 &[(
                     "window",
-                    &window_label(snaps, *provider, window_id, locales, lang),
+                    &window_label(snaps, *provider, account_id, window_id, locales, lang),
                 )],
             ),
             true,
         ),
         AlertEvent::Restored {
             provider,
+            account_id,
             window_id,
             remaining_percent,
         } => (
@@ -138,7 +148,7 @@ fn copy_of(
                     ("percent", &pct(*remaining_percent)),
                     (
                         "window",
-                        &window_label(snaps, *provider, window_id, locales, lang),
+                        &window_label(snaps, *provider, account_id, window_id, locales, lang),
                     ),
                 ],
             ),
@@ -146,6 +156,7 @@ fn copy_of(
         ),
         AlertEvent::ResetSoon {
             provider,
+            account_id,
             window_id,
             resets_at_unix,
         } => {
@@ -162,7 +173,7 @@ fn copy_of(
                     &[
                         (
                             "window",
-                            &window_label(snaps, *provider, window_id, locales, lang),
+                            &window_label(snaps, *provider, account_id, window_id, locales, lang),
                         ),
                         ("minutes", &minutes),
                     ],
@@ -172,6 +183,7 @@ fn copy_of(
         }
         AlertEvent::PaceRunningOut {
             provider,
+            account_id,
             window_id,
             projected_exhaustion_unix,
         } => {
@@ -188,7 +200,7 @@ fn copy_of(
                     &[
                         (
                             "window",
-                            &window_label(snaps, *provider, window_id, locales, lang),
+                            &window_label(snaps, *provider, account_id, window_id, locales, lang),
                         ),
                         ("when", &when),
                     ],
@@ -280,6 +292,8 @@ mod tests {
     fn snap_with_window() -> Vec<ProviderSnapshot> {
         vec![ProviderSnapshot {
             provider: ProviderId::Claude,
+            account_id: "default".to_string(),
+            account_label: None,
             plan: None,
             windows: vec![QuotaWindow {
                 id: "5h".into(),
@@ -303,6 +317,7 @@ mod tests {
         let snaps = snap_with_window();
         let event = AlertEvent::PaceRunningOut {
             provider: ProviderId::Claude,
+            account_id: "default".to_string(),
             window_id: "5h".into(),
             projected_exhaustion_unix: 1_700_003_600,
         };
@@ -315,6 +330,7 @@ mod tests {
         // Past projection clamps the countdown to 0m, never negative.
         let past = AlertEvent::PaceRunningOut {
             provider: ProviderId::Claude,
+            account_id: "default".to_string(),
             window_id: "5h".into(),
             projected_exhaustion_unix: 1_699_999_000,
         };

@@ -30,6 +30,7 @@ pub enum PaceState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PaceReport {
     pub provider: ProviderId,
+    pub account_id: String,
     pub window_id: String,
     /// Snapshot remaining percent (0..=100).
     pub remaining_percent: f64,
@@ -61,6 +62,7 @@ pub fn compute_pace(
             .iter()
             .map(|w| PaceReport {
                 provider: snap.provider,
+                account_id: snap.account_id.clone(),
                 window_id: w.id.clone(),
                 remaining_percent: w.remaining_percent(),
                 pace_percent: None,
@@ -75,12 +77,13 @@ pub fn compute_pace(
     }
     snap.windows
         .iter()
-        .map(|w| pace_one(snap.provider, w, samples, now_unix))
+        .map(|w| pace_one(snap.provider, &snap.account_id, w, samples, now_unix))
         .collect()
 }
 
 fn pace_one(
     provider: ProviderId,
+    account_id: &str,
     window: &crate::QuotaWindow,
     samples: &[UsageSample],
     now: i64,
@@ -104,7 +107,12 @@ fn pace_one(
     // the last >20pt drop (a reset boundary in the sample stream).
     let mut series: Vec<&UsageSample> = samples
         .iter()
-        .filter(|s| s.provider == provider && s.window_id == window.id && s.sampled_at_unix <= now)
+        .filter(|s| {
+            s.provider == provider
+                && s.account_id == account_id
+                && s.window_id == window.id
+                && s.sampled_at_unix <= now
+        })
         .collect();
     series.sort_by_key(|s| s.sampled_at_unix);
     let segment: &[&UsageSample] = match (resets, secs) {
@@ -201,6 +209,7 @@ fn pace_one(
 
     PaceReport {
         provider,
+        account_id: account_id.to_string(),
         window_id: window.id.clone(),
         remaining_percent: remaining,
         pace_percent,

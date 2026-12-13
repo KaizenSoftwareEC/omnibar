@@ -80,6 +80,7 @@ pub(crate) fn record_samples(state: &AppState, snap: &ProviderSnapshot) {
         for w in &snap.windows {
             let sample = UsageSample {
                 provider: snap.provider,
+                account_id: snap.account_id.clone(),
                 window_id: w.id.clone(),
                 window_label: w.label.clone(),
                 used_percent: w.used_percent,

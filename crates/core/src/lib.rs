@@ -97,9 +97,20 @@ pub enum SnapshotStatus {
     Unavailable,
 }
 
+pub(crate) fn default_account_id() -> String {
+    "default".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderSnapshot {
     pub provider: ProviderId,
+    /// Account identity within the provider ("default" for the legacy
+    /// single credential; pre-multi-account snapshots deserialize as such).
+    #[serde(default = "default_account_id")]
+    pub account_id: String,
+    /// Optional user label for the account (from the settings registry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_label: Option<String>,
     pub plan: Option<String>,
     pub windows: Vec<QuotaWindow>,
     pub balances: Vec<Balance>,
@@ -121,9 +132,17 @@ impl ProviderSnapshot {
     }
 }
 
-/// Sort snapshots alphabetically by provider display name (S1).
+/// Sort snapshots by provider display name (alphabetical, S1), then by
+/// account label and id so multiple accounts of one provider group
+/// together deterministically.
 pub fn sort_snapshots(snaps: &mut [ProviderSnapshot]) {
-    snaps.sort_by_key(|s| s.sort_key());
+    snaps.sort_by(|a, b| {
+        a.provider
+            .display_name()
+            .cmp(b.provider.display_name())
+            .then_with(|| a.account_label.cmp(&b.account_label))
+            .then_with(|| a.account_id.cmp(&b.account_id))
+    });
 }
 
 /// Snapshots a panel surface may show: only providers the user configured
