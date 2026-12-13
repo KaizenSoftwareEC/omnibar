@@ -1055,11 +1055,16 @@ impl Render for SettingsView {
                                     .rounded_md()
                                     .cursor_pointer()
                                     .hover(|s| s.bg(rgb(t.surface_edge)))
-                                    .on_click(cx.listener(|_, _e, window, _cx| {
-                                        crate::shell::toggle_zoom(window)
+                                    .on_click(cx.listener(|_, _e, window, cx| {
+                                        crate::shell::toggle_zoom(window);
+                                        cx.notify();
                                     }))
                                     .child(crate::panel::material_icon(
-                                        crate::panel::MaterialIcon::Maximize,
+                                        if window.is_maximized() {
+                                            crate::panel::MaterialIcon::Restore
+                                        } else {
+                                            crate::panel::MaterialIcon::Maximize
+                                        },
                                         13.0,
                                         t.text,
                                     )),
