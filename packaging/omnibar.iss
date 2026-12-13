@@ -12,6 +12,7 @@ AppId={{8E7B9C4A-5D3F-4E2A-B6C1-9F0A7D5E2B48}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher=KaizenSoftwareEC
+SetupIconFile=icon.ico
 DefaultDirName={localappdata}\Programs\OmniBar
 DefaultGroupName=OmniBar
 PrivilegesRequired=lowest
