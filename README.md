@@ -140,4 +140,6 @@ pure functions with fixture tests; please add a fixture when you touch one.
 MIT — see [LICENSE](LICENSE). Inspired by
 [KimiCodeBar-Windows](https://github.com/JYH1878/KimiCodeBar-Windows) (tray
 behavior) and [ai-usage-dashboard](https://github.com/neyham/ai-usage-dashboard)
-(themeable quota cards).
+(themeable quota cards). Architecture and themes inspired by
+[Gentle Shell GPUI](https://github.com/Gentleman-Programming/gentle-shell-gpui)
+(native GPUI shell and token-based theming).

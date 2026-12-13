@@ -21,6 +21,8 @@ OmniBar lives in your Windows tray and shows how much AI usage you have left —
 
 No OmniBar account, no analytics, no ads. The app talks directly from your computer to each provider's usage endpoint.
 
+Architecture and themes inspired by Gentle Shell GPUI (https://github.com/Gentleman-Programming/gentle-shell-gpui).
+
 **Features**
 - Tray panel, floating widget bar and per-provider detail pages for Antigravity, Claude, Codex and Kimi
 - Low-quota, exhausted, recovered, reset-soon and pace alerts (toast, sound, on-screen)
@@ -45,6 +47,8 @@ OmniBar vive en la bandeja de Windows y te muestra cuánta cuota de IA te queda,
 - Temas, interfaz en inglés y español, atajos de teclado y tecla global para el panel
 
 Sin cuenta de OmniBar, sin analytics, sin publicidad. La app se comunica directamente desde tu computadora con el endpoint de uso de cada proveedor.
+
+Arquitectura y temas visuales inspirados en Gentle Shell GPUI (https://github.com/Gentleman-Programming/gentle-shell-gpui).
 
 **Palabras clave**
 cuota ia, antigravity, uso de claude, codex, kimi, monitor de uso, barra flotante, bandeja del sistema
