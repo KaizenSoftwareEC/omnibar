@@ -57,6 +57,27 @@ impl WidgetView {
     }
 }
 
+/// Exact-fit widget size: width from the displayed segment count
+/// (capped at four, 52px each plus gaps/padding at the current font
+/// size), height from the tallest window stack. No empty space: the
+/// strip is only as wide as its icons and bars. The empty state gets
+/// room for the app title.
+pub(crate) fn widget_size(segments: usize, max_windows: usize, font_size: f32) -> (f32, f32) {
+    let shown = segments.min(4);
+    let width = if shown == 0 {
+        120.0
+    } else {
+        // +2px slack so rounding/border never clips a bar.
+        font_size * 0.5 + shown as f32 * 52.0 + (shown - 1) as f32 * (font_size * 0.5) + 2.0
+    };
+    // Height keeps the proven simple formula: 48px baseline plus 8px
+    // per extra stacked bar (it was already right; only the width
+    // needed to become exact-fit).
+    let extra = (max_windows.max(1) - 1) as f32;
+    let height = 48.0 + (extra * 8.0).min(24.0);
+    (width.round(), height.round())
+}
+
 /// One stacked mini-bar per quota window, in snapshot order (Antigravity:
 /// Gemini weekly, Gemini 5h, Claude/GPT weekly). Each entry is
 /// (remaining %, below-threshold) so color is decided per window, not by
@@ -88,6 +109,9 @@ impl Render for WidgetView {
         let t = crate::themes::theme_tokens(&s.theme);
         let alert_cfg = s.alert_config();
         let configured = configured_panel_snapshots(&self.snapshots);
+        // Window exact-fit sizing is enforced by shell recreation in
+        // fetch_and_publish when the desired size changes (live
+        // resize() does not resize the painted surface on Windows).
         let mut segments = div().flex().gap_2();
         // Widget strip fits at most four account segments.
         for snap in configured.iter().take(4) {
@@ -194,7 +218,7 @@ impl Render for WidgetView {
 
 #[cfg(test)]
 mod tests {
-    use super::window_bars;
+    use super::{widget_size, window_bars};
     use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
 
     fn snap(windows: Vec<QuotaWindow>) -> ProviderSnapshot {
@@ -222,6 +246,19 @@ mod tests {
             resets_at_unix: None,
             window_seconds: None,
         }
+    }
+
+    #[test]
+    fn widget_size_fits_content_without_empty_space() {
+        // (segments, max windows stacked, font size) -> (width, height)
+        assert_eq!(widget_size(3, 3, 14.0), (179.0, 64.0));
+        assert_eq!(widget_size(1, 1, 14.0), (61.0, 48.0));
+        assert_eq!(widget_size(4, 4, 14.0), (238.0, 72.0));
+        assert_eq!(widget_size(2, 2, 16.0), (122.0, 56.0));
+        // Empty state keeps room for the app title.
+        assert_eq!(widget_size(0, 1, 14.0), (120.0, 48.0));
+        // Segment display is capped at four however many are configured.
+        assert_eq!(widget_size(9, 3, 14.0), widget_size(4, 3, 14.0));
     }
 
     #[test]
