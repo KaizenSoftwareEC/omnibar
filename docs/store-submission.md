@@ -13,7 +13,7 @@ Prepared package (same installer as the GitHub release and winget):
 ## Submission steps (Partner Center, browser — account holder only)
 
 1. [Partner Center](https://partner.microsoft.com/dashboard) → **Apps and games → + New product → MSIX or EXE app**, name: **OmniBar** (reserve the name).
-2. **Packages**: upload `OmniBar-Setup.exe`. (EXE submissions are accepted directly; the Store packages it.)
+2. **Packages**: add a package with **direct URL** `https://kaizensoftwareec.github.io/omnibar/downloads/v1.0.0/OmniBar-Setup.exe` (architecture x64, type EXE, languages EN+ES, installer parameters `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`). Do **not** use the GitHub Releases asset URL — it 302-redirects to a signed CDN URL and Partner Center rejects redirecting package URLs. The Pages copy is the identical binary (same SHA256) served with HTTP 200; keep its bytes unchanged after submission.
 3. **Pricing and availability**: Free; markets: all.
 4. **Properties**: category **Developer tools**; privacy policy URL above; support contact email (required for company accounts); website: https://github.com/KaizenSoftwareEC/omnibar
 5. **Store listings**: paste EN description/features/keywords from `docs/store-listing.md`, add the ES listing with the Spanish texts, upload both screenshots and the 300×300 logo.
