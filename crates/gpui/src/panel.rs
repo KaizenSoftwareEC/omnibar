@@ -164,7 +164,6 @@ impl PanelView {
         let compact = variant == CardVariant::Compact;
         let minimal_detail = variant == CardVariant::Detail && settings.minimal_mode;
         let provider = snap.provider;
-        let critical = card_is_critical(snap, &alert_cfg);
         let shadow = if compact {
             vec![]
         } else {
@@ -188,7 +187,7 @@ impl PanelView {
             .p_3()
             .bg(rgb(t.surface))
             .border_1()
-            .border_color(rgb(if critical { t.critical } else { t.surface_edge }))
+            .border_color(rgb(t.surface_edge))
             .rounded_md()
             .shadow(shadow)
             .id(SharedString::from(format!(
@@ -411,7 +410,6 @@ impl PanelView {
         let settings = current_settings(&self.shell.service);
         let t = crate::themes::theme_tokens(&settings.theme);
         let alert_cfg = settings.alert_config();
-        let critical = snaps.iter().any(|s| card_is_critical(s, &alert_cfg));
         let shadow = if compact {
             vec![]
         } else {
@@ -434,7 +432,7 @@ impl PanelView {
             .p_3()
             .bg(rgb(t.surface))
             .border_1()
-            .border_color(rgb(if critical { t.critical } else { t.surface_edge }))
+            .border_color(rgb(t.surface_edge))
             .rounded_md()
             .shadow(shadow)
             .id(SharedString::from(format!(
@@ -1173,22 +1171,6 @@ impl PanelView {
     }
 }
 
-/// Card critical rule: Ok snapshots only, any window exhausted or below
-/// its effective alert threshold (baseline parity with `is_critical`).
-fn card_is_critical(snap: &ProviderSnapshot, cfg: &core::alerts::AlertConfig) -> bool {
-    matches!(snap.status, SnapshotStatus::Ok)
-        && snap.windows.iter().any(|w| {
-            let r = w.remaining_percent();
-            r <= 0.0
-                || cfg
-                    .threshold_for(
-                        snap.provider,
-                        core::alerts::classify_window(&w.id, w.window_seconds),
-                    )
-                    .is_some_and(|thr| r < thr)
-        })
-}
-
 /// Next visible page index for cycle-provider: overview(None) -> 0 ->
 /// 1 -> ... -> last -> overview(None).
 /// Consecutive snapshots grouped by provider (panel order is
@@ -1864,37 +1846,13 @@ mod tests {
 #[cfg(test)]
 mod pace_display_tests {
     use super::{
-        anim_duration_ms, anim_offset, card_is_critical, ease_out_cubic, group_label_key,
-        kind_visible, next_cycle_index, pace_line, pace_window_label, page_after_step,
-        prev_cycle_index, short_kind_key, swipe_page, window_group,
+        anim_duration_ms, anim_offset, ease_out_cubic, group_label_key, kind_visible,
+        next_cycle_index, pace_line, pace_window_label, page_after_step, prev_cycle_index,
+        short_kind_key, swipe_page, window_group,
     };
     use crate::i18n::Locales;
-    use core::alerts::AlertConfig;
     use core::pace::{PaceReport, PaceState};
     use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
-
-    fn snap(status: SnapshotStatus, used: f64) -> ProviderSnapshot {
-        ProviderSnapshot {
-            provider: ProviderId::Claude,
-            account_id: "default".to_string(),
-            account_label: None,
-            auth_method: None,
-            plan: None,
-            windows: vec![QuotaWindow {
-                id: "5h".into(),
-                label: "5h".into(),
-                used_percent: used,
-                resets_at_unix: None,
-                window_seconds: Some(18_000),
-            }],
-            balances: vec![],
-            status,
-            fetched_at_unix: 0,
-            stale: false,
-            detail: None,
-            detail_value: None,
-        }
-    }
 
     #[test]
     fn prev_cycle_index_mirrors_next() {
@@ -2064,23 +2022,6 @@ mod pace_display_tests {
         assert_eq!(swipe_page(-10.0, -2.0), 0);
         // Opposing velocity cancels the drag.
         assert_eq!(swipe_page(-30.0, 0.4), 0);
-    }
-
-    #[test]
-    fn critical_border_rules() {
-        let cfg = AlertConfig::default(); // global threshold 20
-        assert!(card_is_critical(&snap(SnapshotStatus::Ok, 85.0), &cfg));
-        assert!(!card_is_critical(&snap(SnapshotStatus::Ok, 50.0), &cfg));
-        assert!(card_is_critical(&snap(SnapshotStatus::Ok, 100.0), &cfg));
-        // Non-Ok never critical, even exhausted (baseline parity).
-        assert!(!card_is_critical(
-            &snap(SnapshotStatus::AuthExpired, 100.0),
-            &cfg
-        ));
-        assert!(!card_is_critical(
-            &snap(SnapshotStatus::Unavailable, 95.0),
-            &cfg
-        ));
     }
 
     #[test]
