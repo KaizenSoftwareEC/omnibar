@@ -20,6 +20,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState};
 use gpui_component::searchable_list::SearchableVec;
 use gpui_component::select::{Select, SelectEvent, SelectState};
+use gpui_component::slider::{Slider, SliderEvent, SliderState};
 use gpui_component::IndexPath;
 use gpui_component::Sizable;
 use service::{
@@ -182,6 +183,21 @@ impl Page {
             Page::WidgetFunction => "settings.navWidgetFunction",
         }
     }
+    fn description_key(self) -> &'static str {
+        match self {
+            Page::ProvidersAccounts => "settings.descAccounts",
+            Page::AppearanceThemes => "settings.descThemes",
+            Page::AppearanceFonts => "settings.descFonts",
+            Page::AppearancePanel => "settings.descPanel",
+            Page::GeneralStartup => "settings.descStartup",
+            Page::GeneralRefresh => "settings.descRefresh",
+            Page::GeneralAlerts => "settings.descAlerts",
+            Page::GeneralKeys => "settings.descKeys",
+            Page::GeneralData => "settings.descData",
+            Page::WidgetStyle => "settings.descWidgetStyle",
+            Page::WidgetFunction => "settings.descWidgetFunction",
+        }
+    }
 }
 
 type FontSelectState = SelectState<SearchableVec<appearance::FontItem>>;
@@ -206,6 +222,10 @@ pub struct SettingsView {
     mono_font_select: Entity<FontSelectState>,
     weight_select: Entity<SelectState<SearchableVec<String>>>,
     style_select: Entity<SelectState<SearchableVec<String>>>,
+    widget_bg_slider: Entity<SliderState>,
+    widget_border_slider: Entity<SliderState>,
+    widget_icons_slider: Entity<SliderState>,
+    widget_bars_slider: Entity<SliderState>,
     content_scroll: gpui::ScrollHandle,
     adding: bool,
     selected: Option<ProviderId>,
@@ -426,6 +446,56 @@ impl SettingsView {
             }
         })
         .detach();
+        let pct_slider =
+            |cx: &mut Context<Self>,
+             initial: u64,
+             apply: fn(&mut SettingsView, u64, &mut Context<Self>)| {
+                let state = cx.new(|_| SliderState::new().default_value(initial as f32));
+                cx.subscribe(&state, move |this, _state, event, cx| {
+                    if let SliderEvent::Release(value) = event {
+                        let v = value.end().round().clamp(0.0, 100.0) as u64;
+                        apply(this, v, cx);
+                    }
+                })
+                .detach();
+                state
+            };
+        let widget_bg_slider = pct_slider(cx, settings.widget_bg_opacity, |this, v, cx| {
+            this.apply(
+                SettingsPatch {
+                    widget_bg_opacity: Some(v),
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        let widget_border_slider = pct_slider(cx, settings.widget_border_opacity, |this, v, cx| {
+            this.apply(
+                SettingsPatch {
+                    widget_border_opacity: Some(v),
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        let widget_icons_slider = pct_slider(cx, settings.widget_icons_opacity, |this, v, cx| {
+            this.apply(
+                SettingsPatch {
+                    widget_icons_opacity: Some(v),
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        let widget_bars_slider = pct_slider(cx, settings.widget_bars_opacity, |this, v, cx| {
+            this.apply(
+                SettingsPatch {
+                    widget_bars_opacity: Some(v),
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
         Self {
             shell,
             state,
@@ -442,6 +512,10 @@ impl SettingsView {
             mono_font_select,
             weight_select,
             style_select,
+            widget_bg_slider,
+            widget_border_slider,
+            widget_icons_slider,
+            widget_bars_slider,
             content_scroll: gpui::ScrollHandle::new(),
             adding: false,
             selected: None,
@@ -583,7 +657,6 @@ impl SettingsView {
                     // recreates the widget at the new always-on-top value.
                     Self::spawn_refresh(self.state.clone(), cx);
                 }
-                self.message = Some(self.t("settings.configSaved"));
             }
             Err(_) => self.message = Some(self.t("settings.configFailed")),
         }
@@ -955,6 +1028,12 @@ impl Render for SettingsView {
             .gap_3()
             .p_4()
             .child(div().text_lg().child(self.t(title_key)));
+        content = content.child(
+            div()
+                .text_sm()
+                .text_color(rgb(t.text_dim))
+                .child(self.t(self.page.description_key())),
+        );
         content = content.child(match self.page {
             Page::ProvidersAccounts => self.providers_pane(cx),
             Page::AppearanceThemes => self.appearance_pane(cx, false),

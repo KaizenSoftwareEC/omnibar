@@ -85,7 +85,6 @@ impl SettingsView {
                                 match crate::autostart::set_enabled(*checked) {
                                     Ok(()) => {
                                         this.autostart_on = *checked;
-                                        this.message = Some(this.t("settings.configSaved"));
                                         crate::tray::refresh_tray();
                                     }
                                     Err(_) => this.message = Some(this.t("settings.configFailed")),
@@ -706,82 +705,48 @@ impl SettingsView {
         pane
     }
     pub(super) fn general_widget_style_pane(&self, cx: &mut Context<Self>) -> Div {
-        let settings = current_settings(&self.state);
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(div().text_base().child(self.t("settings.navWidgetStyle")))
-            .child(self.size_stepper(
+            .child(self.percent_slider_row(cx, "settings.widgetBgOpacity", &self.widget_bg_slider))
+            .child(self.percent_slider_row(
                 cx,
-                self.t("settings.widgetBgOpacity"),
-                format!("{}%", settings.widget_bg_opacity),
-                "widget-bg-minus",
-                "widget-bg-plus",
-                SettingsPatch {
-                    widget_bg_opacity: Some(settings.widget_bg_opacity.saturating_sub(10)),
-                    ..Default::default()
-                },
-                SettingsPatch {
-                    widget_bg_opacity: Some((settings.widget_bg_opacity + 10).min(100)),
-                    ..Default::default()
-                },
+                "settings.widgetBorderOpacity",
+                &self.widget_border_slider,
             ))
-            .child(self.size_stepper(
+            .child(self.percent_slider_row(
                 cx,
-                self.t("settings.widgetBorderOpacity"),
-                format!("{}%", settings.widget_border_opacity),
-                "widget-border-minus",
-                "widget-border-plus",
-                SettingsPatch {
-                    widget_border_opacity: Some(settings.widget_border_opacity.saturating_sub(10)),
-                    ..Default::default()
-                },
-                SettingsPatch {
-                    widget_border_opacity: Some((settings.widget_border_opacity + 10).min(100)),
-                    ..Default::default()
-                },
+                "settings.widgetIconsOpacity",
+                &self.widget_icons_slider,
             ))
-            .child(self.size_stepper(
+            .child(self.percent_slider_row(
                 cx,
-                self.t("settings.widgetIconsOpacity"),
-                format!("{}%", settings.widget_icons_opacity),
-                "widget-icons-minus",
-                "widget-icons-plus",
-                SettingsPatch {
-                    widget_icons_opacity: Some(settings.widget_icons_opacity.saturating_sub(10)),
-                    ..Default::default()
-                },
-                SettingsPatch {
-                    widget_icons_opacity: Some((settings.widget_icons_opacity + 10).min(100)),
-                    ..Default::default()
-                },
-            ))
-            .child(self.size_stepper(
-                cx,
-                self.t("settings.widgetBarsOpacity"),
-                format!("{}%", settings.widget_bars_opacity),
-                "widget-bars-minus",
-                "widget-bars-plus",
-                SettingsPatch {
-                    widget_bars_opacity: Some(settings.widget_bars_opacity.saturating_sub(10)),
-                    ..Default::default()
-                },
-                SettingsPatch {
-                    widget_bars_opacity: Some((settings.widget_bars_opacity + 10).min(100)),
-                    ..Default::default()
-                },
+                "settings.widgetBarsOpacity",
+                &self.widget_bars_slider,
             ));
         pane
+    }
+
+    /// Label + slider + live percentage readout for a 0-100 setting.
+    fn percent_slider_row(
+        &self,
+        cx: &mut Context<Self>,
+        label_key: &str,
+        state: &gpui::Entity<SliderState>,
+    ) -> Div {
+        let value = state.read(cx).value().end().round() as i32;
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(div().flex_1().text_sm().child(self.t(label_key)))
+            .child(div().w(px(180.0)).child(Slider::new(state)))
+            .child(div().w(px(44.0)).text_sm().child(format!("{value}%")))
     }
 
     pub(super) fn general_widget_function_pane(&self, cx: &mut Context<Self>) -> Div {
         let settings = current_settings(&self.state);
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(
-                div()
-                    .text_base()
-                    .child(self.t("settings.navWidgetFunction")),
-            )
             .child(
                 div()
                     .flex()
@@ -928,7 +893,6 @@ impl SettingsView {
                             .secondary()
                             .on_click(cx.listener(|this, _event, _window, cx| {
                                 if open_config_dir() {
-                                    this.message = Some(this.t("settings.configSaved"));
                                 } else {
                                     this.message = Some(this.t("settings.configFailed"));
                                 }
