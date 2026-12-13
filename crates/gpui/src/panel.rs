@@ -82,7 +82,7 @@ pub(crate) struct PanelView {
     shell: Arc<Shell>,
     pub(crate) lang: String,
     locales: Locales,
-    detail: Option<ProviderId>,
+    detail: Option<(ProviderId, String)>,
     message: Option<String>,
     content_scroll: gpui::ScrollHandle,
     focus_handle: gpui::FocusHandle,
@@ -104,6 +104,8 @@ impl PanelView {
         snap: &ProviderSnapshot,
         cx: &mut Context<Self>,
         variant: CardVariant,
+        sibling_count: usize,
+        sibling_index: usize,
     ) -> impl IntoElement {
         let settings = current_settings(&self.shell.service);
         let t = crate::themes::theme_tokens(&settings.theme);
@@ -134,6 +136,7 @@ impl PanelView {
             }]
         };
         let bar_h = if compact { 8.0 } else { 12.0 };
+        let account_id_c = snap.account_id.clone();
         let mut card = div()
             .flex()
             .flex_col()
@@ -144,15 +147,34 @@ impl PanelView {
             .border_color(rgb(if critical { t.critical } else { t.surface_edge }))
             .rounded_md()
             .shadow(shadow)
-            .id(SharedString::from(format!("card-{}", provider.vault_id())))
+            .id(SharedString::from(format!(
+                "card-{}-{}",
+                provider.vault_id(),
+                snap.account_id
+            )))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _e, _w, cx| {
-                this.detail = Some(provider);
+                this.detail = Some((provider, account_id_c.clone()));
                 this.message = None;
                 cx.notify();
             }));
         if compact {
             card = card.p_2().gap_1();
+        }
+        let mut name_row = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().text_base().child(provider.display_name().to_string()));
+        if sibling_count > 1 {
+            let chip = snap.account_label.clone().unwrap_or_else(|| {
+                format!(
+                    "{} {}",
+                    self.locales.t(&self.lang, "settings.account"),
+                    sibling_index + 1
+                )
+            });
+            name_row = name_row.child(div().text_xs().text_color(rgb(t.text_dim)).child(chip));
         }
         let mut header = div().flex().justify_between().child(
             div()
@@ -160,7 +182,7 @@ impl PanelView {
                 .items_center()
                 .gap_2()
                 .child(provider_icon(provider))
-                .child(div().text_base().child(provider.display_name().to_string())),
+                .child(name_row),
         );
         if !compact && !minimal_detail {
             header = header.child(
@@ -315,10 +337,13 @@ impl PanelView {
             cx.notify();
             return;
         }
-        let current = self
-            .detail
-            .and_then(|d| panel.iter().position(|s| s.provider == d));
-        self.detail = next_cycle_index(panel.len(), current).map(|i| panel[i].provider);
+        let current = self.detail.as_ref().and_then(|(p, a)| {
+            panel
+                .iter()
+                .position(|s| s.provider == *p && &s.account_id == a)
+        });
+        self.detail = next_cycle_index(panel.len(), current)
+            .map(|i| (panel[i].provider, panel[i].account_id.clone()));
         self.message = None;
         cx.notify();
     }
@@ -355,7 +380,16 @@ impl PanelView {
                         .child(self.locales.t(&self.lang, "nav.back")),
                 ),
         );
-        pane = pane.child(self.card(snap, cx, CardVariant::Detail));
+        let all_snaps = configured_panel_snapshots(&self.snapshots);
+        let siblings: Vec<&ProviderSnapshot> = all_snaps
+            .iter()
+            .filter(|x| x.provider == provider)
+            .collect();
+        let sibling_index = siblings
+            .iter()
+            .position(|x| x.account_id == snap.account_id)
+            .unwrap_or(0);
+        pane = pane.child(self.card(snap, cx, CardVariant::Detail, siblings.len(), sibling_index));
 
         // Pace/burndown from sampled history (ROADMAP §7); hidden in minimal.
         if !settings.minimal_mode {
@@ -430,6 +464,7 @@ impl PanelView {
                     .iter()
                     .filter(|s| {
                         s.provider == provider
+                            && s.account_id == snap.account_id
                             && s.window_id == w.id
                             && s.sampled_at_unix >= now - 86_400
                     })
@@ -584,6 +619,7 @@ impl PanelView {
         }
 
         // CSV export of this provider's samples (core writer).
+        let account_c = snap.account_id.clone();
         if !settings.minimal_mode {
             pane = pane.child(
                 div()
@@ -609,16 +645,22 @@ impl PanelView {
                                     .lock()
                                     .map(|h| {
                                         h.iter()
-                                            .filter(|s| s.provider == provider)
+                                            .filter(|s| {
+                                                s.provider == provider && s.account_id == account_c
+                                            })
                                             .cloned()
                                             .collect()
                                     })
                                     .unwrap_or_default();
                                 filtered.sort_by_key(|s| s.sampled_at_unix);
                                 let csv = core::history::samples_to_csv(&filtered);
-                                let path = config_dir()
-                                    .unwrap_or_default()
-                                    .join(format!("history-{}.csv", provider.vault_id()));
+                                let path = config_dir().unwrap_or_default().join(
+                                    if account_c == "default" {
+                                        format!("history-{}.csv", provider.vault_id())
+                                    } else {
+                                        format!("history-{}-{account_c}.csv", provider.vault_id())
+                                    },
+                                );
                                 match std::fs::write(&path, csv) {
                                     Ok(()) => this.message = Some(path.display().to_string()),
                                     Err(_) => {
@@ -780,12 +822,19 @@ impl Render for PanelView {
         let t = theme_info.tokens;
         let panel = configured_panel_snapshots(&self.snapshots);
 
-        if self.detail.is_some() && !panel.iter().any(|s| Some(s.provider) == self.detail) {
+        if self.detail.is_some()
+            && !panel
+                .iter()
+                .any(|s| self.detail == Some((s.provider, s.account_id.clone())))
+        {
             self.detail = None;
         }
-        let detail_snap = self
-            .detail
-            .and_then(|pid| panel.iter().find(|s| s.provider == pid).cloned());
+        let detail_snap = self.detail.as_ref().and_then(|(pid, aid)| {
+            panel
+                .iter()
+                .find(|s| s.provider == *pid && &s.account_id == aid)
+                .cloned()
+        });
         let mut content = div()
             .id(SharedString::from("panel-content"))
             .flex()
@@ -819,8 +868,26 @@ impl Render for PanelView {
             } else {
                 CardVariant::Detailed
             };
+            let mut sibling_counts: std::collections::HashMap<ProviderId, usize> =
+                Default::default();
+            for x in &panel {
+                *sibling_counts.entry(x.provider).or_insert(0) += 1;
+            }
+            let mut sibling_seen: std::collections::HashMap<ProviderId, usize> = Default::default();
             for snap in panel.iter().take(s.overview_max_providers as usize) {
-                content = content.child(self.card(snap, cx, variant));
+                let sibling_index = {
+                    let e = sibling_seen.entry(snap.provider).or_insert(0);
+                    let i = *e;
+                    *e += 1;
+                    i
+                };
+                content = content.child(self.card(
+                    snap,
+                    cx,
+                    variant,
+                    sibling_counts[&snap.provider],
+                    sibling_index,
+                ));
             }
         }
 
@@ -844,17 +911,21 @@ impl Render for PanelView {
         );
         for snap in &panel {
             let provider = snap.provider;
-            let active = self.detail == Some(provider);
+            let account_id = snap.account_id.clone();
+            let active = self.detail == Some((provider, account_id.clone()));
             dots = dots.child(
                 div()
-                    .id(SharedString::from(format!("dot-{}", provider.vault_id())))
+                    .id(SharedString::from(format!(
+                        "dot-{}-{account_id}",
+                        provider.vault_id()
+                    )))
                     .w(px(8.0))
                     .h(px(8.0))
                     .rounded_full()
                     .cursor_pointer()
                     .bg(rgb(if active { t.accent } else { t.surface_edge }))
                     .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.detail = Some(provider);
+                        this.detail = Some((provider, account_id.clone()));
                         this.message = None;
                         cx.notify();
                     })),
@@ -963,7 +1034,7 @@ impl Render for PanelView {
                         let idx = (key.as_bytes()[0] - b'1') as usize;
                         let panel = configured_panel_snapshots(&this.snapshots);
                         if let Some(snap) = panel.get(idx) {
-                            this.detail = Some(snap.provider);
+                            this.detail = Some((snap.provider, snap.account_id.clone()));
                             this.message = None;
                             cx.notify();
                         }
@@ -1108,6 +1179,7 @@ mod pace_display_tests {
             provider: ProviderId::Claude,
             account_id: "default".to_string(),
             account_label: None,
+            auth_method: None,
             plan: None,
             windows: vec![QuotaWindow {
                 id: "5h".into(),

@@ -67,7 +67,8 @@ impl Render for WidgetView {
         let mut segments = div().flex().gap_2();
         let mut worst: Option<(String, String, f64)> = None;
         let mut worst_win: Option<(ProviderId, String)> = None;
-        for snap in &configured {
+        // Widget strip fits at most four account segments.
+        for snap in configured.iter().take(4) {
             let tightest = snap.windows.iter().min_by(|a, b| {
                 a.remaining_percent()
                     .partial_cmp(&b.remaining_percent())
@@ -84,7 +85,10 @@ impl Render for WidgetView {
                 };
                 if better {
                     worst = Some((
-                        snap.provider.display_name().to_string(),
+                        match &snap.account_label {
+                            Some(label) => format!("{} · {}", snap.provider.display_name(), label),
+                            None => snap.provider.display_name().to_string(),
+                        },
                         if w.label.contains('.') {
                             self.locales.t(&self.lang, &w.label)
                         } else {
