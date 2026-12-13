@@ -47,7 +47,7 @@
   },
   "stats": {
     "title": "Tendencia 24h",
-    "dailyTitle": "Cambio de uso — últimos 7 días",
+    "dailyTitle": "Cambio de uso (7 días)",
     "todayChange": "Hoy: +{{value}}%",
     "export": "Descargar historial",
     "notEnough": "Aún estamos juntando información: la gráfica aparece sola tras algunos minutos de uso."
@@ -241,7 +241,7 @@
     "paceOnTrack": "en ritmo",
     "paceBehind": "en déficit",
     "paceExhausted": "agotado",
-    "paceLasts": "dura hasta la renovación",
+    "paceLasts": "llega al reset",
     "paceRunsOut": "se agota en {{when}}",
     "paceDaily": "{{value}}% por día laborable"
   }

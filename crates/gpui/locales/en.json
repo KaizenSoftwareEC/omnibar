@@ -47,7 +47,7 @@
   },
   "stats": {
     "title": "24h trend",
-    "dailyTitle": "Usage change — last 7 days",
+    "dailyTitle": "Usage change (7 days)",
     "todayChange": "Today: +{{value}}%",
     "export": "Download history",
     "notEnough": "We're still gathering information — the chart appears after a few minutes of use."
@@ -241,7 +241,7 @@
     "paceOnTrack": "on pace",
     "paceBehind": "behind pace",
     "paceExhausted": "exhausted",
-    "paceLasts": "lasts until reset",
+    "paceLasts": "lasts to reset",
     "paceRunsOut": "runs out in {{when}}",
     "paceDaily": "{{value}}% per weekday"
   }

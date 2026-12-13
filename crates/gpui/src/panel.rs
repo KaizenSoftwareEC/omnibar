@@ -882,12 +882,26 @@ impl PanelView {
                             .text_base()
                             .child(self.locales.t(&self.lang, "panel.paceTitle")),
                     );
+                let mut pace_groups: Vec<String> = Vec::new();
+                for w in &snap.windows {
+                    let g = window_group(&w.id);
+                    if !g.is_empty() && !pace_groups.contains(&g) {
+                        pace_groups.push(g);
+                    }
+                }
+                let pace_multi_group = pace_groups.len() > 1;
                 for report in visible {
                     let label = snap
                         .windows
                         .iter()
                         .find(|w| w.id == report.window_id)
-                        .map(|w| self.window_label(w))
+                        .map(|w| {
+                            pace_window_label(
+                                &self.short_window_label(w),
+                                &self.group_label(&window_group(&w.id)),
+                                pace_multi_group,
+                            )
+                        })
                         .unwrap_or_else(|| report.window_id.clone());
                     let line = pace_line(report, &label, &self.locales, &self.lang, now);
                     pace_pane = pace_pane.child(div().text_sm().child(line));
@@ -958,7 +972,15 @@ impl PanelView {
                     .child(self.locales.t(&self.lang, "stats.title")),
             );
         if has_data {
-            let mut legend = div().flex().gap_3();
+            let mut legend_groups: Vec<String> = Vec::new();
+            for w in &picked {
+                let g = window_group(&w.id);
+                if !g.is_empty() && !legend_groups.contains(&g) {
+                    legend_groups.push(g);
+                }
+            }
+            let legend_multi_group = legend_groups.len() > 1;
+            let mut legend = div().flex().flex_wrap().gap_3();
             for (i, w) in picked.iter().enumerate() {
                 legend = legend.child(
                     div()
@@ -972,12 +994,13 @@ impl PanelView {
                                 .rounded_full()
                                 .bg(rgb(chart_colors[i % chart_colors.len()])),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(t.text_dim))
-                                .child(self.window_label(w)),
-                        ),
+                        .child(div().text_xs().text_color(rgb(t.text_dim)).child(
+                            pace_window_label(
+                                &self.short_window_label(w),
+                                &self.group_label(&window_group(&w.id)),
+                                legend_multi_group,
+                            ),
+                        )),
                 );
             }
             trend = trend
@@ -1059,7 +1082,8 @@ impl PanelView {
                 .child(
                     div()
                         .flex()
-                        .justify_between()
+                        .flex_col()
+                        .gap_1()
                         .child(
                             div()
                                 .text_base()
@@ -1067,9 +1091,19 @@ impl PanelView {
                         )
                         .child(
                             div()
-                                .text_sm()
+                                .text_xs()
                                 .text_color(rgb(t.text_dim))
-                                .child(self.window_label(primary)),
+                                .child(pace_window_label(
+                                    &self.short_window_label(primary),
+                                    &self.group_label(&window_group(&primary.id)),
+                                    snap.windows
+                                        .iter()
+                                        .map(|w| window_group(&w.id))
+                                        .filter(|g| !g.is_empty())
+                                        .collect::<std::collections::HashSet<_>>()
+                                        .len()
+                                        > 1,
+                                )),
                         ),
                 )
                 .child(bars);
@@ -1329,6 +1363,18 @@ fn anim_duration_ms(from: f32, to: f32) -> f32 {
 /// Strip offset at `elapsed_ms` into a release animation.
 fn anim_offset(from: f32, to: f32, elapsed_ms: f32, duration_ms: f32) -> f32 {
     from + (to - from) * ease_out_cubic(elapsed_ms / duration_ms)
+}
+
+/// Label for one window in compact lists (pace lines, trend legend):
+/// the generic short kind, prefixed with the model group only when
+/// the snapshot carries several groups (Antigravity), so "7 días"
+/// stays bare for single-group providers.
+fn pace_window_label(short: &str, group: &str, multi_group: bool) -> String {
+    if multi_group && !group.is_empty() {
+        format!("{group} {short}")
+    } else {
+        short.to_string()
+    }
 }
 
 /// One localized pace line for the detail pane (state, signed pace,
@@ -1819,8 +1865,8 @@ mod tests {
 mod pace_display_tests {
     use super::{
         anim_duration_ms, anim_offset, card_is_critical, ease_out_cubic, group_label_key,
-        next_cycle_index, pace_line, page_after_step, prev_cycle_index, short_kind_key, swipe_page,
-        window_group,
+        next_cycle_index, pace_line, pace_window_label, page_after_step, prev_cycle_index,
+        short_kind_key, swipe_page, window_group,
     };
     use crate::i18n::Locales;
     use core::alerts::AlertConfig;
@@ -1891,6 +1937,18 @@ mod pace_display_tests {
         assert_eq!(anim_duration_ms(0.0, -22.0), 90.0);
         assert!(anim_duration_ms(-30.0, -320.0) > 90.0);
         assert_eq!(anim_duration_ms(0.0, -3200.0), 260.0);
+    }
+
+    #[test]
+    fn pace_window_label_prefixes_group_only_when_multi() {
+        assert_eq!(pace_window_label("7 días", "Gemini", true), "Gemini 7 días");
+        assert_eq!(
+            pace_window_label("5 horas", "Claude / GPT", true),
+            "Claude / GPT 5 horas"
+        );
+        // Single-group providers keep the bare generic label.
+        assert_eq!(pace_window_label("7 días", "Gemini", false), "7 días");
+        assert_eq!(pace_window_label("7 días", "", true), "7 días");
     }
 
     #[test]
@@ -2057,7 +2115,7 @@ mod pace_display_tests {
         };
         let line = pace_line(&ahead, "5 hours", &locales, "en", 1_700_000_000);
         assert!(line.contains("ahead of pace"), "{line}");
-        assert!(line.contains("lasts until reset"), "{line}");
+        assert!(line.contains("lasts to reset"), "{line}");
 
         let monthly = PaceReport {
             daily_target_percent: Some(6.3),
