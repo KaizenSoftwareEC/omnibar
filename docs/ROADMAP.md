@@ -75,7 +75,7 @@
 
 - [x] ✅ **Modo minimal** `[Kimi]`: detalle muestra solo ventanas sesión/semanal; oculta mensual/tendencia/daily/export/membresía (S) — toggle en Ajustes
 - [ ] ➕ Vista **Quota/Tokens** segmentada en el Overview `[Kimi]` — la parte Tokens requiere la decisión de logs locales (⚠️ §11)
-- [ ] ➕ Página terminal **"+"** en el pager que abre Ajustes → agregar cuenta (deep-link que expande y enfoca el formulario) `[Kimi]` (S)
+- [x] ✅ Página terminal **"+"** en el pager que abre Ajustes → agregar cuenta (deep-link que expande y enfoca el formulario) `[Kimi]` (S) — dot terminal tras las cuentas (fuera del ciclo de teclado); crea Ajustes con el picker expandido o lo activa y expande in-place; elegir proveedor enfoca el input de secreto
 - [ ] ➕ Pager con **drag + momentum** (hoy: rueda, drag y dots) `[Kimi]` (S)
 - [ ] ➕ Mascota animada en el panel (Kimi tiene un dumpling que mira/parpadea) — cosmético, opcional `[Kimi]` (M)
 - [ ] ➕ **Widget tipo Orb** (anillo con % de la ventana más ajustada) además de la barrita actual `[Kimi]` (M)
