@@ -136,18 +136,13 @@ impl ProviderSnapshot {
     }
 }
 
-/// Sort snapshots by provider display name (alphabetical, S1), then by
-/// account label and id so multiple accounts of one provider group
-/// together deterministically.
+/// Sort snapshots by provider display name (alphabetical, S1). The sort
+/// is stable: within a provider, the incoming order is the resolved
+/// registry order (implicit `default` first when unregistered, then
+/// registry order), and that order — not label-alphabetical order — is
+/// the display order for multiple accounts of one provider.
 pub fn sort_snapshots(snaps: &mut [ProviderSnapshot]) {
-    snaps.sort_by(|a, b| {
-        a.provider
-            .display_name()
-            .cmp(b.provider.display_name())
-            .then_with(|| a.account_label.cmp(&b.account_label))
-            .then_with(|| (a.account_id != "default").cmp(&(b.account_id != "default")))
-            .then_with(|| a.account_id.cmp(&b.account_id))
-    });
+    snaps.sort_by(|a, b| a.provider.display_name().cmp(b.provider.display_name()));
 }
 
 /// Snapshots a panel surface may show: only providers the user configured

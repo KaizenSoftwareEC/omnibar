@@ -454,8 +454,7 @@ pub fn parse_antigravity_quota(
                     .unwrap_or_else(|| match kind {
                         Some("Weekly") => "window.7d".to_string(),
                         Some("FiveHour") => "window.5h".to_string(),
-                        Some(_) => bucket_id.to_string(),
-                        None => {
+                        _ => {
                             if group_name.is_empty() {
                                 bucket_id.to_string()
                             } else {

@@ -83,6 +83,7 @@
     "autostart": "Start with Windows",
     "saved": "{{provider}} saved securely on your computer.",
     "saveFailed": "Could not save {{provider}}. Try again.",
+    "removeFailed": "Could not remove {{provider}}. Try again.",
     "desktopOnly": "Saving works only in the desktop app.",
     "configuration": "More options",
     "refreshInterval": "Update every (minutes)",

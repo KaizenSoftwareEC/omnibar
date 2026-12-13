@@ -203,3 +203,31 @@ fn evaluate_pace_and_legacy_daily_per_account() {
         0.0
     );
 }
+
+#[test]
+fn multi_account_order_preserves_registry_input_order() {
+    // Within a provider, display order is the resolved registry order
+    // (input order here), NOT label-alphabetical: a labeled default
+    // account must not sink below an unlabeled secondary account.
+    let mut kimi_b = snap(ProviderId::Kimi, "acc-b", 10.0);
+    kimi_b.account_label = Some("zeta".to_string());
+    let mut kimi_default = snap(ProviderId::Kimi, "default", 20.0);
+    kimi_default.account_label = Some("alpha".to_string());
+    let kimi_a = snap(ProviderId::Kimi, "acc-a", 30.0);
+    let claude = snap(ProviderId::Claude, "default", 40.0);
+    let mut snaps = vec![kimi_b, claude, kimi_default, kimi_a];
+    core::sort_snapshots(&mut snaps);
+    let order: Vec<(ProviderId, &str)> = snaps
+        .iter()
+        .map(|s| (s.provider, s.account_id.as_str()))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            (ProviderId::Claude, "default"),
+            (ProviderId::Kimi, "acc-b"),
+            (ProviderId::Kimi, "default"),
+            (ProviderId::Kimi, "acc-a"),
+        ]
+    );
+}

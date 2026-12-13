@@ -149,6 +149,26 @@ pub mod appearance;
 pub mod general;
 pub mod providers;
 
+/// How a caller means its label argument when registering an account:
+/// form saves preserve an existing label when the field is blank, an
+/// explicit rename (even to empty) always applies. Named variants keep
+/// the call sites self-documenting instead of bare booleans.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LabelUpdate {
+    Preserve,
+    Set(Option<String>),
+}
+
+impl LabelUpdate {
+    /// Login/save form semantics: a typed label replaces, blank preserves.
+    fn from_form(label: Option<String>) -> Self {
+        match label {
+            Some(l) => LabelUpdate::Set(Some(l)),
+            None => LabelUpdate::Preserve,
+        }
+    }
+}
+
 impl SettingsView {
     /// Tokens of the currently active theme — every control styles itself
     /// from these, never from fixed colors.
@@ -382,8 +402,7 @@ impl SettingsView {
         &mut self,
         provider: ProviderId,
         account_id: &str,
-        label: Option<String>,
-        explicit_label: bool,
+        label: LabelUpdate,
         cx: &mut Context<Self>,
     ) {
         let mut accounts = current_settings(&self.state).provider_accounts;
@@ -392,19 +411,25 @@ impl SettingsView {
             .iter_mut()
             .find(|a| a.provider == vault && a.id == account_id)
         {
-            // Login/save with a blank label field preserves the existing
-            // label; an explicit rename (even to empty) always applies.
-            if explicit_label || label.is_some() {
-                meta.label = label;
+            if let LabelUpdate::Set(new_label) = label {
+                meta.label = new_label;
             }
-        } else if account_id != "default" || label.is_some() {
+        } else {
+            let new_label = match label {
+                LabelUpdate::Set(l) => l,
+                LabelUpdate::Preserve => None,
+            };
+            // Legacy "default" is implicit: register it only when the
+            // caller actually sets a label; other accounts always land
+            // in the registry so resolution can see them.
+            if account_id == "default" && new_label.is_none() {
+                return;
+            }
             accounts.push(AccountMeta {
                 provider: vault,
                 id: account_id.to_string(),
-                label,
+                label: new_label,
             });
-        } else {
-            return;
         }
         self.apply(
             SettingsPatch {
@@ -530,7 +555,12 @@ impl SettingsView {
                     }
                     if status == "complete" {
                         let label = view.form_label(cx);
-                        view.register_account(provider, &account, label, false, cx);
+                        view.register_account(
+                            provider,
+                            &account,
+                            LabelUpdate::from_form(label),
+                            cx,
+                        );
                         view.login_account = None;
                         view.message = Some(view.locales.t_repl(
                             &view.lang,
@@ -568,7 +598,12 @@ impl SettingsView {
                 match result {
                     Ok(Ok(())) => {
                         let label = view.form_label(cx);
-                        view.register_account(ProviderId::Claude, &account, label, false, cx);
+                        view.register_account(
+                            ProviderId::Claude,
+                            &account,
+                            LabelUpdate::from_form(label),
+                            cx,
+                        );
                         view.login_account = None;
                         view.message = Some(view.locales.t_repl(
                             &view.lang,
@@ -620,7 +655,7 @@ impl SettingsView {
         };
         match stored {
             Ok(()) => {
-                self.register_account(provider, &account, label, false, cx);
+                self.register_account(provider, &account, LabelUpdate::from_form(label), cx);
                 self.message = Some(self.locales.t_repl(
                     &self.lang,
                     "settings.saved",
@@ -643,7 +678,20 @@ impl SettingsView {
     }
 
     fn remove_provider(&mut self, provider: ProviderId, account_id: &str, cx: &mut Context<Self>) {
-        let _ = self.state.store.delete(provider, account_id);
+        // Verify the main vault entry is gone before dropping registry
+        // state: a failed delete would otherwise resurrect the implicit
+        // "default" account (or orphan the credential) on the next cycle
+        // while the UI already reported success.
+        if self.state.store.delete(provider, account_id).is_err() {
+            self.confirming_remove = None;
+            self.message = Some(self.locales.t_repl(
+                &self.lang,
+                "settings.removeFailed",
+                &[("provider", provider.display_name())],
+            ));
+            cx.notify();
+            return;
+        }
         let _ = self
             .state
             .store

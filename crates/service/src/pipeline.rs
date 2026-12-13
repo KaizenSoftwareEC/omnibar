@@ -6,7 +6,7 @@ use crate::state::{record_samples, AppState};
 use core::providers::{
     parse_antigravity_quota, parse_claude_usage, parse_codex_usage, parse_kimi_usage,
 };
-use core::{sort_snapshots, ProviderId, ProviderSnapshot, SecretStore, SnapshotStatus};
+use core::{sort_snapshots, ProviderId, ProviderSnapshot, SnapshotStatus};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -354,12 +354,7 @@ pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
     }
     let mut jobs: Vec<Job> = Vec::new();
     for provider in ProviderId::all_ordered() {
-        let has_default = state
-            .store
-            .get(provider, "default")
-            .ok()
-            .flatten()
-            .is_some_and(|s| !s.trim().is_empty());
+        let has_default = crate::state::has_stored_credential(state, provider, "default");
         let accounts = settings.resolved_accounts(provider, has_default);
         if accounts.is_empty() {
             out.push(empty_snapshot(

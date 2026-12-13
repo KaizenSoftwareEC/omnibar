@@ -157,12 +157,7 @@ pub fn account_slot_available(state: &AppState, provider: ProviderId, account_id
     if registered.contains(&account_id) {
         return true;
     }
-    let has_default_credential = state
-        .store
-        .get(provider, "default")
-        .ok()
-        .flatten()
-        .is_some_and(|v| !v.trim().is_empty());
+    let has_default_credential = crate::state::has_stored_credential(state, provider, "default");
     if has_default_credential && !registered.contains(&"default") {
         registered.push("default");
     }
@@ -222,26 +217,39 @@ pub fn store_tokens_for(
                 Some(crate::pipeline::now_unix().saturating_add(ttl.min(i64::MAX as u64) as i64));
         }
     }
-    let (entry, refresh_entry) = token_storage_parts(&stamped);
-    state
-        .store
+    write_token_entries(&state.store, provider, account_id, &stamped)?;
+    // Register service-side so resolution can see this account even if
+    // the Settings UI that started the login is already gone.
+    register_stored_account(state, provider, account_id);
+    Ok(())
+}
+
+/// Write a stamped token set's vault entries for one account: the main
+/// entry plus the optional `{account}:refresh` split entry (stale split
+/// entries are cleared when a single-entry set replaces a split one).
+/// Generic over the store so tests can prove per-account isolation
+/// against an in-memory vault.
+fn write_token_entries<S: SecretStore>(
+    store: &S,
+    provider: ProviderId,
+    account_id: &str,
+    stamped: &TokenSet,
+) -> Result<(), String> {
+    let (entry, refresh_entry) = token_storage_parts(stamped);
+    store
         .set(provider, account_id, &entry)
         .map_err(|e| e.to_string())?;
     let refresh_key = format!("{account_id}:refresh");
     match &refresh_entry {
         Some(refresh_json) => {
-            state
-                .store
+            store
                 .set(provider, &refresh_key, refresh_json)
                 .map_err(|e| e.to_string())?;
         }
         None => {
-            let _ = state.store.delete(provider, &refresh_key);
+            let _ = store.delete(provider, &refresh_key);
         }
     }
-    // Register service-side so resolution can see this account even if
-    // the Settings UI that started the login is already gone.
-    register_stored_account(state, provider, account_id);
     Ok(())
 }
 
@@ -544,6 +552,47 @@ mod tests {
                 .find(|a| a.id == "acc-1")
                 .and_then(|a| a.label.as_deref()),
             Some("mine")
+        );
+    }
+
+    #[test]
+    fn split_writes_are_isolated_per_account() {
+        use core::{MemorySecretStore, ProviderId, SecretStore};
+        let store = MemorySecretStore::default();
+        // Both accounts hold split token sets.
+        let t1 = tokens(614, 617);
+        let t2 = tokens(700, 650);
+        super::write_token_entries(&store, ProviderId::Kimi, "acc-1", &t1).unwrap();
+        super::write_token_entries(&store, ProviderId::Kimi, "acc-2", &t2).unwrap();
+        let (e1, r1) = token_storage_parts(&t1);
+        let (e2, r2) = token_storage_parts(&t2);
+        assert_eq!(
+            store.get(ProviderId::Kimi, "acc-1").unwrap().as_deref(),
+            Some(e1.as_str())
+        );
+        assert_eq!(
+            store
+                .get(ProviderId::Kimi, "acc-1:refresh")
+                .unwrap()
+                .as_deref(),
+            r1.as_deref()
+        );
+        assert_eq!(
+            store.get(ProviderId::Kimi, "acc-2").unwrap().as_deref(),
+            Some(e2.as_str())
+        );
+        let acc2_refresh_before = store.get(ProviderId::Kimi, "acc-2:refresh").unwrap();
+        // Overwriting acc-1 with a small single-entry set clears only
+        // acc-1's stale refresh entry; acc-2 stays byte-identical.
+        super::write_token_entries(&store, ProviderId::Kimi, "acc-1", &tokens(40, 40)).unwrap();
+        assert_eq!(store.get(ProviderId::Kimi, "acc-1:refresh").unwrap(), None);
+        assert_eq!(
+            store.get(ProviderId::Kimi, "acc-2").unwrap().as_deref(),
+            Some(e2.as_str())
+        );
+        assert_eq!(
+            store.get(ProviderId::Kimi, "acc-2:refresh").unwrap(),
+            acc2_refresh_before
         );
     }
 

@@ -83,6 +83,7 @@
     "autostart": "Iniciar con Windows",
     "saved": "{{provider}} guardado de forma segura en tu computadora.",
     "saveFailed": "No se pudo guardar {{provider}}. Inténtalo de nuevo.",
+    "removeFailed": "No se pudo eliminar {{provider}}. Inténtalo de nuevo.",
     "desktopOnly": "Guardar solo funciona en la app de escritorio.",
     "configuration": "Más opciones",
     "refreshInterval": "Actualizar cada cuántos minutos",

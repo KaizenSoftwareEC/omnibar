@@ -3,6 +3,28 @@
 
 use super::*;
 
+/// Union of account ids already in use for a provider: configured
+/// snapshots plus registry entries. One definition shared by the
+/// per-account row and the provider-picker add path so generated ids
+/// can never collide with an existing account on either path.
+fn existing_account_ids(
+    configured: &[ProviderSnapshot],
+    provider: ProviderId,
+    registered: &[AccountMeta],
+) -> Vec<String> {
+    let mut ids: Vec<String> = configured
+        .iter()
+        .filter(|x| x.provider == provider)
+        .map(|x| x.account_id.clone())
+        .collect();
+    for a in registered {
+        if a.provider == provider.vault_id() && !ids.contains(&a.id) {
+            ids.push(a.id.clone());
+        }
+    }
+    ids
+}
+
 impl SettingsView {
     /// Persist one provider's alert threshold mode (None = back to Global).
     fn apply_provider_alert(
@@ -93,19 +115,11 @@ impl SettingsView {
             }
             let is_editing = self.editing_account == Some((provider, account_id.clone()));
             let is_confirming = self.confirming_remove == Some((provider, account_id.clone()));
-            let existing_ids: Vec<String> = {
-                let mut ids: Vec<String> = configured
-                    .iter()
-                    .filter(|x| x.provider == provider)
-                    .map(|x| x.account_id.clone())
-                    .collect();
-                for a in &current_settings(&self.state).provider_accounts {
-                    if a.provider == provider.vault_id() && !ids.contains(&a.id) {
-                        ids.push(a.id.clone());
-                    }
-                }
-                ids
-            };
+            let existing_ids = existing_account_ids(
+                &configured,
+                provider,
+                &current_settings(&self.state).provider_accounts,
+            );
             // Per-provider alert mode: Global / Custom % / Off (ROADMAP §1).
             let current = current_settings(&self.state);
             let setting = current
@@ -248,7 +262,10 @@ impl SettingsView {
                                                 let label =
                                                     if raw.is_empty() { None } else { Some(raw) };
                                                 this.register_account(
-                                                    provider_c, &account_c, label, true, cx,
+                                                    provider_c,
+                                                    &account_c,
+                                                    LabelUpdate::Set(label),
+                                                    cx,
                                                 );
                                                 this.editing_account = None;
                                                 cx.notify();
@@ -419,19 +436,11 @@ impl SettingsView {
                 } else {
                     pick_btn.secondary()
                 };
-                let ids_for_gen: Vec<String> = {
-                    let mut ids: Vec<String> = configured
-                        .iter()
-                        .filter(|x| x.provider == provider)
-                        .map(|x| x.account_id.clone())
-                        .collect();
-                    for a in &current_settings(&self.state).provider_accounts {
-                        if a.provider == provider.vault_id() && !ids.contains(&a.id) {
-                            ids.push(a.id.clone());
-                        }
-                    }
-                    ids
-                };
+                let ids_for_gen = existing_account_ids(
+                    &configured,
+                    provider,
+                    &current_settings(&self.state).provider_accounts,
+                );
                 // Any existing account (configured snapshot OR registry
                 // entry) means the picker must mint a fresh account id,
                 // never reuse the legacy "default" slot.

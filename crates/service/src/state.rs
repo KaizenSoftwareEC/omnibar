@@ -114,6 +114,22 @@ pub(crate) fn record_samples(state: &AppState, snap: &ProviderSnapshot) {
     }
 }
 
+/// Whether a non-empty credential entry exists for an account. Shared
+/// by implicit-default resolution and expiry reporting so the two paths
+/// always agree on whether an account is present.
+pub(crate) fn has_stored_credential(
+    state: &AppState,
+    provider: ProviderId,
+    account_id: &str,
+) -> bool {
+    state
+        .store
+        .get(provider, account_id)
+        .ok()
+        .flatten()
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
 /// Absolute credential expiry per provider (metadata only — the secret
 /// itself never leaves the vault). Providers with pasted keys, no credential,
 /// or legacy vault entries without a stamped expiry report `None`.
@@ -121,12 +137,7 @@ pub fn credential_expiries(state: &AppState) -> HashMap<(ProviderId, String), Op
     let settings = crate::settings::current_settings(state);
     let mut out = HashMap::new();
     for p in ProviderId::all_ordered() {
-        let has_default = state
-            .store
-            .get(p, "default")
-            .ok()
-            .flatten()
-            .is_some_and(|s| !s.trim().is_empty());
+        let has_default = has_stored_credential(state, p, "default");
         for (account_id, _label) in settings.resolved_accounts(p, has_default) {
             // Accounts with a refresh token renew silently (Kimi access
             // tokens live ~15 min), so warning on access-token expiry
