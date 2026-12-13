@@ -1632,11 +1632,11 @@ impl Render for PanelView {
                     .items_center()
                     .justify_between()
                     .px_3()
-                    .child(div().text_sm().child(format!(
-                        "{} - {}",
-                        self.locales.t(&self.lang, "app.title"),
-                        self.locales.t(&self.lang, "nav.overview")
-                    )))
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(self.locales.t(&self.lang, "app.title")),
+                    )
                     .child(header_actions),
             )
             .child(strip)

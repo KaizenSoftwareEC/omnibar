@@ -84,13 +84,26 @@ pub(crate) fn widget_size(segments: usize, max_windows: usize, font_size: f32) -
 /// Gemini weekly, Gemini 5h, Claude/GPT weekly). Each entry is
 /// (remaining %, below-threshold) so color is decided per window, not by
 /// the tightest one. A windowless snapshot keeps the single full bar.
-fn window_bars(snap: &ProviderSnapshot, alert_cfg: &core::alerts::AlertConfig) -> Vec<(f64, bool)> {
+fn window_bars(
+    snap: &ProviderSnapshot,
+    alert_cfg: &core::alerts::AlertConfig,
+    settings: &service::AppSettings,
+) -> Vec<(f64, bool)> {
     if snap.windows.is_empty() {
         return vec![(100.0, false)];
     }
     snap.windows
         .iter()
-        .map(|w| {
+        .filter_map(|w| {
+            // Optional per-kind filters from Settings → General → Widget.
+            let shown = match core::alerts::classify_window(&w.id, w.window_seconds) {
+                core::alerts::WindowKind::Session => settings.widget_show_session,
+                core::alerts::WindowKind::Weekly => settings.widget_show_weekly,
+                core::alerts::WindowKind::Other => settings.widget_show_other,
+            };
+            if !shown {
+                return None;
+            }
             let remaining = w.remaining_percent();
             let below = alert_cfg
                 .threshold_for(
@@ -98,7 +111,7 @@ fn window_bars(snap: &ProviderSnapshot, alert_cfg: &core::alerts::AlertConfig) -
                     core::alerts::classify_window(&w.id, w.window_seconds),
                 )
                 .is_some_and(|t| remaining < t);
-            (remaining, below)
+            Some((remaining, below))
         })
         .collect()
 }
@@ -120,7 +133,7 @@ impl Render for WidgetView {
             // Stack one mini-bar per window (Gemini above Claude on
             // Antigravity) instead of only the tightest window.
             let mut bars = div().flex().flex_col().gap_1();
-            for (bar_remaining, below) in window_bars(snap, &alert_cfg) {
+            for (bar_remaining, below) in window_bars(snap, &alert_cfg, &s) {
                 let fill = if below { t.critical } else { t.accent };
                 bars = bars.child(
                     div()
@@ -156,6 +169,10 @@ impl Render for WidgetView {
                     .child(self.locales.t(&self.lang, "app.title")),
             );
         }
+        let mut widget_bg = rgb(t.bg);
+        widget_bg.a = s.widget_bg_opacity as f32 / 100.0;
+        let mut widget_border = rgb(t.surface_edge);
+        widget_border.a = s.widget_border_opacity as f32 / 100.0;
         let element = div()
             .id(SharedString::from("widget-root"))
             .size_full()
@@ -166,12 +183,12 @@ impl Render for WidgetView {
             .py_1()
             .rounded(px(8.0))
             .overflow_hidden()
-            .bg(rgb(t.bg))
+            .bg(widget_bg)
             .font_family(SharedString::from(crate::themes::resolve_font_family(
                 &s.font, false,
             )))
             .border_1()
-            .border_color(rgb(t.surface_edge))
+            .border_color(widget_border)
             .text_color(rgb(t.text))
             .cursor_pointer()
             .window_control_area(WindowControlArea::Drag)
@@ -274,11 +291,14 @@ mod tests {
         ]);
         let cfg = core::alerts::AlertConfig::default();
         assert_eq!(
-            window_bars(&s, &cfg),
+            window_bars(&s, &cfg, &service::AppSettings::default()),
             vec![(70.0, false), (5.0, true), (0.0, true)]
         );
         // No windows: a single full placeholder bar, as before.
-        assert_eq!(window_bars(&snap(vec![]), &cfg), vec![(100.0, false)]);
+        assert_eq!(
+            window_bars(&snap(vec![]), &cfg, &service::AppSettings::default()),
+            vec![(100.0, false)]
+        );
     }
 }
 

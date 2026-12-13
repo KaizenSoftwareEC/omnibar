@@ -127,6 +127,7 @@ impl Category {
                 Page::GeneralAlerts,
                 Page::GeneralKeys,
                 Page::GeneralData,
+                Page::GeneralWidget,
             ],
         }
     }
@@ -144,6 +145,7 @@ enum Page {
     GeneralAlerts,
     GeneralKeys,
     GeneralData,
+    GeneralWidget,
 }
 
 impl Page {
@@ -157,7 +159,8 @@ impl Page {
             | Page::GeneralRefresh
             | Page::GeneralAlerts
             | Page::GeneralKeys
-            | Page::GeneralData => Category::General,
+            | Page::GeneralData
+            | Page::GeneralWidget => Category::General,
         }
     }
     fn label_key(self) -> &'static str {
@@ -171,6 +174,7 @@ impl Page {
             Page::GeneralAlerts => "settings.navAlerts",
             Page::GeneralKeys => "settings.shortcuts",
             Page::GeneralData => "settings.navData",
+            Page::GeneralWidget => "settings.navWidget",
         }
     }
 }
@@ -945,6 +949,7 @@ impl Render for SettingsView {
             Page::GeneralAlerts => self.general_alerts_pane(cx),
             Page::GeneralKeys => self.general_keys_pane(cx),
             Page::GeneralData => self.general_data_pane(cx),
+            Page::GeneralWidget => self.general_widget_pane(cx),
         });
         if let Some(message) = &self.message {
             content = content.child(

@@ -68,7 +68,6 @@
     "close": "Cerrar (ocultar: la app sigue en la bandeja)"
   },
   "nav": {
-    "overview": "Resumen",
     "settings": "Ajustes",
     "page": "Página {{current}} de {{total}}"
   },
@@ -165,6 +164,12 @@
     "navRefresh": "Refresco",
     "navAlerts": "Alertas",
     "navData": "Datos",
+    "navWidget": "Barrita",
+    "widgetShowWeekly": "Límite semanal",
+    "widgetShowSession": "Límite de 5 horas",
+    "widgetShowOther": "Otros límites",
+    "widgetBgOpacity": "Fondo translúcido",
+    "widgetBorderOpacity": "Bordes translúcidos",
     "categories": "Categorías",
     "search": "Buscar un ajuste…",
     "providersEmpty": "Todavía no hay proveedores configurados.",

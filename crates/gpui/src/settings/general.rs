@@ -726,6 +726,107 @@ impl SettingsView {
             );
         pane
     }
+    pub(super) fn general_widget_pane(&self, cx: &mut Context<Self>) -> Div {
+        let settings = current_settings(&self.state);
+        let mut pane = div().flex().flex_col().gap_3();
+        pane = pane
+            .child(div().text_base().child(self.t("settings.navWidget")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.widgetShowWeekly")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-widget-weekly")
+                            .checked(settings.widget_show_weekly)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        widget_show_weekly: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.widgetShowSession")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-widget-session")
+                            .checked(settings.widget_show_session)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        widget_show_session: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.widgetShowOther")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-widget-other")
+                            .checked(settings.widget_show_other)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        widget_show_other: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(self.size_stepper(
+                cx,
+                self.t("settings.widgetBgOpacity"),
+                format!("{}%", settings.widget_bg_opacity),
+                "widget-bg-minus",
+                "widget-bg-plus",
+                SettingsPatch {
+                    widget_bg_opacity: Some(settings.widget_bg_opacity.saturating_sub(10)),
+                    ..Default::default()
+                },
+                SettingsPatch {
+                    widget_bg_opacity: Some((settings.widget_bg_opacity + 10).min(100)),
+                    ..Default::default()
+                },
+            ))
+            .child(self.size_stepper(
+                cx,
+                self.t("settings.widgetBorderOpacity"),
+                format!("{}%", settings.widget_border_opacity),
+                "widget-border-minus",
+                "widget-border-plus",
+                SettingsPatch {
+                    widget_border_opacity: Some(settings.widget_border_opacity.saturating_sub(10)),
+                    ..Default::default()
+                },
+                SettingsPatch {
+                    widget_border_opacity: Some((settings.widget_border_opacity + 10).min(100)),
+                    ..Default::default()
+                },
+            ));
+        pane
+    }
+
     pub(super) fn general_data_pane(&self, cx: &mut Context<Self>) -> Div {
         let t = self.tokens();
         let mut pane = div().flex().flex_col().gap_3();
@@ -960,6 +1061,11 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         widget_on_startup: Some(s.widget_on_startup),
         panel_on_startup: Some(s.panel_on_startup),
         widget_position: Some(s.widget_position),
+        widget_show_session: Some(s.widget_show_session),
+        widget_show_weekly: Some(s.widget_show_weekly),
+        widget_show_other: Some(s.widget_show_other),
+        widget_bg_opacity: Some(s.widget_bg_opacity),
+        widget_border_opacity: Some(s.widget_border_opacity),
     }
 }
 

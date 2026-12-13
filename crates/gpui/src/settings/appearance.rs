@@ -234,7 +234,7 @@ impl SettingsView {
     }
 
     /// Label + [-] value [+] row applying a settings patch per step.
-    fn size_stepper(
+    pub(super) fn size_stepper(
         &self,
         cx: &mut Context<Self>,
         label: String,

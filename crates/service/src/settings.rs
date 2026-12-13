@@ -14,6 +14,10 @@ fn default_max_providers() -> u64 {
     6
 }
 
+fn default_widget_opacity() -> u64 {
+    100
+}
+
 /// Default global hotkey combos (ROADMAP §3), canonical form.
 pub const DEFAULT_PANEL_HOTKEY: &str = "ctrl+shift+k";
 pub const DEFAULT_CYCLE_HOTKEY: &str = "ctrl+shift+c";
@@ -295,6 +299,20 @@ pub struct AppSettings {
     /// Last dragged widget position (logical px origin); None = taskbar corner.
     #[serde(default)]
     pub widget_position: Option<(i32, i32)>,
+    /// Widget bar window-kind filters: show bars for session (5h),
+    /// weekly and other windows. Defaults all on.
+    #[serde(default = "default_true")]
+    pub widget_show_session: bool,
+    #[serde(default = "default_true")]
+    pub widget_show_weekly: bool,
+    #[serde(default = "default_true")]
+    pub widget_show_other: bool,
+    /// Widget background translucency (percent 0..=100; 100 = opaque).
+    #[serde(default = "default_widget_opacity")]
+    pub widget_bg_opacity: u64,
+    /// Widget border translucency (percent 0..=100; 100 = opaque).
+    #[serde(default = "default_widget_opacity")]
+    pub widget_border_opacity: u64,
 }
 
 impl Default for AppSettings {
@@ -338,6 +356,11 @@ impl Default for AppSettings {
             widget_on_startup: false,
             panel_on_startup: false,
             widget_position: None,
+            widget_show_session: true,
+            widget_show_weekly: true,
+            widget_show_other: true,
+            widget_bg_opacity: 100,
+            widget_border_opacity: 100,
         }
     }
 }
@@ -439,6 +462,8 @@ impl AppSettings {
             self.multi_account_layout = "segmented".to_string();
         }
         self.overview_max_providers = self.overview_max_providers.clamp(1, 6);
+        self.widget_bg_opacity = self.widget_bg_opacity.min(100);
+        self.widget_border_opacity = self.widget_border_opacity.min(100);
         self.hotkey_panel_combo = canonical_hotkey_combo(&self.hotkey_panel_combo)
             .unwrap_or_else(|| DEFAULT_PANEL_HOTKEY.to_string());
         self.hotkey_cycle_combo = canonical_hotkey_combo(&self.hotkey_cycle_combo)
@@ -637,6 +662,11 @@ pub struct SettingsPatch {
     pub widget_on_startup: Option<bool>,
     pub panel_on_startup: Option<bool>,
     pub widget_position: Option<Option<(i32, i32)>>,
+    pub widget_show_session: Option<bool>,
+    pub widget_show_weekly: Option<bool>,
+    pub widget_show_other: Option<bool>,
+    pub widget_bg_opacity: Option<u64>,
+    pub widget_border_opacity: Option<u64>,
 }
 
 /// Replace all settings wholesale with imported ones (portable preferences,
@@ -770,6 +800,21 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(widget_position) = patch.widget_position {
         updated.widget_position = widget_position;
+    }
+    if let Some(v) = patch.widget_show_session {
+        updated.widget_show_session = v;
+    }
+    if let Some(v) = patch.widget_show_weekly {
+        updated.widget_show_weekly = v;
+    }
+    if let Some(v) = patch.widget_show_other {
+        updated.widget_show_other = v;
+    }
+    if let Some(v) = patch.widget_bg_opacity {
+        updated.widget_bg_opacity = v;
+    }
+    if let Some(v) = patch.widget_border_opacity {
+        updated.widget_border_opacity = v;
     }
     let updated = updated.normalized();
     if let Ok(mut guard) = state.settings.lock() {
@@ -987,6 +1032,34 @@ mod tests {
         assert!(legacy.show_threshold_markers && legacy.show_balances && legacy.show_spend);
         assert_eq!(legacy.overview_layout, "detailed");
         assert_eq!(legacy.overview_max_providers, 6);
+    }
+
+    #[test]
+    fn widget_customization_defaults_and_clamps() {
+        let s = AppSettings::default();
+        assert!(s.widget_show_session && s.widget_show_weekly && s.widget_show_other);
+        assert_eq!(s.widget_bg_opacity, 100);
+        assert_eq!(s.widget_border_opacity, 100);
+        let mut s = AppSettings::default();
+        s.widget_bg_opacity = 250;
+        s.widget_border_opacity = 0;
+        let s = s.normalized();
+        assert_eq!(s.widget_bg_opacity, 100);
+        assert_eq!(s.widget_border_opacity, 0);
+        let st = crate::state::AppState::new();
+        settings_update(
+            &st,
+            SettingsPatch {
+                widget_show_weekly: Some(false),
+                widget_bg_opacity: Some(40),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let cur = current_settings(&st);
+        assert!(!cur.widget_show_weekly);
+        assert!(cur.widget_show_session);
+        assert_eq!(cur.widget_bg_opacity, 40);
     }
 
     #[test]
