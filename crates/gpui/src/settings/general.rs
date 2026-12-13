@@ -50,33 +50,98 @@ impl SettingsView {
                     }),
             )
             .child(div().text_base().child(self.t("settings.refreshInterval")))
+            .child({
+                // Discrete cadence choices (ROADMAP §5); 0 = Manual.
+                let mut row = div().flex().flex_wrap().gap_2();
+                for value in service::REFRESH_INTERVAL_CHOICES {
+                    let active = settings.refresh_interval_minutes == value;
+                    let label = if value == 0 {
+                        self.t("settings.refreshManual")
+                    } else {
+                        self.locales.t_repl(
+                            &self.lang,
+                            "settings.refreshOptionMinutes",
+                            &[("count", &value.to_string())],
+                        )
+                    };
+                    let mut b =
+                        Button::new(SharedString::from(format!("refresh-interval-{value}")))
+                            .label(label)
+                            .small()
+                            .compact();
+                    b = if active { b.primary() } else { b.secondary() };
+                    row = row.child(b.on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.apply(
+                            SettingsPatch {
+                                refresh_interval_minutes: Some(value),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    })));
+                }
+                row
+            })
             .child(
                 div()
                     .flex()
+                    .items_center()
+                    .justify_between()
                     .gap_2()
-                    .child(Input::new(&self.interval).flex_1())
+                    .child(div().text_sm().child(self.t("settings.lowPower")))
                     .child(
-                        Button::new("apply-interval")
-                            .label(self.t("settings.apply"))
-                            .small()
-                            .compact()
-                            .primary()
-                            .on_click(cx.listener(|this, _event, _window, cx| {
-                                let parsed =
-                                    this.interval.read(cx).value().trim().parse::<u64>().ok();
-                                match parsed {
-                                    Some(minutes) => this.apply(
-                                        SettingsPatch {
-                                            refresh_interval_minutes: Some(minutes),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    ),
-                                    None => {
-                                        this.message = Some(this.t("settings.configFailed"));
-                                        cx.notify();
-                                    }
-                                }
+                        gpui_component::switch::Switch::new("toggle-low-power")
+                            .checked(settings.low_power_enabled)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        low_power_enabled: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.refreshAdaptive")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-refresh-adaptive")
+                            .checked(settings.refresh_adaptive_enabled)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        refresh_adaptive_enabled: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.refreshOnOpen")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-refresh-on-open")
+                            .checked(settings.refresh_on_panel_open)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        refresh_on_panel_open: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
                             })),
                     ),
             )

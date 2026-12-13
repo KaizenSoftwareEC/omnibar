@@ -117,7 +117,6 @@ pub struct SettingsView {
     selected: Option<ProviderId>,
     secret: Entity<InputState>,
     claude_code: Entity<InputState>,
-    interval: Entity<InputState>,
     threshold: Entity<InputState>,
     session_threshold: Entity<InputState>,
     weekly_threshold: Entity<InputState>,
@@ -157,9 +156,6 @@ impl SettingsView {
             state
         });
         let claude_code = cx.new(|cx| InputState::new(window, cx));
-        let interval = cx.new(|cx| {
-            InputState::new(window, cx).default_value(settings.refresh_interval_minutes.to_string())
-        });
         let threshold = cx.new(|cx| {
             InputState::new(window, cx).default_value(settings.alert_threshold_percent.to_string())
         });
@@ -323,7 +319,6 @@ impl SettingsView {
             selected: None,
             secret,
             claude_code,
-            interval,
             threshold,
             session_threshold,
             weekly_threshold,
