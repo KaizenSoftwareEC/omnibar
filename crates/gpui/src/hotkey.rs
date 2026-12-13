@@ -134,6 +134,11 @@ fn hotkey_thread(state: Arc<AppState>, tx: mpsc::Sender<HotkeyAction>) {
             } else {
                 None
             };
+            if want.is_none() {
+                // Disabled (or unparsable): forget any failed attempt so
+                // re-enabling the same combo retries registration.
+                failed[slot] = None;
+            }
             if want == registered[slot] || want == failed[slot] {
                 continue;
             }
