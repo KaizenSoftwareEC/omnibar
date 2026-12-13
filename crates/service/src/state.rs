@@ -50,6 +50,10 @@ pub struct AppState {
     /// Last-known-good snapshot per provider, shown stale on refresh failure.
     pub cache: Mutex<HashMap<(ProviderId, String), ProviderSnapshot>>,
     pub settings: Mutex<AppSettings>,
+    /// Monotonic counter bumped on every accepted settings change, so
+    /// pollers (global hotkeys) can skip re-reading/cloning the whole
+    /// settings struct when nothing changed.
+    pub settings_version: Mutex<u64>,
     pub settings_path: Mutex<Option<PathBuf>>,
     pub history: Mutex<Vec<UsageSample>>,
     pub history_path: Mutex<Option<PathBuf>>,
@@ -238,6 +242,7 @@ impl AppState {
             store: KeyringStore,
             cache: Mutex::new(HashMap::new()),
             settings: Mutex::new(AppSettings::default()),
+            settings_version: Mutex::new(0),
             settings_path: Mutex::new(None),
             history: Mutex::new(Vec::new()),
             history_path: Mutex::new(None),

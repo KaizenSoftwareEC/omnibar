@@ -23,6 +23,10 @@ pub struct WidgetView {
     pub snapshots: Vec<ProviderSnapshot>,
     down_pos: Option<Point<Pixels>>,
     dragged: bool,
+    /// Armed by mouse-down (see the position watcher in `widget_entity`):
+    /// the watcher only polls the window origin while a drag may be in
+    /// progress, instead of forcing a main-thread update 4x/s forever.
+    drag_watch: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl WidgetView {
@@ -39,6 +43,7 @@ impl WidgetView {
             snapshots,
             down_pos: None,
             dragged: false,
+            drag_watch: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -204,6 +209,8 @@ impl Render for WidgetView {
                 cx.listener(|this, event: &MouseDownEvent, _window, _cx| {
                     this.down_pos = Some(event.position);
                     this.dragged = false;
+                    this.drag_watch
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
                 }),
             )
             .on_mouse_up(
@@ -222,6 +229,8 @@ impl Render for WidgetView {
                     let was_drag = this.dragged;
                     this.down_pos = None;
                     this.dragged = false;
+                    this.drag_watch
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
                     if was_drag {
                         // Position persistence runs in widget_entity's
                         // watcher loop: after a platform move-loop drag,
@@ -318,6 +327,7 @@ pub(crate) fn widget_entity(
     let view = cx.new(|_| WidgetView::new(shell.clone(), lang, Locales::load()));
     let task_state = shell.service.clone();
     let pos_shell = shell.clone();
+    let drag_watch = view.read(cx).drag_watch.clone();
     let window_handle = window.window_handle();
     view.update(cx, |_, cx| {
         WidgetView::spawn_refresh(task_state, cx);
@@ -328,10 +338,17 @@ pub(crate) fn widget_entity(
         cx.spawn(async move |_this, cx| {
             let mut saved = current_settings(&pos_shell.service).widget_position;
             let mut pending: Option<(i32, i32)> = None;
+            let mut stable_polls: u32 = 0;
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(250))
                     .await;
+                // Idle fast-path: no drag armed and nothing to persist —
+                // skip the main-thread window update entirely. A mouse
+                // down arms the watch (see WidgetView::on_mouse_down).
+                if !drag_watch.load(std::sync::atomic::Ordering::Relaxed) && pending.is_none() {
+                    continue;
+                }
                 let pos = window_handle.update(cx, |_view, window, _cx| {
                     let origin = window.bounds().origin;
                     (f32::from(origin.x) as i32, f32::from(origin.y) as i32)
@@ -347,8 +364,18 @@ pub(crate) fn widget_entity(
                 }
                 if Some(pos) == saved {
                     pending = None;
+                    stable_polls += 1;
+                    if stable_polls >= 4 {
+                        // ~1 s unmoved after a save (or at rest): disarm
+                        // until the next mouse-down. Covers the move-loop
+                        // case where mouse_up never arrives; a resume
+                        // within the window keeps polling via `pending`.
+                        drag_watch.store(false, std::sync::atomic::Ordering::Relaxed);
+                        stable_polls = 0;
+                    }
                     continue;
                 }
+                stable_polls = 0;
                 if pending == Some(pos) {
                     let _ = service::settings_update(
                         &pos_shell.service,

@@ -932,12 +932,23 @@ impl SettingsView {
                 return;
             }
             // Poll the shared pending-auth state until the flow settles.
+            // Only hop to the main thread + notify when the status
+            // actually changed (was: every 800 ms for the whole flow).
+            let mut last_polled_status: Option<String> = None;
             loop {
                 let status =
                     auth_login_status(&state, provider.vault_id().to_string(), account.clone())
                         .unwrap_or_else(|_| "none".to_string());
                 let settled =
                     status == "complete" || status.starts_with("failed") || status == "none";
+                let changed = last_polled_status.as_deref() != Some(status.as_str());
+                last_polled_status = Some(status.clone());
+                if !changed && !settled {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(800))
+                        .await;
+                    continue;
+                }
                 let _ = this.update(cx, |view, cx| {
                     view.login_status = Some(status.clone());
                     if kimi_code.is_some() {
@@ -1861,22 +1872,30 @@ pub(crate) fn settings_entity(
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(33))
-                .await;
-            if this
-                .update(cx, |_view, cx| {
-                    if crate::themes::theme(&current_settings(&anim_state).theme)
-                        .scene
-                        .is_some()
-                    {
-                        cx.notify();
-                    }
-                })
-                .is_err()
-            {
-                break; // view dropped (window closed): stop the tick
+        cx.spawn(async move |this, cx| {
+            // Cached scene check (see panel tick): compare the theme id
+            // as a bare string; registry lookup only on change.
+            let mut cached_theme: Option<String> = None;
+            let mut has_scene = false;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(33))
+                    .await;
+                let theme_id = service::current_theme_id(&anim_state);
+                if cached_theme.as_deref() != Some(theme_id.as_str()) {
+                    has_scene = crate::themes::theme(&theme_id).scene.is_some();
+                    cached_theme = Some(theme_id);
+                }
+                if this
+                    .update(cx, |_view, cx| {
+                        if has_scene {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break; // view dropped (window closed): stop the tick
+                }
             }
         })
         .detach();

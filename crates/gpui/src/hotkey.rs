@@ -8,7 +8,7 @@
 
 use crate::shell::{dispatch_tray_action, Shell, TrayAction};
 #[cfg(windows)]
-use service::current_settings;
+use service::{current_settings, settings_version};
 use service::AppState;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
@@ -114,6 +114,9 @@ fn hotkey_thread(state: Arc<AppState>, tx: mpsc::Sender<HotkeyAction>) {
     // change instead of retrying (and logging) every poll cycle.
     let mut registered: [Option<(u32, u32)>; 2] = [None, None];
     let mut failed: [Option<(u32, u32)>; 2] = [None, None];
+    // Settings version last diffed: unchanged settings skip the full
+    // clone+parse diff below entirely (the common case, 4x/s forever).
+    let mut diffed_version: Option<u64> = None;
     loop {
         std::thread::sleep(Duration::from_millis(250));
         // Drain pending WM_HOTKEY messages for this thread queue.
@@ -129,7 +132,13 @@ fn hotkey_thread(state: Arc<AppState>, tx: mpsc::Sender<HotkeyAction>) {
                 _ => {}
             }
         }
-        // Diff desired registrations from current settings.
+        // Diff desired registrations from current settings — only when
+        // settings actually changed since the last diff.
+        let version = settings_version(&state);
+        if diffed_version == Some(version) {
+            continue;
+        }
+        diffed_version = Some(version);
         let settings = current_settings(&state);
         let desired = [
             (

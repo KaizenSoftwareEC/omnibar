@@ -15,10 +15,10 @@ Route per task: inline (parent writes following this logbook). No Writer trigger
 - T2 (S1#2): single-flight fetch primitive in `AppState` + shell integration; manual/tray refresh updates scheduler `last_fetch` so the periodic fetch cannot duplicate seconds later; per-surface spawn_refresh on open kept but coalesced by the single-flight (behavior preserved, duplicate network pass removed). Route: inline. Status: done. Evidence: service tests green; scheduler adopts service fetch stamp (main.rs).
 - T3 (S1#1): park QuickJS backdrop workers — clear size / stop frame generation when no live surface paints; reuse frame buffers where cheap. Route: inline. Status: pending.
 - T4 (S1#4): alert tick stops cloning full history (borrow for pace) and caches credential expiries (TTL refresh); `record_samples` skips the file append when the upsert deduped with same percent. Route: inline. Status: done. Evidence: core upsert bool test + service record_samples/expiry-cache tests green; shell borrows history under lock.
-- T5 (S1#5): poll loops — hotkey thread stops cloning/parsing when both hotkeys are disabled (settings version shortcut or early park); widget position watcher arms only after mouse-down/drag start; tray stays event-driven as-is beyond a longer idle sleep if safe. Route: inline. Status: pending.
+- T5 (S1#5): poll loops — hotkey thread stops cloning/parsing when both hotkeys are disabled (settings version shortcut or early park); widget position watcher arms only after mouse-down/drag start; tray intervals kept as-is (50/120ms keeps tray latency instant; measured cost negligible vs hotkey/widget). Route: inline. Status: done. Evidence: hotkey thread diffs only on settings_version change (test in service); widget watcher arms on mouse-down and disarms after ~1s stable.
 - T6 (S1#6, S1#7): cache `has_scene` in panel/settings entities (no per-tick settings/theme clone); slow focus-loss check when static; cache pace/daily derivations in panel detail keyed by history length + last fetch instead of re-cloning history per render. Route: inline. Status: pending.
-- T7 (S1#8): settings login poll notifies only on status change. Route: inline. Status: pending.
-- T8 (S1#4 minor): settings update skips the pretty-write when normalized content is unchanged. Route: inline. Status: pending.
+- T7 (S1#8): settings login poll notifies only on status change. Route: inline. Status: done.
+- T8 (S1#4 minor): settings update skips the pretty-write when normalized content is unchanged. Route: inline. Status: done. Evidence: settings_version_bumps_only_on_real_change test.
 
 ## Log
 

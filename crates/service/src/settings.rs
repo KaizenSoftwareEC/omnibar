@@ -192,7 +192,7 @@ impl Default for AccountMeta {
 /// User configuration persisted next to the app (`settings.json` in the OS
 /// config dir). The frontend mirrors language/theme from here so the tray
 /// menu, widget and panel always agree.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     /// "en" | "es"
@@ -704,6 +704,27 @@ pub fn current_settings(state: &AppState) -> AppSettings {
     state.settings.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
+/// Just the active theme id, for animation ticks that must check the
+/// theme dozens of times a second without cloning all of settings.
+pub fn current_theme_id(state: &AppState) -> String {
+    state
+        .settings
+        .lock()
+        .map(|s| s.theme.clone())
+        .unwrap_or_default()
+}
+
+/// Current settings version (see `AppState::settings_version`).
+pub fn settings_version(state: &AppState) -> u64 {
+    state.settings_version.lock().map(|v| *v).unwrap_or(0)
+}
+
+fn bump_settings_version(state: &AppState) {
+    if let Ok(mut v) = state.settings_version.lock() {
+        *v = v.wrapping_add(1);
+    }
+}
+
 pub(crate) fn persist_settings(state: &AppState, settings: &AppSettings) -> Result<(), String> {
     let path = state.settings_path.lock().ok().and_then(|p| p.clone());
     match path {
@@ -769,10 +790,14 @@ pub struct SettingsPatch {
 /// ROADMAP §9): normalized and persisted exactly like a patch update.
 pub fn import_settings(state: &AppState, imported: AppSettings) -> Result<AppSettings, String> {
     let updated = imported.normalized();
+    if updated == current_settings(state) {
+        return Ok(updated); // no-op import: no disk write, no version bump
+    }
     if let Ok(mut guard) = state.settings.lock() {
         *guard = updated.clone();
     }
     persist_settings(state, &updated)?;
+    bump_settings_version(state);
     Ok(updated)
 }
 
@@ -780,6 +805,7 @@ pub fn import_settings(state: &AppState, imported: AppSettings) -> Result<AppSet
 /// tray rebuilds).
 pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSettings, String> {
     let mut updated = current_settings(state);
+    let prior = updated.clone();
     if let Some(language) = patch.language {
         if !matches!(language.as_str(), "en" | "es") {
             return Err(format!("unsupported language: {language}"));
@@ -928,10 +954,16 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
         updated.device_id = v;
     }
     let updated = updated.normalized();
+    if updated == prior {
+        // Patch landed on the already-current values: skip the disk
+        // write (and the version bump pollers watch).
+        return Ok(updated);
+    }
     if let Ok(mut guard) = state.settings.lock() {
         *guard = updated.clone();
     }
     persist_settings(state, &updated)?;
+    bump_settings_version(state);
     Ok(updated)
 }
 
@@ -1051,6 +1083,33 @@ mod tests {
             Some(&ProviderThresholdMode::Off)
         );
         assert!(!cfg.per_provider.contains_key(&ProviderId::Codex));
+    }
+
+    #[test]
+    fn settings_version_bumps_only_on_real_change() {
+        let state = AppState::new();
+        let v0 = settings_version(&state);
+        // A real change bumps the version.
+        settings_update(
+            &state,
+            SettingsPatch {
+                refresh_interval_minutes: Some(15),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let v1 = settings_version(&state);
+        assert!(v1 > v0, "change must bump version ({v0} -> {v1})");
+        // Re-applying the same value is a no-op: no bump (and no disk write).
+        settings_update(
+            &state,
+            SettingsPatch {
+                refresh_interval_minutes: Some(15),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(settings_version(&state), v1);
     }
 
     #[test]

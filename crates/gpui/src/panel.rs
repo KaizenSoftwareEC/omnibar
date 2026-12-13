@@ -844,13 +844,14 @@ impl PanelView {
         let settings = current_settings(&self.shell.service);
         let t = crate::themes::theme_tokens(&settings.theme);
         let provider = snap.provider;
-        let samples: Vec<core::history::UsageSample> = self
-            .shell
-            .service
-            .history
-            .lock()
-            .map(|h| h.clone())
-            .unwrap_or_default();
+        // Borrow history under its lock for this render instead of
+        // cloning the whole vec on every repaint (30 fps animated).
+        let empty_samples: Vec<core::history::UsageSample> = Vec::new();
+        let history_guard = self.shell.service.history.lock();
+        let samples: &[core::history::UsageSample] = match &history_guard {
+            Ok(h) => h,
+            Err(_) => &empty_samples,
+        };
         let now = service::now_unix();
         let mut pane = div().flex().flex_col().gap_3();
 
@@ -869,7 +870,7 @@ impl PanelView {
 
         // Pace/burndown from sampled history (ROADMAP §7); hidden in minimal.
         if !settings.minimal_mode {
-            let reports = core::pace::compute_pace(snap, &samples, now);
+            let reports = core::pace::compute_pace(snap, samples, now);
             let visible: Vec<&core::pace::PaceReport> = reports
                 .iter()
                 .filter(|r| {
@@ -1051,7 +1052,7 @@ impl PanelView {
             .max_by_key(|w| w.window_seconds.unwrap_or(0))
         {
             let deltas =
-                core::history::daily_deltas(&samples, provider, &snap.account_id, &primary.id, now);
+                core::history::daily_deltas(samples, provider, &snap.account_id, &primary.id, now);
             let max_delta = deltas
                 .iter()
                 .map(|d| d.delta_percent)
@@ -1775,19 +1776,36 @@ pub(crate) fn panel_entity(
         // (both OmniBar windows) keeps it open.
         cx.spawn(async move |this, cx| {
             let mut seen_active = false;
+            // Cached scene check: the theme id is compared as a bare
+            // string and the registry lookup only reruns when it changes,
+            // instead of cloning all settings 30x/s to test `.scene`.
+            let mut cached_theme: Option<String> = None;
+            let mut has_scene = false;
+            let mut tick_count: u32 = 0;
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(33))
                     .await;
+                tick_count += 1;
+                let theme_id = service::current_theme_id(&anim_shell.service);
+                if cached_theme.as_deref() != Some(theme_id.as_str()) {
+                    has_scene = themes::theme(&theme_id).scene.is_some();
+                    cached_theme = Some(theme_id);
+                }
+                // Focus-loss auto-dismiss does not need 30 Hz: while the
+                // theme is static it runs every 8th tick (~264 ms). With
+                // an animated scene we repaint every tick anyway.
                 let mut should_close = false;
-                if let Some(handle) = &panel_handle {
-                    if let Ok(active) =
-                        handle.update(cx, |_root, window, _cx| window.is_window_active())
-                    {
-                        if active {
-                            seen_active = true;
-                        } else if seen_active && !settings_window_active(cx, &anim_shell) {
-                            should_close = true;
+                if has_scene || tick_count % 8 == 0 {
+                    if let Some(handle) = &panel_handle {
+                        if let Ok(active) =
+                            handle.update(cx, |_root, window, _cx| window.is_window_active())
+                        {
+                            if active {
+                                seen_active = true;
+                            } else if seen_active && !settings_window_active(cx, &anim_shell) {
+                                should_close = true;
+                            }
                         }
                     }
                 }
@@ -1801,10 +1819,7 @@ pub(crate) fn panel_entity(
                 }
                 if this
                     .update(cx, |_view, cx| {
-                        if themes::theme(&current_settings(&anim_shell.service).theme)
-                            .scene
-                            .is_some()
-                        {
+                        if has_scene {
                             cx.notify();
                         }
                     })
