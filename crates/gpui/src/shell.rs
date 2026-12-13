@@ -174,7 +174,7 @@ pub(crate) fn claim_single_instance() {
     #[cfg(not(windows))]
     {
         static LOCK: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
-        if let Some(dir) = config_dir() {
+        if let Some(dir) = crate::config_dir() {
             let _ = std::fs::create_dir_all(&dir);
             if let Ok(file) = std::fs::OpenOptions::new()
                 .create(true)

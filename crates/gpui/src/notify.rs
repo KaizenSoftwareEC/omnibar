@@ -12,6 +12,7 @@ use gpui::AsyncApp;
 use service::AppSettings;
 use std::sync::Arc;
 
+#[cfg(windows)]
 const APP_ID: &str = "dev.omnibar.app";
 
 /// Dispatch evaluated alert events through the enabled channels.

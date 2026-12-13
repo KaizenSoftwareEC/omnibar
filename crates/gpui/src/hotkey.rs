@@ -7,7 +7,9 @@
 //! through an mpsc channel, like tray events.
 
 use crate::shell::{dispatch_tray_action, Shell, TrayAction};
-use service::{current_settings, AppState};
+#[cfg(windows)]
+use service::current_settings;
+use service::AppState;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -17,7 +19,9 @@ pub(crate) enum HotkeyAction {
     CycleProvider,
 }
 
+#[cfg(windows)]
 const PANEL_ID: i32 = 0xC001;
+#[cfg(windows)]
 const CYCLE_ID: i32 = 0xC002;
 
 /// Spawn the hotkey thread and the GPUI drain task (same pattern as tray).
