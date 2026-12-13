@@ -4,14 +4,14 @@
 ; Output: target\package-installer\OmniBar-Setup.exe (per-user install).
 
 #define MyAppName "OmniBar"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "1.0.0"
 #define MyAppExeName "OmniBar-GPUI.exe"
 
 [Setup]
 AppId={{8E7B9C4A-5D3F-4E2A-B6C1-9F0A7D5E2B48}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppPublisher=OmniBar contributors
+AppPublisher=KaizenSoftwareEC
 DefaultDirName={localappdata}\Programs\OmniBar
 DefaultGroupName=OmniBar
 PrivilegesRequired=lowest
