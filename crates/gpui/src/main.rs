@@ -91,7 +91,55 @@ fn init_logging() {
     );
 }
 
+/// Headless `--status` mode (ROADMAP §3): compute fresh snapshots without
+/// launching the GUI and print them as JSON. Exit codes: 0 = every
+/// configured provider is Ok, 1 = some configured provider is not Ok,
+/// 2 = no provider configured (or the payload could not be serialized).
+fn run_status_cli() -> i32 {
+    let state = Arc::new(AppState::new());
+    if let Some(dir) = config_dir() {
+        state.load_from_config_dir(&dir);
+    }
+    let snaps = tokio_runtime().block_on(service::compute_snapshots(&state));
+    let configured: Vec<_> = snaps
+        .iter()
+        .filter(|s| !matches!(s.status, core::SnapshotStatus::AuthRequired))
+        .collect();
+    let Ok(json) = serde_json::to_string_pretty(&snaps) else {
+        return 2;
+    };
+    println!("{json}");
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    if configured.is_empty() {
+        2
+    } else if configured
+        .iter()
+        .any(|s| !matches!(s.status, core::SnapshotStatus::Ok))
+    {
+        1
+    } else {
+        0
+    }
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--status") {
+        std::process::exit(run_status_cli());
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "OmniBar {}
+Usage:
+  omnibar            Launch the tray app
+  omnibar --status   Print provider quota snapshots as JSON and exit
+                     (exit 0 = all configured Ok, 1 = some not Ok,
+                      2 = none configured)",
+            env!("CARGO_PKG_VERSION")
+        );
+        return;
+    }
     init_logging();
     application()
         .with_quit_mode(QuitMode::Explicit)
