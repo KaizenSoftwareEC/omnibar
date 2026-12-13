@@ -34,11 +34,21 @@ pub(crate) struct Shell {
     pub(crate) panel: Mutex<Option<AnyWindowHandle>>,
     pub(crate) widget: Mutex<Option<AnyWindowHandle>>,
     pub(crate) settings: Mutex<Option<AnyWindowHandle>>,
-    /// Widget window size last created with, so fetch_and_publish can
-    /// recreate the widget when the exact-fit size changes (GPUI's
-    /// live resize does not resize the painted surface on Windows).
-    widget_size: Mutex<Option<(f32, f32)>>,
-    widget_on_top: Mutex<Option<bool>>,
+    // Widget exact-fit sizing is owned by the auto-fit watcher in
+    // widget_entity (measures rendered content, resizes live).
+    /// Last desired CLIENT size applied by the auto-fit watcher
+    /// (shared across recreations). Seeding the watcher from this
+    /// breaks the loop when the OS clamps the window to a minimum
+    /// size above the desired one (inner stays 120px while desired
+    /// is 75px for the empty/title state): after one correction the
+    /// new watcher sees "already applied" and settles.
+    pub(crate) widget_applied_size: Mutex<Option<(f32, f32)>>,
+    /// True while a panel pager/grab drag is in flight. The widget
+    /// auto-fit watcher defers recreations during panel drags:
+    /// closing/reopening windows mid-move collides with GPUI's move
+    /// handling (RefCell borrow errors in omnibar.log, and a
+    /// fail-fast crash on 2026-12-13 during panel drag testing).
+    pub(crate) panel_dragging: Mutex<bool>,
     panel_opening: Mutex<bool>,
     widget_opening: Mutex<bool>,
     settings_opening: Mutex<bool>,
@@ -56,8 +66,9 @@ impl Shell {
             panel: Mutex::new(None),
             widget: Mutex::new(None),
             settings: Mutex::new(None),
-            widget_size: Mutex::new(None),
-            widget_on_top: Mutex::new(None),
+            // (see auto-fit watcher note on the Shell struct)
+            widget_applied_size: Mutex::new(None),
+            panel_dragging: Mutex::new(false),
             panel_opening: Mutex::new(false),
             widget_opening: Mutex::new(false),
             settings_opening: Mutex::new(false),
@@ -275,6 +286,71 @@ fn exclude_from_taskbar(window: &gpui::Window) {
 #[cfg(not(windows))]
 fn exclude_from_taskbar(_window: &gpui::Window) {}
 
+/// "Desktop only" layer: park the widget at the bottom of the z-order
+/// without activation, so normal windows cover it and it only shows
+/// where the desktop is uncovered. NOACTIVATE windows still receive
+/// mouse input, so click-to-open-panel keeps working.
+#[cfg(windows)]
+fn send_to_desktop_back(window: &gpui::Window, shell: &Shell) {
+    if current_settings(&shell.service).widget_layer() != service::WidgetLayer::DesktopOnly {
+        return;
+    }
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_BOTTOM,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE,
+    };
+    if let Some(hwnd) = hwnd_of(window) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let ex = ex | WS_EX_NOACTIVATE.0 as isize;
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn send_to_desktop_back(_window: &gpui::Window, _shell: &Shell) {}
+
+/// "Always on top" layer is a ghost layer: clicks pass straight
+/// through the widget (WS_EX_TRANSPARENT) so whatever is behind it
+/// stays clickable. The widget also cannot be dragged or clicked to
+/// open the panel in this layer (by design); switch layer to move it.
+#[cfg(windows)]
+fn make_click_through(window: &gpui::Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    };
+    if let Some(hwnd) = hwnd_of(window) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let ex = ex | WS_EX_LAYERED.0 as isize | WS_EX_TRANSPARENT.0 as isize;
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn make_click_through(_window: &gpui::Window) {}
+
 /// Snap a freshly placed window flush against the nearest work-area edge
 /// (taskbar side). GPUI's placement math goes through its internal frame
 /// offsets, which can leave a visible gap (or overlap) at the taskbar;
@@ -338,19 +414,33 @@ fn snap_to_workarea(window: &gpui::Window) {
 #[cfg(not(windows))]
 fn snap_to_workarea(_window: &gpui::Window) {}
 
-/// Clip a fixed-size window to an 8px rounded rect region (the same
+/// Corner radius shared by every surface (widget, panel, settings,
+/// overlay): the Windows 11 DWM window corner radius, 8px at 100%
+/// DPI (logical px here; the Win32 region scales it by DPI).
+pub(crate) const WINDOW_RADIUS_PX: f32 = 8.0;
+
+/// Clip a fixed-size window to a rounded rect region (the same
 /// radius the roots paint). GPUI's D3D11 clear color is opaque in the
 /// corners outside the painted radius, so instead of relying on window
 /// transparency the HWND itself is shaped — corners outside the region
-/// simply don't exist and the desktop shows through.
+/// simply don't exist and the desktop shows through. Like native
+/// Windows windows, maximized windows get square corners: the region
+/// is cleared while maximized (the painted root radius likewise goes
+/// to 0 in SettingsView::render).
 #[cfg(windows)]
-fn apply_rounded_region(window: &gpui::Window) {
+pub(crate) fn apply_rounded_region(window: &gpui::Window) {
     use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateRoundRectRgn, SetWindowRgn};
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
     let Some(hwnd) = hwnd_of(window) else {
         return;
     };
+    if window.is_maximized() {
+        unsafe {
+            let _ = SetWindowRgn(hwnd, None, true.into());
+        }
+        return;
+    }
     unsafe {
         let mut rect = windows::Win32::Foundation::RECT::default();
         if GetWindowRect(hwnd, &mut rect).is_err() {
@@ -367,7 +457,7 @@ fn apply_rounded_region(window: &gpui::Window) {
         let off_x = origin.x - rect.left;
         let off_y = origin.y - rect.top;
         let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
-        let ellipse = (2.0 * 8.0 * scale).round() as i32;
+        let ellipse = (2.0 * WINDOW_RADIUS_PX * scale).round() as i32;
         let rgn = CreateRoundRectRgn(
             off_x,
             off_y,
@@ -384,7 +474,7 @@ fn apply_rounded_region(window: &gpui::Window) {
 }
 
 #[cfg(not(windows))]
-fn apply_rounded_region(_window: &gpui::Window) {}
+pub(crate) fn apply_rounded_region(_window: &gpui::Window) {}
 
 /// Maximize/restore toggle. GPUI's Windows `zoom_window` always maximizes
 /// and never restores, so un-maximize goes through Win32 directly.
@@ -440,6 +530,9 @@ pub(crate) fn open_panel_at(cx: &mut App, shell: &Arc<Shell>, rect: Option<(i32,
                     window_bounds: Some(bounds),
                     titlebar: Some(frameless("OmniBar")),
                     window_background: WindowBackgroundAppearance::Transparent,
+                    // Topmost like a tray flyout: must stay above
+                    // fullscreen/borderless apps while open.
+                    kind: gpui::WindowKind::PopUp,
                     is_resizable: false,
                     is_movable: false,
                     ..Default::default()
@@ -558,7 +651,24 @@ pub(crate) fn cycle_panel_provider(cx: &mut App, shell: &Arc<Shell>) {
 }
 
 pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
+    open_widget_at(cx, shell, None, None, None);
+}
+
+/// Open the widget, optionally pinning the spawn origin. The spawn
+/// size is only an initial estimate (used for corner placement
+/// before the first frame); the auto-fit watcher in `widget_entity`
+/// measures the rendered content and resizes the window to fit.
+fn open_widget_at(
+    cx: &mut App,
+    shell: &Arc<Shell>,
+    position: Option<(i32, i32)>,
+    physical_origin: Option<(i32, i32)>,
+    size_override: Option<(f32, f32)>,
+) {
     stamp_activity(shell);
+    if !current_settings(&shell.service).widget_enabled {
+        return;
+    }
     if shell.widget.lock().map(|g| g.is_some()).unwrap_or(false)
         || shell.widget_opening.lock().map(|g| *g).unwrap_or(false)
     {
@@ -575,23 +685,11 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
         .map(|g| g.clone())
         .unwrap_or_default();
     let configured_now = widget_visible(&last_snaps, &current_settings(&shell.service));
-    let max_windows = configured_now
-        .iter()
-        .map(|s| s.windows.len())
-        .max()
-        .unwrap_or(1);
-    let (width, height) = crate::widget::widget_size(
-        configured_now.len(),
-        max_windows,
-        current_settings(&shell.service).font_size,
-    );
-    if let Ok(mut slot) = shell.widget_size.lock() {
-        *slot = Some((width, height));
-    }
-    if let Ok(mut slot) = shell.widget_on_top.lock() {
-        *slot = Some(current_settings(&shell.service).widget_always_on_top);
-    }
-    let bounds = match current_settings(&shell.service).widget_position {
+    let (width, height) =
+        crate::widget::widget_size(&configured_now, &current_settings(&shell.service));
+    let (width, height) = size_override.unwrap_or((width, height));
+    // (Auto-fit owns the exact size after spawn; no slots to sync.)
+    let bounds = match position.or_else(|| current_settings(&shell.service).widget_position) {
         Some((x, y)) => WindowBounds::Windowed(Bounds {
             origin: point(px(x as f32), px(y as f32)),
             size: size(px(width), px(height)),
@@ -604,6 +702,10 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
             None => WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx)),
         },
     };
+    // Respawning at a captured live origin must not re-snap: the
+    // window is already where the user put it (snap only applies to
+    // fresh spawns at the persisted/default position).
+    let snap_on_spawn = position.is_none();
     let shell_c = shell.clone();
     cx.spawn(async move |cx| {
         let builder_shell = shell_c.clone();
@@ -613,12 +715,15 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
                     window_bounds: Some(bounds),
                     titlebar: Some(frameless("OmniBar")),
                     window_background: WindowBackgroundAppearance::Transparent,
-                    kind: if current_settings(&builder_shell.service).widget_always_on_top {
-                        gpui::WindowKind::PopUp
-                    } else {
-                        gpui::WindowKind::Normal
+                    kind: match current_settings(&builder_shell.service).widget_layer() {
+                        service::WidgetLayer::AlwaysOnTop => gpui::WindowKind::PopUp,
+                        _ => gpui::WindowKind::Normal,
                     },
                     is_resizable: false,
+                    // Always movable at creation: the position lock is
+                    // enforced live (no drag area + watcher does not
+                    // persist while locked), so locking/unlocking never
+                    // recreates — and thereby never moves — the window.
                     is_movable: true,
                     ..Default::default()
                 },
@@ -626,9 +731,20 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
                     let started = std::time::Instant::now();
                     tracing::debug!(surface = "widget", "builder enter");
                     exclude_from_taskbar(window);
-                    snap_to_workarea(window);
+                    if snap_on_spawn {
+                        snap_to_workarea(window);
+                    }
+                    if let Some(physical) = physical_origin {
+                        align_physical_origin(window, physical);
+                    }
                     apply_rounded_region(window);
                     hide_native_border(window);
+                    send_to_desktop_back(window, &builder_shell);
+                    if current_settings(&builder_shell.service).widget_layer()
+                        == service::WidgetLayer::AlwaysOnTop
+                    {
+                        make_click_through(window);
+                    }
                     log_first_frame(window, "widget");
                     let view = widget_entity(window, cx, &builder_shell);
                     let root = cx.new(|cx| gpui_component::Root::new(view, window, cx));
@@ -657,17 +773,258 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
     .detach();
 }
 
-pub(crate) fn toggle_widget(cx: &mut App, shell: &Arc<Shell>) {
+/// Close the widget surface if open (shared by the tray toggle and
+/// the Settings master switch / layer changes).
+pub(crate) fn close_widget(cx: &mut App, shell: &Arc<Shell>) {
     let existing = shell.widget.lock().ok().and_then(|mut g| g.take());
-    match existing {
-        Some(any) => {
-            if let Some(handle) = root_handle(any) {
-                let _ = handle.update(cx, |_root, window, _cx| window.remove_window());
-            }
-            crate::tray::refresh_tray();
+    if let Some(any) = existing {
+        if let Some(handle) = root_handle(any) {
+            let _ = handle.update(cx, |_root, window, _cx| window.remove_window());
         }
-        None => open_widget(cx, shell),
+        crate::tray::refresh_tray();
     }
+}
+
+/// Physical top-left of the widget HWND (screen pixels), if readable.
+#[cfg(windows)]
+fn physical_origin_of(window: &gpui::Window) -> Option<(i32, i32)> {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let hwnd = hwnd_of(window)?;
+    let mut rect = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        GetWindowRect(hwnd, &mut rect).ok()?;
+    }
+    Some((rect.left, rect.top))
+}
+
+/// Move the widget HWND to an exact physical origin (screen pixels).
+/// Used after a captured respawn: GPUI spawn math (frame insets) can
+/// land the window a few pixels off from where it was captured at,
+/// so we put the physical rect back exactly (size untouched), then
+/// clamp into the monitor work area so a grown window never spills
+/// off-screen (only moves on overflow).
+#[cfg(windows)]
+fn align_physical_origin(window: &gpui::Window, origin: (i32, i32)) {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE,
+    };
+    let Some(hwnd) = hwnd_of(window) else {
+        return;
+    };
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            origin.0,
+            origin.1,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_ok() {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO::default();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                let wa = &info.rcWork;
+                let mut x = rect.left;
+                let mut y = rect.top;
+                if rect.right > wa.right {
+                    x -= rect.right - wa.right;
+                }
+                if rect.bottom > wa.bottom {
+                    y -= rect.bottom - wa.bottom;
+                }
+                if x < wa.left {
+                    x = wa.left;
+                }
+                if y < wa.top {
+                    y = wa.top;
+                }
+                if (x, y) != (rect.left, rect.top) {
+                    let _ = SetWindowPos(hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn align_physical_origin(_window: &gpui::Window, _origin: (i32, i32)) {}
+
+/// Live placement of the widget window, if open: (logical GPUI
+/// bounds origin for persistence/spawn, physical HWND origin for
+/// exact respawn alignment).
+fn current_widget_origin(
+    cx: &mut App,
+    shell: &Arc<Shell>,
+) -> Option<((i32, i32), (i32, i32), (f32, f32))> {
+    let any = shell.widget.lock().ok().and_then(|g| *g)?;
+    let handle = root_handle(any)?;
+    handle
+        .update(cx, |_root, window, _cx| {
+            let outer = window.bounds();
+            let logical = (
+                f32::from(outer.origin.x) as i32,
+                f32::from(outer.origin.y) as i32,
+            );
+            #[cfg(windows)]
+            let physical = physical_origin_of(window).unwrap_or(logical);
+            #[cfg(not(windows))]
+            let physical = logical;
+            let inner = match window.inner_window_bounds() {
+                WindowBounds::Windowed(bounds) => bounds.size,
+                _ => outer.size,
+            };
+            let frame_delta = (
+                f32::from(outer.size.width) - f32::from(inner.width),
+                f32::from(outer.size.height) - f32::from(inner.height),
+            );
+            (logical, physical, frame_delta)
+        })
+        .ok()
+}
+
+/// Recreate the widget at its current on-screen top-left with an
+/// exact measured size. Driven by the auto-fit watcher when the
+/// measured content size changes: `window.resize()` does not resize
+/// the painted surface on Windows (gpui-pre), so recreation at the
+/// measured size is the reliable path — anchored physically so the
+/// top-left never jumps. Does not reopen when disabled.
+pub(crate) fn recreate_widget_sized(cx: &mut App, shell: &Arc<Shell>, desired_client: (f32, f32)) {
+    if let Ok(mut slot) = shell.widget_applied_size.lock() {
+        *slot = Some(desired_client);
+    }
+    let placement = current_widget_origin(cx, shell);
+    if let Some((logical, _physical, _delta)) = placement {
+        let _ = service::settings_update(
+            &shell.service,
+            service::SettingsPatch {
+                widget_position: Some(Some(logical)),
+                ..Default::default()
+            },
+        );
+    }
+    close_widget(cx, shell);
+    if current_settings(&shell.service).widget_enabled {
+        // Spawn bounds are CLIENT bounds in GPUI (the platform
+        // expands by the frame inset itself via
+        // calculate_window_rect), so spawn at the desired client
+        // size directly. Adding the frame delta would overshoot by
+        // it every cycle and recreate forever (see omnibar.log).
+        let spawn_size = desired_client;
+        open_widget_at(
+            cx,
+            shell,
+            placement.map(|p| p.0),
+            placement.map(|p| p.1),
+            Some(spawn_size),
+        );
+    }
+}
+
+/// Recreate the widget at the estimated size for the current
+/// settings/layout. Used when the layout changes in Settings: the
+/// old window keeps rendering the old layout until it is replaced
+/// (WidgetView.shown_layout), and the new window spawns at the
+/// estimate for the new layout; the auto-fit watcher then corrects
+/// any residual difference against the measured content.
+pub(crate) fn recreate_widget_estimate(cx: &mut App, shell: &Arc<Shell>) {
+    let settings = current_settings(&shell.service);
+    let last_snaps = shell
+        .last_snapshots
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let configured_now = widget_visible(&last_snaps, &settings);
+    let size = crate::widget::widget_size(&configured_now, &settings);
+    recreate_widget_sized(cx, shell, size);
+}
+
+/// Apply the widget layer live on the existing window (no recreation):
+/// Win32 z-order band + NOACTIVATE for desktop-only, topmost for
+/// always-on-top, neither for normal.
+pub(crate) fn apply_widget_layer(cx: &mut App, shell: &Arc<Shell>) {
+    let layer = current_settings(&shell.service).widget_layer();
+    let Some(any) = shell.widget.lock().ok().and_then(|g| *g) else {
+        return;
+    };
+    let Some(handle) = root_handle(any) else {
+        return;
+    };
+    let _ = handle.update(cx, |_root, window, _cx| {
+        apply_widget_layer_window(window, layer);
+    });
+}
+
+#[cfg(windows)]
+fn apply_widget_layer_window(window: &gpui::Window, layer: service::WidgetLayer) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_BOTTOM,
+        HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    };
+    let Some(hwnd) = hwnd_of(window) else {
+        return;
+    };
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        // AlwaysOnTop is the ghost layer: WS_EX_TRANSPARENT lets
+        // clicks fall through to whatever is behind the widget. The
+        // other layers clear the ghost bits so it is interactive again.
+        let ghost_bits = WS_EX_LAYERED.0 as isize | WS_EX_TRANSPARENT.0 as isize;
+        let (next_ex, insert_after) = match layer {
+            service::WidgetLayer::DesktopOnly => (
+                (ex | WS_EX_NOACTIVATE.0 as isize) & !ghost_bits,
+                Some(HWND_BOTTOM),
+            ),
+            service::WidgetLayer::AlwaysOnTop => (
+                (ex & !(WS_EX_NOACTIVATE.0 as isize)) | ghost_bits,
+                Some(HWND_TOPMOST),
+            ),
+            service::WidgetLayer::Normal => (
+                ex & !(WS_EX_NOACTIVATE.0 as isize) & !ghost_bits,
+                Some(HWND_NOTOPMOST),
+            ),
+        };
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+        let _ = SetWindowPos(
+            hwnd,
+            insert_after,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_widget_layer_window(_window: &gpui::Window, _layer: service::WidgetLayer) {}
+
+pub(crate) fn toggle_widget(cx: &mut App, shell: &Arc<Shell>) {
+    let is_open = shell.widget.lock().map(|g| g.is_some()).unwrap_or(false);
+    if is_open {
+        close_widget(cx, shell);
+        return;
+    }
+    // An explicit tray action to show the widget also re-enables a
+    // widget disabled in Settings, keeping the master switch in sync.
+    if !current_settings(&shell.service).widget_enabled {
+        let _ = service::settings_update(
+            &shell.service,
+            service::SettingsPatch {
+                widget_enabled: Some(true),
+                ..Default::default()
+            },
+        );
+    }
+    open_widget(cx, shell);
 }
 
 /// Panel gear button: open Settings, or close it when already open.
@@ -888,53 +1245,14 @@ pub(crate) async fn fetch_and_publish(cx: &mut AsyncApp, shell: &Arc<Shell>) {
     if let Ok(mut slot) = shell.last_snapshots.lock() {
         *slot = snaps.clone();
     }
-    // Keep the widget window exact-fit: when the configured segment
-    // count or tallest window stack changes the desired size, recreate
-    // the widget at the new size (live window resize does not resize
-    // the painted GPUI surface on Windows).
+    // Exact-fit sizing is native now: the auto-fit watcher in
+    // widget_entity measures the rendered content and resizes the
+    // window live. The fetch only enforces the master switch.
     {
-        let configured_now = widget_visible(&snaps, &current_settings(&shell.service));
-        let desired = crate::widget::widget_size(
-            configured_now.len(),
-            configured_now
-                .iter()
-                .map(|x| x.windows.len())
-                .max()
-                .unwrap_or(1),
-            current_settings(&shell.service).font_size,
-        );
         let widget_open = shell.widget.lock().map(|g| g.is_some()).unwrap_or(false);
-        let size_changed = shell
-            .widget_size
-            .lock()
-            .map(|g| {
-                g.map_or(false, |(w, h)| {
-                    (w - desired.0).abs() > 1.0 || (h - desired.1).abs() > 1.0
-                })
-            })
-            .unwrap_or(false);
-        // Window kind (always-on-top) is also creation-time only.
-        let on_top_desired = current_settings(&shell.service).widget_always_on_top;
-        let on_top_changed = shell
-            .widget_on_top
-            .lock()
-            .map(|g| g.map_or(false, |v| v != on_top_desired))
-            .unwrap_or(false);
-        if widget_open && (size_changed || on_top_changed) {
+        if widget_open && !current_settings(&shell.service).widget_enabled {
             let shell_c = shell.clone();
-            cx.update(|cx| {
-                if let Some(any) = shell_c.widget.lock().ok().and_then(|g| *g) {
-                    if let Some(handle) = root_handle(any) {
-                        let _ = handle.update(cx, |_root, window, _cx| {
-                            window.remove_window();
-                        });
-                    }
-                    if let Ok(mut slot) = shell_c.widget.lock() {
-                        *slot = None;
-                    }
-                }
-                open_widget(cx, &shell_c);
-            });
+            cx.update(|cx| close_widget(cx, &shell_c));
         }
     }
     // Alert transitions (threshold/exhausted/restored/reset-soon/credential)
@@ -1077,6 +1395,9 @@ pub(crate) fn show_alert_overlay(cx: &mut AsyncApp, shell: &Arc<Shell>, title: &
                     window_bounds: Some(bounds),
                     titlebar: Some(frameless("OmniBar")),
                     window_background: WindowBackgroundAppearance::Transparent,
+                    // Topmost like a tray flyout: must stay above
+                    // fullscreen/borderless apps while open.
+                    kind: gpui::WindowKind::PopUp,
                     is_resizable: false,
                     is_movable: false,
                     ..Default::default()

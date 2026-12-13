@@ -118,6 +118,20 @@ impl SettingsView {
                 provider,
                 &current_settings(&self.state).provider_accounts,
             );
+            // Sub-line: detail/plan text, unless it just repeats the
+            // provider name already shown in the name row (Antigravity's
+            // plan is literally "Antigravity") — that duplication also
+            // made those rows taller and pushed icon/name off-center.
+            let detail_text = self.detail_text(snap);
+            let mut left_col = div().flex().flex_col().child(name_row);
+            if !detail_text.is_empty() && detail_text != provider.display_name() {
+                left_col = left_col.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.text_dim))
+                        .child(detail_text),
+                );
+            }
             pane = pane.child(
                 div()
                     .flex()
@@ -129,14 +143,7 @@ impl SettingsView {
                     .border_color(rgb(t.surface_edge))
                     .rounded_md()
                     .shadow(crate::panel::card_shadow())
-                    .child(
-                        div().flex().flex_col().child(name_row).child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(t.text_dim))
-                                .child(self.detail_text(snap)),
-                        ),
-                    )
+                    .child(left_col)
                     .child(
                         div()
                             .flex()
@@ -154,6 +161,13 @@ impl SettingsView {
                                     .items_center()
                                     .justify_center()
                                     .rounded_md()
+                                    .tooltip({
+                                        let tip = self.t("settings.moveUp");
+                                        move |window, cx| {
+                                            gpui_component::tooltip::Tooltip::new(tip.clone())
+                                                .build(window, cx)
+                                        }
+                                    })
                                     .child(crate::panel::material_icon(
                                         crate::panel::MaterialIcon::ArrowUp,
                                         14.0,
@@ -182,6 +196,13 @@ impl SettingsView {
                                     .items_center()
                                     .justify_center()
                                     .rounded_md()
+                                    .tooltip({
+                                        let tip = self.t("settings.moveDown");
+                                        move |window, cx| {
+                                            gpui_component::tooltip::Tooltip::new(tip.clone())
+                                                .build(window, cx)
+                                        }
+                                    })
                                     .child(crate::panel::material_icon(
                                         crate::panel::MaterialIcon::ArrowDown,
                                         14.0,
@@ -197,7 +218,7 @@ impl SettingsView {
                                         .cursor_pointer()
                                         .hover(|s| s.bg(rgb(t.bar_track)))
                                         .on_click(cx.listener(move |this, _e, _w, cx| {
-                                            this.move_account(provider, &account_down, -1, cx)
+                                            this.move_account(provider, &account_down, 1, cx)
                                         }));
                                 }
                                 btn

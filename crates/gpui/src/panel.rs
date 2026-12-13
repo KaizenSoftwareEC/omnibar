@@ -104,6 +104,13 @@ pub(crate) struct PanelView {
     page_seen: Option<Option<(ProviderId, String)>>,
     focus_handle: gpui::FocusHandle,
     pager_drag: Option<PagerDrag>,
+    /// Set while a vertical grab-scroll is in flight so the release
+    /// does not also fire the card click underneath the pointer.
+    suppress_click: bool,
+    /// Last rendered panel height (window-local px), updated in
+    /// render; used to treat leaving the panel vertically mid-drag
+    /// as a release.
+    panel_height: f32,
     page_anim: Option<PageAnim>,
 }
 
@@ -112,8 +119,16 @@ pub(crate) struct PanelView {
 struct PagerDrag {
     start_x: f32,
     last_x: f32,
+    start_y: f32,
+    last_y: f32,
     last_at: std::time::Instant,
     velocity_px_per_ms: f32,
+    velocity_y_px_per_ms: f32,
+    /// Axis lock for this gesture: once movement is clearly more
+    /// vertical than horizontal, the drag grab-scrolls the content
+    /// instead of paging sideways.
+    vertical: bool,
+    axis_locked: bool,
     /// Page where the gesture started. The swipe destination is
     /// computed from here, so a card click fired by the same gesture
     /// cannot compound with the paging (drag from overview across a
@@ -202,6 +217,10 @@ impl PanelView {
             )))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _e, _w, cx| {
+                if this.suppress_click {
+                    this.suppress_click = false;
+                    return;
+                }
                 this.detail = Some((provider, account_id_c.clone()));
                 this.message = None;
                 cx.notify();
@@ -224,7 +243,7 @@ impl PanelView {
             });
             name_row = name_row.child(div().text_xs().text_color(rgb(t.text_dim)).child(chip));
         }
-        let mut header = div().flex().justify_between().child(
+        let mut header = div().flex().items_center().justify_between().child(
             div()
                 .flex()
                 .items_center()
@@ -232,7 +251,16 @@ impl PanelView {
                 .child(provider_icon(provider))
                 .child(name_row),
         );
-        if !compact && !minimal_detail {
+        // Right-side plan text: suppressed when it just repeats the
+        // provider name already in the name row (Antigravity's plan
+        // is literally "Antigravity").
+        if !compact
+            && !minimal_detail
+            && snap
+                .plan
+                .as_deref()
+                .is_some_and(|plan| plan != provider.display_name())
+        {
             header = header.child(
                 div()
                     .text_sm()
@@ -433,7 +461,7 @@ impl PanelView {
         if compact {
             card = card.p_2().gap_1();
         }
-        let mut header = div().flex().justify_between().child(
+        let mut header = div().flex().items_center().justify_between().child(
             div()
                 .flex()
                 .items_center()
@@ -442,7 +470,11 @@ impl PanelView {
                 .child(div().text_base().child(provider.display_name().to_string())),
         );
         if !compact {
-            if let Some(plan) = snaps.first().and_then(|s| s.plan.clone()) {
+            if let Some(plan) = snaps
+                .first()
+                .and_then(|s| s.plan.clone())
+                .filter(|plan| plan != provider.display_name())
+            {
                 header = header.child(div().text_sm().text_color(rgb(t.text_dim)).child(plan));
             }
         }
@@ -546,10 +578,44 @@ impl PanelView {
     /// Called on mouse-up and when the drag leaves the window (a
     /// release outside never reaches the panel, which would otherwise
     /// leave the slide strip frozen mid-gesture).
+    /// Clamp a desired scroll offset to the valid range
+    /// [-max_offset, 0]. GPUI's max_offset is the POSITIVE overflow
+    /// amount (content - viewport, floored at 0; see div.rs
+    /// scroll_max) — treating it as a negative bound inverted the
+    /// clamp and panicked (min > max; see the PANIC line in
+    /// omnibar.log). Non-finite inputs fall back to 0 (top).
+    fn clamp_scroll_offset(handle: &gpui::ScrollHandle, raw: f32) -> f32 {
+        // GPUI semantics (div.rs): max_offset is the POSITIVE overflow
+        // amount (content_size - bounds_size, floored at 0); valid
+        // offsets are [-max_offset, 0]. (The vertical-drag crash was
+        // clamp(max_y, 0) with positive max_y: inverted bounds.)
+        let max_y = f32::from(handle.max_offset().y);
+        if !raw.is_finite() || !max_y.is_finite() {
+            return 0.0;
+        }
+        raw.clamp(-max_y.max(0.0), 0.0)
+    }
+
     fn finish_pager_drag(&mut self, end_x: f32, cx: &mut Context<Self>) {
+        if let Ok(mut d) = self.shell.panel_dragging.lock() {
+            *d = false;
+        }
         let Some(drag) = self.pager_drag.take() else {
             return;
         };
+        if drag.vertical {
+            // Grab-scroll release: project the drag velocity (160ms)
+            // onto the scroll offset, clamped to the valid range.
+            let offset = self.content_scroll.offset();
+            let next_y = Self::clamp_scroll_offset(
+                &self.content_scroll,
+                f32::from(offset.y) + drag.velocity_y_px_per_ms * 160.0,
+            );
+            self.content_scroll
+                .set_offset(gpui::point(offset.x, px(next_y)));
+            cx.notify();
+            return;
+        }
         let delta = end_x - drag.start_x;
         let panel = self.visible_panel_snapshots();
         if panel.is_empty() {
@@ -795,7 +861,13 @@ impl PanelView {
         let drag_delta = self
             .pager_drag
             .as_ref()
-            .map(|d| d.last_x - d.start_x)
+            .map(|d| {
+                if d.vertical {
+                    0.0
+                } else {
+                    d.last_x - d.start_x
+                }
+            })
             .unwrap_or(0.0);
         // Live preview source: an in-flight drag follows the pointer;
         // after release the settle animation plays the same strip
@@ -1194,7 +1266,7 @@ fn group_label_key(group: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether a window kind is currently shown (Settings → Barrita →
+/// Whether a window kind is currently shown (Settings → Barra flotante →
 /// Funcionalidad toggles; shared by panel cards and the widget).
 pub(crate) fn kind_visible(settings: &service::AppSettings, window: &core::QuotaWindow) -> bool {
     match core::alerts::classify_window(&window.id, window.window_seconds) {
@@ -1455,6 +1527,7 @@ impl Render for PanelView {
         let render_started = std::time::Instant::now();
         let s = current_settings(&self.shell.service);
         window.set_rem_size(px(s.font_size));
+        self.panel_height = f32::from(window.bounds().size.height);
         let theme_info = crate::themes::theme(&s.theme);
         let t = theme_info.tokens;
         let panel = self.visible_panel_snapshots();
@@ -1502,6 +1575,12 @@ impl Render for PanelView {
                 .h(px(8.0))
                 .rounded_full()
                 .cursor_pointer()
+                .tooltip({
+                    let tip = self.locales.t(&self.lang, "panel.overview");
+                    move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    }
+                })
                 .bg(rgb(if self.detail.is_none() {
                     t.accent
                 } else {
@@ -1516,18 +1595,29 @@ impl Render for PanelView {
             let provider = snap.provider;
             let account_id = snap.account_id.clone();
             let active = self.detail == Some((provider, account_id.clone()));
+            let dot_tip = match &snap.account_label {
+                Some(label) => format!("{} {label}", provider.display_name()),
+                None => provider.display_name().to_string(),
+            };
             dots = dots.child(
                 div()
                     .id(SharedString::from(format!(
                         "dot-{}-{account_id}",
                         provider.vault_id()
                     )))
+                    .tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(dot_tip.clone()).build(window, cx)
+                    })
                     .w(px(8.0))
                     .h(px(8.0))
                     .rounded_full()
                     .cursor_pointer()
                     .bg(rgb(if active { t.accent } else { t.surface_edge }))
                     .on_click(cx.listener(move |this, _e, _w, cx| {
+                        if this.suppress_click {
+                            this.suppress_click = false;
+                            return;
+                        }
                         this.detail = Some((provider, account_id.clone()));
                         this.message = None;
                         cx.notify();
@@ -1566,41 +1656,93 @@ impl Render for PanelView {
             .font_family(SharedString::from(crate::themes::resolve_font_family(
                 &s.font, false,
             )))
-            .rounded(px(8.0))
+            .rounded(px(crate::shell::WINDOW_RADIUS_PX))
             .overflow_hidden()
             .border_1()
             .border_color(rgb(t.surface_edge))
             // Horizontal swipe paging with momentum: track the drag,
             // project velocity on release (see `swipe_page`). Vertical
-            // content scrolling is unaffected (small x travel).
+            // drags lock to grab-scrolling the content instead (axis
+            // decided by dominant direction, see on_mouse_move).
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, _window, _cx| {
+                    if let Ok(mut d) = this.shell.panel_dragging.lock() {
+                        *d = true;
+                    }
+                    this.suppress_click = false;
                     this.pager_drag = Some(PagerDrag {
                         start_x: f32::from(event.position.x),
                         last_x: f32::from(event.position.x),
+                        start_y: f32::from(event.position.y),
+                        last_y: f32::from(event.position.y),
                         last_at: std::time::Instant::now(),
                         velocity_px_per_ms: 0.0,
+                        velocity_y_px_per_ms: 0.0,
+                        vertical: false,
+                        axis_locked: false,
                         start_detail: this.detail.clone(),
                     });
                 }),
             )
             .on_mouse_move(
                 cx.listener(|this, event: &gpui::MouseMoveEvent, _window, cx| {
+                    // Release outside: GPUI may never deliver mouse_up
+                    // when the button is released beyond the panel, so
+                    // a move with no button pressed (or beyond the
+                    // vertical bounds) ends the drag as a release —
+                    // otherwise the gesture stays stuck "pressed".
+                    if this.pager_drag.is_some()
+                        && (event.pressed_button != Some(MouseButton::Left)
+                            || event.position.y < px(0.0)
+                            || (this.panel_height > 0.0
+                                && event.position.y > px(this.panel_height)))
+                    {
+                        this.finish_pager_drag(f32::from(event.position.x), cx);
+                        return;
+                    }
                     let mut end_x: Option<f32> = None;
                     if let Some(drag) = &mut this.pager_drag {
                         let now = std::time::Instant::now();
                         let dt_ms = now.duration_since(drag.last_at).as_secs_f32() * 1000.0;
                         let x = f32::from(event.position.x);
+                        let y = f32::from(event.position.y);
                         if dt_ms > 0.0 {
-                            let inst = (x - drag.last_x) / dt_ms;
-                            drag.velocity_px_per_ms = drag.velocity_px_per_ms * 0.7 + inst * 0.3;
+                            let inst_x = (x - drag.last_x) / dt_ms;
+                            drag.velocity_px_per_ms = drag.velocity_px_per_ms * 0.7 + inst_x * 0.3;
+                            let inst_y = (y - drag.last_y) / dt_ms;
+                            drag.velocity_y_px_per_ms =
+                                drag.velocity_y_px_per_ms * 0.7 + inst_y * 0.3;
                         }
-                        drag.last_x = x;
-                        drag.last_at = now;
-                        if x < 0.0 || x > PANEL_PAGE_W_PX {
+                        if !drag.axis_locked {
+                            let dx_total = x - drag.start_x;
+                            let dy_total = y - drag.start_y;
+                            if dy_total.abs() > 6.0 && dy_total.abs() > dx_total.abs() {
+                                drag.vertical = true;
+                                drag.axis_locked = true;
+                            } else if dx_total.abs() > 6.0 && dx_total.abs() >= dy_total.abs() {
+                                drag.axis_locked = true;
+                            }
+                        }
+                        if drag.vertical {
+                            // Grab-scroll: content follows the pointer
+                            // 1:1 (natural sign: dragging up scrolls
+                            // down), applied directly like the kit
+                            // scrollbar drag does.
+                            let offset = this.content_scroll.offset();
+                            let next_y = Self::clamp_scroll_offset(
+                                &this.content_scroll,
+                                f32::from(offset.y) + (y - drag.last_y),
+                            );
+                            this.content_scroll
+                                .set_offset(gpui::point(offset.x, px(next_y)));
+                            this.suppress_click = true;
+                        } else if x < 0.0 || x > PANEL_PAGE_W_PX {
                             end_x = Some(x);
                         }
+                        drag.last_x = x;
+                        drag.last_y = y;
+                        drag.last_at = now;
                     }
                     if let Some(x) = end_x {
                         this.finish_pager_drag(x, cx);
@@ -1613,6 +1755,17 @@ impl Render for PanelView {
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseUpEvent, _window, cx| {
                     this.finish_pager_drag(f32::from(event.position.x), cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseUpEvent, _window, cx| {
+                    // Released outside the panel: GPUI delivers this
+                    // instead of mouse_up, so the gesture ends the
+                    // moment the button is let go, outside or not.
+                    if this.pager_drag.is_some() {
+                        this.finish_pager_drag(f32::from(event.position.x), cx);
+                    }
                 }),
             );
         let mut root = crate::themes::styled_text(root, &s);
@@ -1631,6 +1784,12 @@ impl Render for PanelView {
             header_actions = header_actions.child(
                 div()
                     .id(SharedString::from("panel-back"))
+                    .tooltip({
+                        let tip = self.locales.t(&self.lang, "panel.back");
+                        move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        }
+                    })
                     .px_2()
                     .py_1()
                     .rounded_md()
@@ -1646,6 +1805,12 @@ impl Render for PanelView {
         header_actions = header_actions.child(
             div()
                 .id(SharedString::from("open-settings"))
+                .tooltip({
+                    let tip = self.locales.t(&self.lang, "nav.settings");
+                    move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    }
+                })
                 .px_2()
                 .py_1()
                 .rounded_md()
@@ -1694,6 +1859,11 @@ impl Render for PanelView {
             .on_key_down(
                 cx.listener(|this, event: &gpui::KeyDownEvent, _window, cx| {
                     let ks = &event.keystroke;
+                    // Esc closes the panel, like any native flyout.
+                    if ks.key == "escape" || ks.key == "esc" {
+                        crate::shell::toggle_panel(cx, &this.shell, None);
+                        return;
+                    }
                     if !ks.modifiers.control || ks.modifiers.alt {
                         return;
                     }
@@ -1747,6 +1917,8 @@ pub(crate) fn panel_entity(
         detail: None,
         message: None,
         content_scroll: gpui::ScrollHandle::new(),
+        suppress_click: false,
+        panel_height: 0.0,
         page_seen: None,
         focus_handle: cx.focus_handle(),
         pager_drag: None,

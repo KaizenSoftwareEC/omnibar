@@ -806,6 +806,64 @@ impl SettingsView {
             .child(div().w(px(44.0)).text_sm().child(format!("{value}%")))
     }
 
+    /// One segment of the widget layer selector (Normal / Always on
+    /// top / Desktop only): primary when it matches the effective
+    /// layer, secondary otherwise. Selecting a segment writes both
+    /// persisted flags so exactly one layer is in effect.
+    fn widget_layer_button(
+        &self,
+        cx: &mut Context<Self>,
+        id: &'static str,
+        label_key: &str,
+        active: bool,
+        always_on_top: bool,
+        desktop_only: bool,
+    ) -> Button {
+        let mut button = Button::new(id).label(self.t(label_key)).compact();
+        button = if active {
+            button.primary()
+        } else {
+            button.secondary()
+        };
+        button.on_click(cx.listener(move |this, _event, _window, cx| {
+            this.apply(
+                SettingsPatch {
+                    widget_always_on_top: Some(always_on_top),
+                    widget_desktop_only: Some(desktop_only),
+                    ..Default::default()
+                },
+                cx,
+            )
+        }))
+    }
+
+    /// One segment of the widget layout selector (Classic / Rings /
+    /// Minimal / Donut): primary when it matches the current layout.
+    fn widget_layout_button(
+        &self,
+        cx: &mut Context<Self>,
+        id: &'static str,
+        label_key: &str,
+        active: bool,
+        value: &'static str,
+    ) -> Button {
+        let mut button = Button::new(id).label(self.t(label_key)).compact();
+        button = if active {
+            button.primary()
+        } else {
+            button.secondary()
+        };
+        button.on_click(cx.listener(move |this, _event, _window, cx| {
+            this.apply(
+                SettingsPatch {
+                    widget_layout: Some(value.to_string()),
+                    ..Default::default()
+                },
+                cx,
+            )
+        }))
+    }
+
     pub(super) fn general_widget_function_pane(&self, cx: &mut Context<Self>) -> Div {
         let settings = current_settings(&self.state);
         let mut pane = div().flex().flex_col().gap_3();
@@ -877,16 +935,107 @@ impl SettingsView {
                 div()
                     .flex()
                     .items_center()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.widgetLayer")))
+                    .child(self.widget_layer_button(
+                        cx,
+                        "widget-layer-normal",
+                        "settings.widgetLayerNormal",
+                        settings.widget_layer() == service::WidgetLayer::Normal,
+                        false,
+                        false,
+                    ))
+                    .child(self.widget_layer_button(
+                        cx,
+                        "widget-layer-on-top",
+                        "settings.widgetLayerOnTop",
+                        settings.widget_layer() == service::WidgetLayer::AlwaysOnTop,
+                        true,
+                        false,
+                    ))
+                    .child(self.widget_layer_button(
+                        cx,
+                        "widget-layer-desktop",
+                        "settings.widgetLayerDesktop",
+                        settings.widget_layer() == service::WidgetLayer::DesktopOnly,
+                        false,
+                        true,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.widgetLayout")))
+                    .child(self.widget_layout_button(
+                        cx,
+                        "widget-layout-classic",
+                        "settings.widgetLayoutClassic",
+                        settings.widget_layout == "classic",
+                        "classic",
+                    ))
+                    .child(self.widget_layout_button(
+                        cx,
+                        "widget-layout-rings",
+                        "settings.widgetLayoutRings",
+                        settings.widget_layout == "rings",
+                        "rings",
+                    ))
+                    .child(self.widget_layout_button(
+                        cx,
+                        "widget-layout-minimal",
+                        "settings.widgetLayoutMinimal",
+                        settings.widget_layout == "minimal",
+                        "minimal",
+                    ))
+                    .child(self.widget_layout_button(
+                        cx,
+                        "widget-layout-donut",
+                        "settings.widgetLayoutDonut",
+                        settings.widget_layout == "donut",
+                        "donut",
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(div().text_sm().child(self.t("settings.widgetAlwaysOnTop")))
                     .child(
-                        gpui_component::switch::Switch::new("toggle-widget-always-on-top")
-                            .checked(settings.widget_always_on_top)
+                        div()
+                            .text_sm()
+                            .child(self.t("settings.widgetPositionLocked")),
+                    )
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-widget-position-locked")
+                            .checked(settings.widget_position_locked)
                             .on_click(cx.listener(move |this, checked, _w, cx| {
                                 this.apply(
                                     SettingsPatch {
-                                        widget_always_on_top: Some(*checked),
+                                        widget_position_locked: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.widgetEnabled")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-widget-enabled")
+                            .checked(settings.widget_enabled)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        widget_enabled: Some(*checked),
                                         ..Default::default()
                                     },
                                     cx,
@@ -1171,6 +1320,10 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         widget_icons_opacity: Some(s.widget_icons_opacity),
         widget_bars_opacity: Some(s.widget_bars_opacity),
         widget_always_on_top: Some(s.widget_always_on_top),
+        widget_enabled: Some(s.widget_enabled),
+        widget_position_locked: Some(s.widget_position_locked),
+        widget_desktop_only: Some(s.widget_desktop_only),
+        widget_layout: Some(s.widget_layout.clone()),
         alert_sound_name: Some(s.alert_sound_name.clone()),
         // Device identity stays per-install: never exported/imported.
         device_id: None,

@@ -69,6 +69,24 @@ fn init_logging() {
         }
         None => tracing_subscriber::EnvFilter::new("info"),
     };
+    // Panic hook: mirror panics (location + backtrace) into the same
+    // log file. Release builds may abort on panic (fail-fast crash
+    // with no log line), which previously left crash diagnosis to
+    // dump archaeology. Hook runs before abort and writes directly.
+    if let Some(dir) = config_dir() {
+        let log_path = dir.join("omnibar.log");
+        std::panic::set_hook(Box::new(move |info| {
+            let backtrace = std::backtrace::Backtrace::force_capture();
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log_path)
+            {
+                use std::io::Write;
+                let _ = writeln!(f, "\nPANIC: {info}\n{backtrace}");
+            }
+        }));
+    }
     let file = config_dir().and_then(|dir| {
         std::fs::create_dir_all(&dir).ok()?;
         std::fs::OpenOptions::new()
@@ -229,6 +247,13 @@ Usage:
                 }
             }
             let shell = Arc::new(Shell::new(state));
+            // Seed surfaces from the history-backed cache so providers
+            // show immediately (stale) before the first fetch lands.
+            if let Ok(mut slot) = shell.last_snapshots.lock() {
+                if let Ok(cache) = shell.service.cache.lock() {
+                    *slot = cache.values().cloned().collect();
+                }
+            }
             {
                 let s = current_settings(&shell.service);
                 crate::themes::apply_kit_theme(cx, &crate::themes::theme_tokens(&s.theme), &s);
@@ -280,7 +305,10 @@ Usage:
                 crate::shell::alert_tick(cx, &tick_shell);
             })
             .detach();
-            // Per-surface startup visibility (Settings toggles).
+            // Per-surface startup visibility (Settings toggles). The
+            // widget opens immediately: surfaces seed from the
+            // history-backed cache loaded above, so providers show
+            // (marked stale) until the first fetch lands.
             let startup = current_settings(&shell.service);
             if startup.widget_on_startup {
                 open_widget(cx, &shell);

@@ -228,6 +228,9 @@ pub struct SettingsView {
     content_scroll: gpui::ScrollHandle,
     /// Sub-page last rendered, to reset scroll on navigation.
     page_seen: Option<Page>,
+    /// Last (width, height, maximized) the rounded Win32 region was
+    /// applied for, so render reapplies it only on actual changes.
+    region_key: Option<(f32, f32, bool)>,
     selected: Option<ProviderId>,
     secret: Entity<InputState>,
     claude_code: Entity<InputState>,
@@ -529,6 +532,7 @@ impl SettingsView {
             widget_bars_slider,
             content_scroll: gpui::ScrollHandle::new(),
             page_seen: None,
+            region_key: None,
             selected: None,
             secret,
             claude_code,
@@ -648,7 +652,10 @@ impl SettingsView {
             "settings apply"
         );
         let old_lang = self.lang.clone();
-        let on_top_patch = patch.widget_always_on_top.is_some();
+        let layer_patch =
+            patch.widget_always_on_top.is_some() || patch.widget_desktop_only.is_some();
+        let layout_patch = patch.widget_layout.is_some();
+        let enabled_patch = patch.widget_enabled.is_some();
         match settings_update(&self.state, patch) {
             Ok(updated) => {
                 let lang_changed = updated.language != old_lang;
@@ -665,9 +672,28 @@ impl SettingsView {
                 // (no tick, no canvas) stays stale until hover/refresh,
                 // and rapid theme switches leave surfaces desynced.
                 crate::shell::repaint_surfaces(cx, &self.shell);
-                if on_top_patch {
-                    // Window kind is creation-time: fetch_and_publish
-                    // recreates the widget at the new always-on-top value.
+                if enabled_patch {
+                    // Master switch acts immediately.
+                    if updated.widget_enabled {
+                        crate::shell::open_widget(cx, &self.shell);
+                    } else {
+                        crate::shell::close_widget(cx, &self.shell);
+                    }
+                }
+                // Lock and layer changes never recreate the widget
+                // window: lock is live via render/watcher, layer
+                // applies live via Win32 z-order on the existing HWND.
+                // Layout changes recreate once at the estimated size
+                // (the old window keeps showing the old layout until
+                // replaced, so sizes never mix); the auto-fit watcher
+                // corrects any residual diff to the measured size.
+                if layer_patch {
+                    crate::shell::apply_widget_layer(cx, &self.shell);
+                }
+                if layout_patch {
+                    crate::shell::recreate_widget_estimate(cx, &self.shell);
+                }
+                if layer_patch || layout_patch {
                     Self::spawn_refresh(self.state.clone(), cx);
                 }
             }
@@ -1313,6 +1339,10 @@ impl SettingsView {
                 widget_show_other: Some(d.widget_show_other),
                 widget_always_on_top: Some(d.widget_always_on_top),
                 widget_on_startup: Some(d.widget_on_startup),
+                widget_enabled: Some(d.widget_enabled),
+                widget_position_locked: Some(d.widget_position_locked),
+                widget_desktop_only: Some(d.widget_desktop_only),
+                widget_layout: Some(d.widget_layout.clone()),
                 ..Default::default()
             },
         };
@@ -1505,6 +1535,17 @@ impl Render for SettingsView {
         let render_started = std::time::Instant::now();
         let s = current_settings(&self.state);
         window.set_rem_size(px(s.font_size));
+        // Keep the Win32 rounded region matched to this (resizable)
+        // window's size; maximized windows go square like native ones.
+        let region_key = (
+            f32::from(window.bounds().size.width),
+            f32::from(window.bounds().size.height),
+            window.is_maximized(),
+        );
+        if self.region_key != Some(region_key) {
+            self.region_key = Some(region_key);
+            crate::shell::apply_rounded_region(window);
+        }
         let theme_info = crate::themes::theme(&s.theme);
         let t = theme_info.tokens;
         let title_key = self.page.label_key();
@@ -1590,11 +1631,20 @@ impl Render for SettingsView {
         } else {
             content
         };
+        // Painted corner radius follows the window state like native
+        // Windows windows: rounded in windowed mode, square maximized.
+        let corner_radius = if window.is_maximized() {
+            0.0
+        } else {
+            crate::shell::WINDOW_RADIUS_PX
+        };
         let root = div()
             .size_full()
             .flex()
             .flex_col()
             .relative()
+            .rounded(px(corner_radius))
+            .overflow_hidden()
             // Always opaque: the scene canvas paints over this, and any
             // pixel it leaves (or a sky-less theme) must not show through.
             .bg(rgb(t.bg))
@@ -1635,6 +1685,9 @@ impl Render for SettingsView {
                 .child(self.sidebar(cx))
                 .child(content),
         );
+        let min_tip = self.t("win.minimize");
+        let max_tip = self.t("win.maximize");
+        let close_tip = self.t("win.close");
         let mut element = root
             .child(
                 div()
@@ -1651,12 +1704,22 @@ impl Render for SettingsView {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .h_full()
+                            .window_control_area(WindowControlArea::Drag),
+                    )
+                    .child(
+                        div()
                             .flex()
                             .items_center()
                             .gap_1()
                             .child(
                                 div()
                                     .id(SharedString::from("settings-min"))
+                                    .tooltip(move |window, cx| {
+                                        gpui_component::tooltip::Tooltip::new(min_tip.clone())
+                                            .build(window, cx)
+                                    })
                                     .w(px(28.0))
                                     .h(px(24.0))
                                     .flex()
@@ -1677,6 +1740,10 @@ impl Render for SettingsView {
                             .child(
                                 div()
                                     .id(SharedString::from("settings-max"))
+                                    .tooltip(move |window, cx| {
+                                        gpui_component::tooltip::Tooltip::new(max_tip.clone())
+                                            .build(window, cx)
+                                    })
                                     .w(px(28.0))
                                     .h(px(24.0))
                                     .flex()
@@ -1702,6 +1769,10 @@ impl Render for SettingsView {
                             .child(
                                 div()
                                     .id(SharedString::from("settings-close"))
+                                    .tooltip(move |window, cx| {
+                                        gpui_component::tooltip::Tooltip::new(close_tip.clone())
+                                            .build(window, cx)
+                                    })
                                     .w(px(28.0))
                                     .h(px(24.0))
                                     .flex()
