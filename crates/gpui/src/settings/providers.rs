@@ -41,8 +41,71 @@ impl SettingsView {
                     .child(self.t("settings.providersEmpty")),
             );
         }
+        let mut provider_counts: std::collections::HashMap<ProviderId, usize> = Default::default();
+        for s in &configured {
+            *provider_counts.entry(s.provider).or_insert(0) += 1;
+        }
+        let mut provider_seen: std::collections::HashMap<ProviderId, usize> = Default::default();
         for snap in &configured {
             let provider = snap.provider;
+            let account_id = snap.account_id.clone();
+            let account_count = provider_counts[&provider];
+            let acct_index = {
+                let e = provider_seen.entry(provider).or_insert(0);
+                let i = *e;
+                *e += 1;
+                i
+            };
+            let account_chip: Option<String> = if account_count > 1 {
+                Some(snap.account_label.clone().unwrap_or_else(|| {
+                    format!("{} {}", self.t("settings.account"), acct_index + 1)
+                }))
+            } else {
+                snap.account_label.clone()
+            };
+            let account_chip_text = snap.account_label.clone().unwrap_or_default();
+            let account_badge: Option<String> = match snap.auth_method.as_deref() {
+                Some("oauth") => Some(self.t("settings.authBadgeOauth")),
+                Some("key") => Some(self.t("settings.authBadgeKey")),
+                _ => None,
+            };
+            let mut name_row = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(crate::panel::provider_icon(provider))
+                .child(div().text_base().child(provider.display_name().to_string()));
+            if let Some(chip) = &account_chip {
+                name_row = name_row.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(chip.clone()),
+                );
+            }
+            if let Some(badge) = &account_badge {
+                name_row = name_row.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(badge.clone()),
+                );
+            }
+            let is_editing = self.editing_account == Some((provider, account_id.clone()));
+            let is_confirming = self.confirming_remove == Some((provider, account_id.clone()));
+            let existing_ids: Vec<String> = {
+                let mut ids: Vec<String> = configured
+                    .iter()
+                    .filter(|x| x.provider == provider)
+                    .map(|x| x.account_id.clone())
+                    .collect();
+                for a in &current_settings(&self.state).provider_accounts {
+                    if a.provider == provider.vault_id() && !ids.contains(&a.id) {
+                        ids.push(a.id.clone());
+                    }
+                }
+                ids
+            };
             // Per-provider alert mode: Global / Custom % / Off (ROADMAP §1).
             let current = current_settings(&self.state);
             let setting = current
@@ -140,6 +203,8 @@ impl SettingsView {
                     );
                 }
             }
+            let account_id_r = account_id.clone();
+            let account_id_c = account_id.clone();
             pane = pane.child(
                 div()
                     .flex()
@@ -154,38 +219,167 @@ impl SettingsView {
                         div()
                             .flex()
                             .flex_col()
-                            .child(
+                            .child(name_row)
+                            .child(if is_editing {
+                                let provider_c = provider;
+                                let account_c = account_id.clone();
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(crate::panel::provider_icon(provider))
+                                    .child(Input::new(&self.rename_input).flex_1())
                                     .child(
-                                        div()
-                                            .text_base()
-                                            .child(provider.display_name().to_string()),
-                                    ),
-                            )
-                            .child(
+                                        Button::new(SharedString::from(format!(
+                                            "rename-save-{}-{account_id}",
+                                            provider.vault_id()
+                                        )))
+                                        .label(self.t("settings.save"))
+                                        .small()
+                                        .compact()
+                                        .primary()
+                                        .on_click(
+                                            cx.listener(move |this, _event, _window, cx| {
+                                                let raw = this
+                                                    .rename_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .trim()
+                                                    .to_string();
+                                                let label =
+                                                    if raw.is_empty() { None } else { Some(raw) };
+                                                this.register_account(
+                                                    provider_c, &account_c, label, cx,
+                                                );
+                                                this.editing_account = None;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "rename-cancel-{}-{account_id}",
+                                            provider.vault_id()
+                                        )))
+                                        .label(self.t("auth.cancel"))
+                                        .small()
+                                        .compact()
+                                        .secondary()
+                                        .on_click(
+                                            cx.listener(move |this, _event, _window, cx| {
+                                                this.editing_account = None;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                            } else {
                                 div()
                                     .text_sm()
                                     .text_color(rgb(t.text_dim))
-                                    .child(self.detail_text(snap)),
-                            )
+                                    .child(self.detail_text(snap))
+                            })
                             .child(mode_row),
                     )
                     .child(
-                        Button::new(SharedString::from(format!(
-                            "remove-{}",
-                            provider.vault_id()
-                        )))
-                        .label(self.t("settings.remove"))
-                        .small()
-                        .compact()
-                        .secondary()
-                        .on_click(cx.listener(
-                            move |this, _event, _window, cx| this.remove_provider(provider, cx),
-                        )),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "rename-{}-{account_id}",
+                                    provider.vault_id()
+                                )))
+                                .label(self.t("settings.rename"))
+                                .small()
+                                .compact()
+                                .secondary()
+                                .on_click(cx.listener(
+                                    move |this, _event, window, cx| {
+                                        this.editing_account =
+                                            Some((provider, account_id_r.clone()));
+                                        let seed = account_chip_text.clone();
+                                        this.rename_input.update(cx, |field, cx| {
+                                            field.set_value(&seed, window, cx);
+                                        });
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(if account_count < 10 {
+                                let ids_c = existing_ids.clone();
+                                div().child(
+                                    Button::new(SharedString::from(format!(
+                                        "add-account-{}-{account_id}",
+                                        provider.vault_id()
+                                    )))
+                                    .label(self.t("settings.addAccount"))
+                                    .small()
+                                    .compact()
+                                    .secondary()
+                                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                                        this.selected = Some(provider);
+                                        this.adding = true;
+                                        this.login_account =
+                                            Some(super::generate_account_id(&ids_c));
+                                        cx.notify();
+                                    })),
+                                )
+                            } else {
+                                div()
+                            })
+                            .child(if is_confirming {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "confirm-remove-{}-{account_id}",
+                                            provider.vault_id()
+                                        )))
+                                        .label(self.t("settings.confirmRemove"))
+                                        .small()
+                                        .compact()
+                                        .primary()
+                                        .on_click(
+                                            cx.listener(move |this, _event, _window, cx| {
+                                                this.remove_provider(provider, &account_id_c, cx)
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "cancel-remove-{}-{account_id}",
+                                            provider.vault_id()
+                                        )))
+                                        .label(self.t("auth.cancel"))
+                                        .small()
+                                        .compact()
+                                        .secondary()
+                                        .on_click(
+                                            cx.listener(move |this, _event, _window, cx| {
+                                                this.confirming_remove = None;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                            } else {
+                                div().child(
+                                    Button::new(SharedString::from(format!(
+                                        "remove-{}-{account_id}",
+                                        provider.vault_id()
+                                    )))
+                                    .label(self.t("settings.remove"))
+                                    .small()
+                                    .compact()
+                                    .secondary()
+                                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                                        this.confirming_remove =
+                                            Some((provider, account_id.clone()));
+                                        cx.notify();
+                                    })),
+                                )
+                            }),
                     ),
             );
         }
@@ -225,9 +419,28 @@ impl SettingsView {
                 } else {
                     pick_btn.secondary()
                 };
+                let already = configured.iter().any(|x| x.provider == provider);
+                let ids_for_gen: Vec<String> = {
+                    let mut ids: Vec<String> = configured
+                        .iter()
+                        .filter(|x| x.provider == provider)
+                        .map(|x| x.account_id.clone())
+                        .collect();
+                    for a in &current_settings(&self.state).provider_accounts {
+                        if a.provider == provider.vault_id() && !ids.contains(&a.id) {
+                            ids.push(a.id.clone());
+                        }
+                    }
+                    ids
+                };
                 row = row.child(pick_btn.on_click(cx.listener(
                     move |this, _event, _window, cx| {
                         this.selected = Some(provider);
+                        this.login_account = if already {
+                            Some(super::generate_account_id(&ids_for_gen))
+                        } else {
+                            None
+                        };
                         cx.notify();
                     },
                 )));
@@ -288,6 +501,16 @@ impl SettingsView {
                             })),
                     ),
                 );
+            if self.login_account.is_some() {
+                form = form.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_sm().child(self.t("settings.accountLabel")))
+                        .child(Input::new(&self.account_label_input).flex_1()),
+                );
+            }
             if provider == ProviderId::Claude {
                 form = form
                     .child(div().text_sm().child(self.t("auth.pasteCode")))
@@ -360,10 +583,11 @@ impl SettingsView {
                                     .compact()
                                     .secondary()
                                     .on_click(cx.listener(move |this, _event, _window, cx| {
+                                        let acc = this.form_account();
                                         let _ = cancel_login(
                                             &this.state,
                                             provider.vault_id().to_string(),
-                                            "default".to_string(),
+                                            acc,
                                         );
                                         this.login_status = None;
                                         cx.notify();

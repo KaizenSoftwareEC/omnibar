@@ -25,8 +25,8 @@ use gpui_component::Sizable;
 use service::{
     auth_login_status, cancel_login, complete_claude_login, compute_snapshots, current_settings,
     import_settings, list_fonts, settings_update, start_antigravity_login, start_claude_login,
-    start_codex_login, start_kimi_login, AppSettings, AppState, ProviderAlertSetting,
-    SettingsPatch,
+    start_codex_login, start_kimi_login, store_tokens_for, AccountMeta, AppSettings, AppState,
+    ProviderAlertSetting, SettingsPatch,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -135,6 +135,14 @@ pub struct SettingsView {
     autostart_on: bool,
     focus_handle: gpui::FocusHandle,
     capturing_hotkey: Option<HotkeySlot>,
+    /// Target account for the open add/login form (None = legacy "default").
+    login_account: Option<String>,
+    /// Account awaiting remove confirmation.
+    confirming_remove: Option<(ProviderId, String)>,
+    /// Account currently being renamed inline.
+    editing_account: Option<(ProviderId, String)>,
+    rename_input: Entity<InputState>,
+    account_label_input: Entity<InputState>,
 }
 pub mod appearance;
 pub mod general;
@@ -165,6 +173,10 @@ impl SettingsView {
             state
         });
         let claude_code = cx.new(|cx| InputState::new(window, cx));
+        let rename_input = cx.new(|cx| InputState::new(window, cx));
+        let account_label_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(locales.t(&lang, "settings.accountLabel"))
+        });
         let threshold = cx.new(|cx| {
             InputState::new(window, cx).default_value(settings.alert_threshold_percent.to_string())
         });
@@ -338,7 +350,65 @@ impl SettingsView {
             autostart_on: crate::autostart::is_enabled(),
             focus_handle: cx.focus_handle(),
             capturing_hotkey: None,
+            login_account: None,
+            confirming_remove: None,
+            editing_account: None,
+            rename_input,
+            account_label_input,
         }
+    }
+
+    /// Account id the open form should write to ("default" normally).
+    fn form_account(&self) -> String {
+        self.login_account
+            .clone()
+            .unwrap_or_else(|| "default".to_string())
+    }
+
+    /// Label typed in the add-account form, if any.
+    fn form_label(&self, cx: &mut Context<Self>) -> Option<String> {
+        let v = self.account_label_input.read(cx).value().trim().to_string();
+        if v.is_empty() {
+            None
+        } else {
+            Some(v)
+        }
+    }
+
+    /// Persist registry metadata for an account after a successful
+    /// login/save. Legacy "default" is only registered when labeled.
+    fn register_account(
+        &mut self,
+        provider: ProviderId,
+        account_id: &str,
+        label: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut accounts = current_settings(&self.state).provider_accounts;
+        let vault = provider.vault_id().to_string();
+        if let Some(meta) = accounts
+            .iter_mut()
+            .find(|a| a.provider == vault && a.id == account_id)
+        {
+            if label.is_some() {
+                meta.label = label;
+            }
+        } else if account_id != "default" || label.is_some() {
+            accounts.push(AccountMeta {
+                provider: vault,
+                id: account_id.to_string(),
+                label,
+            });
+        } else {
+            return;
+        }
+        self.apply(
+            SettingsPatch {
+                provider_accounts: Some(accounts),
+                ..Default::default()
+            },
+            cx,
+        );
     }
 
     fn t(&self, key: &str) -> String {
@@ -410,23 +480,23 @@ impl SettingsView {
 
     fn start_login(&mut self, provider: ProviderId, cx: &mut Context<Self>) {
         let state = self.state.clone();
+        let account = self.form_account();
         cx.spawn(async move |this, cx| {
             let st = state.clone();
+            let acc = account.clone();
             let started = crate::tokio_runtime()
                 .spawn(async move {
                     match provider {
-                        ProviderId::Claude => {
-                            start_claude_login(&st, "default").map(|_| String::new())
+                        ProviderId::Claude => start_claude_login(&st, &acc).map(|_| String::new()),
+                        ProviderId::Codex => {
+                            start_codex_login(&st, &acc).await.map(|_| String::new())
                         }
-                        ProviderId::Codex => start_codex_login(&st, "default")
+                        ProviderId::Antigravity => start_antigravity_login(&st, &acc)
                             .await
                             .map(|_| String::new()),
-                        ProviderId::Antigravity => start_antigravity_login(&st, "default")
-                            .await
-                            .map(|_| String::new()),
-                        ProviderId::Kimi => start_kimi_login(&st, "default")
-                            .await
-                            .map(|info| info.user_code),
+                        ProviderId::Kimi => {
+                            start_kimi_login(&st, &acc).await.map(|info| info.user_code)
+                        }
                     }
                 })
                 .await;
@@ -444,12 +514,9 @@ impl SettingsView {
             }
             // Poll the shared pending-auth state until the flow settles.
             loop {
-                let status = auth_login_status(
-                    &state,
-                    provider.vault_id().to_string(),
-                    "default".to_string(),
-                )
-                .unwrap_or_else(|_| "none".to_string());
+                let status =
+                    auth_login_status(&state, provider.vault_id().to_string(), account.clone())
+                        .unwrap_or_else(|_| "none".to_string());
                 let settled =
                     status == "complete" || status.starts_with("failed") || status == "none";
                 let _ = this.update(cx, |view, cx| {
@@ -458,6 +525,9 @@ impl SettingsView {
                         view.kimi_code = kimi_code.clone();
                     }
                     if status == "complete" {
+                        let label = view.form_label(cx);
+                        view.register_account(provider, &account, label, cx);
+                        view.login_account = None;
                         view.message = Some(view.locales.t_repl(
                             &view.lang,
                             "settings.saved",
@@ -484,13 +554,18 @@ impl SettingsView {
             return;
         }
         let state = self.state.clone();
+        let account = self.form_account();
         cx.spawn(async move |this, cx| {
+            let account_inner = account.clone();
             let result = crate::tokio_runtime()
-                .spawn(async move { complete_claude_login(&state, "default", code).await })
+                .spawn(async move { complete_claude_login(&state, &account_inner, code).await })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 match result {
                     Ok(Ok(())) => {
+                        let label = view.form_label(cx);
+                        view.register_account(ProviderId::Claude, &account, label, cx);
+                        view.login_account = None;
                         view.message = Some(view.locales.t_repl(
                             &view.lang,
                             "settings.saved",
@@ -513,8 +588,28 @@ impl SettingsView {
             cx.notify();
             return;
         }
-        match self.state.store.set(provider, "default", &secret) {
+        let account = self.form_account();
+        let label = self.form_label(cx);
+        // Pasted TokenSet JSON goes through the shared (split-aware) token
+        // storage; anything else is a raw key stored as-is for this account.
+        let stored: Result<(), String> = match serde_json::from_str::<core::auth::TokenSet>(&secret)
+        {
+            Ok(tokens) => store_tokens_for(&self.state, provider, &account, &tokens),
+            Err(_) => self
+                .state
+                .store
+                .set(provider, &account, &secret)
+                .map_err(|e| e.to_string())
+                .inspect(|()| {
+                    let _ = self
+                        .state
+                        .store
+                        .delete(provider, &format!("{account}:refresh"));
+                }),
+        };
+        match stored {
             Ok(()) => {
+                self.register_account(provider, &account, label, cx);
                 self.message = Some(self.locales.t_repl(
                     &self.lang,
                     "settings.saved",
@@ -523,8 +618,12 @@ impl SettingsView {
                 self.secret.update(cx, |field, cx| {
                     field.set_value("", window, cx);
                 });
+                self.account_label_input.update(cx, |field, cx| {
+                    field.set_value("", window, cx);
+                });
                 self.adding = false;
                 self.selected = None;
+                self.login_account = None;
                 self.refresh(cx);
             }
             Err(_) => self.message = Some(self.t("settings.saveFailed")),
@@ -532,9 +631,23 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn remove_provider(&mut self, provider: ProviderId, cx: &mut Context<Self>) {
-        let _ = self.state.store.delete(provider, "default");
-        let _ = self.state.store.delete(provider, "default:refresh");
+    fn remove_provider(&mut self, provider: ProviderId, account_id: &str, cx: &mut Context<Self>) {
+        let _ = self.state.store.delete(provider, account_id);
+        let _ = self
+            .state
+            .store
+            .delete(provider, &format!("{account_id}:refresh"));
+        self.confirming_remove = None;
+        self.editing_account = None;
+        let mut accounts = current_settings(&self.state).provider_accounts;
+        accounts.retain(|a| !(a.provider == provider.vault_id() && a.id == account_id));
+        self.apply(
+            SettingsPatch {
+                provider_accounts: Some(accounts),
+                ..Default::default()
+            },
+            cx,
+        );
         self.message = Some(self.locales.t_repl(
             &self.lang,
             "settings.removed",
@@ -543,7 +656,6 @@ impl SettingsView {
         self.refresh(cx);
         cx.notify();
     }
-
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
         let theme_info = crate::themes::theme(&current_settings(&self.state).theme);
         let t = theme_info.tokens;
@@ -837,6 +949,22 @@ impl Render for SettingsView {
                     }
                 }),
             )
+    }
+}
+
+/// Generate a fresh vault account id (never "default"), collision-checked
+/// against the ids already in use for the provider.
+pub(crate) fn generate_account_id(existing: &[String]) -> String {
+    let mut n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    loop {
+        let id = format!("acc-{n:x}");
+        if !existing.iter().any(|e| e == &id) {
+            return id;
+        }
+        n = n.wrapping_add(1);
     }
 }
 
