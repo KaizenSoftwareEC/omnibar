@@ -37,6 +37,7 @@ pub(crate) struct Shell {
     /// recreate the widget when the exact-fit size changes (GPUI's
     /// live resize does not resize the painted surface on Windows).
     widget_size: Mutex<Option<(f32, f32)>>,
+    widget_on_top: Mutex<Option<bool>>,
     panel_opening: Mutex<bool>,
     widget_opening: Mutex<bool>,
     settings_opening: Mutex<bool>,
@@ -55,6 +56,7 @@ impl Shell {
             widget: Mutex::new(None),
             settings: Mutex::new(None),
             widget_size: Mutex::new(None),
+            widget_on_top: Mutex::new(None),
             panel_opening: Mutex::new(false),
             widget_opening: Mutex::new(false),
             settings_opening: Mutex::new(false),
@@ -585,6 +587,9 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
     if let Ok(mut slot) = shell.widget_size.lock() {
         *slot = Some((width, height));
     }
+    if let Ok(mut slot) = shell.widget_on_top.lock() {
+        *slot = Some(current_settings(&shell.service).widget_always_on_top);
+    }
     let bounds = match current_settings(&shell.service).widget_position {
         Some((x, y)) => WindowBounds::Windowed(Bounds {
             origin: point(px(x as f32), px(y as f32)),
@@ -607,6 +612,11 @@ pub(crate) fn open_widget(cx: &mut App, shell: &Arc<Shell>) {
                     window_bounds: Some(bounds),
                     titlebar: Some(frameless("OmniBar")),
                     window_background: WindowBackgroundAppearance::Transparent,
+                    kind: if current_settings(&builder_shell.service).widget_always_on_top {
+                        gpui::WindowKind::PopUp
+                    } else {
+                        gpui::WindowKind::Normal
+                    },
                     is_resizable: false,
                     is_movable: true,
                     ..Default::default()
@@ -839,7 +849,14 @@ pub(crate) async fn fetch_and_publish(cx: &mut AsyncApp, shell: &Arc<Shell>) {
                 })
             })
             .unwrap_or(false);
-        if widget_open && size_changed {
+        // Window kind (always-on-top) is also creation-time only.
+        let on_top_desired = current_settings(&shell.service).widget_always_on_top;
+        let on_top_changed = shell
+            .widget_on_top
+            .lock()
+            .map(|g| g.map_or(false, |v| v != on_top_desired))
+            .unwrap_or(false);
+        if widget_open && (size_changed || on_top_changed) {
             let shell_c = shell.clone();
             cx.update(|cx| {
                 if let Some(any) = shell_c.widget.lock().ok().and_then(|g| *g) {

@@ -134,7 +134,8 @@ impl Render for WidgetView {
             // Antigravity) instead of only the tightest window.
             let mut bars = div().flex().flex_col().gap_1();
             for (bar_remaining, below) in window_bars(snap, &alert_cfg, &s) {
-                let fill = if below { t.critical } else { t.accent };
+                let mut fill = rgb(if below { t.critical } else { t.accent });
+                fill.a = s.widget_bars_opacity as f32 / 100.0;
                 bars = bars.child(
                     div()
                         .w(px(44.0))
@@ -146,7 +147,7 @@ impl Render for WidgetView {
                                 .h_full()
                                 .w(px(44.0 * (bar_remaining / 100.0) as f32))
                                 .rounded_full()
-                                .bg(rgb(fill)),
+                                .bg(fill),
                         ),
                 );
             }
@@ -157,7 +158,11 @@ impl Render for WidgetView {
                     .flex_col()
                     .items_center()
                     .gap_1()
-                    .child(crate::panel::provider_icon(snap.provider))
+                    .child(
+                        div()
+                            .opacity(s.widget_icons_opacity as f32 / 100.0)
+                            .child(crate::panel::provider_icon(snap.provider)),
+                    )
                     .child(bars),
             );
         }

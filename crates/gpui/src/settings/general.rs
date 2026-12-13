@@ -56,27 +56,6 @@ impl SettingsView {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(div().text_sm().child(self.t("settings.widgetOnStartup")))
-                    .child(
-                        gpui_component::switch::Switch::new("toggle-widget-startup")
-                            .checked(settings.widget_on_startup)
-                            .on_click(cx.listener(move |this, checked, _w, cx| {
-                                this.apply(
-                                    SettingsPatch {
-                                        widget_on_startup: Some(*checked),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                )
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
                     .child(div().text_sm().child(self.t("settings.panelOnStartup")))
                     .child(
                         gpui_component::switch::Switch::new("toggle-panel-startup")
@@ -726,11 +705,83 @@ impl SettingsView {
             );
         pane
     }
-    pub(super) fn general_widget_pane(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn general_widget_style_pane(&self, cx: &mut Context<Self>) -> Div {
         let settings = current_settings(&self.state);
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(div().text_base().child(self.t("settings.navWidget")))
+            .child(div().text_base().child(self.t("settings.navWidgetStyle")))
+            .child(self.size_stepper(
+                cx,
+                self.t("settings.widgetBgOpacity"),
+                format!("{}%", settings.widget_bg_opacity),
+                "widget-bg-minus",
+                "widget-bg-plus",
+                SettingsPatch {
+                    widget_bg_opacity: Some(settings.widget_bg_opacity.saturating_sub(10)),
+                    ..Default::default()
+                },
+                SettingsPatch {
+                    widget_bg_opacity: Some((settings.widget_bg_opacity + 10).min(100)),
+                    ..Default::default()
+                },
+            ))
+            .child(self.size_stepper(
+                cx,
+                self.t("settings.widgetBorderOpacity"),
+                format!("{}%", settings.widget_border_opacity),
+                "widget-border-minus",
+                "widget-border-plus",
+                SettingsPatch {
+                    widget_border_opacity: Some(settings.widget_border_opacity.saturating_sub(10)),
+                    ..Default::default()
+                },
+                SettingsPatch {
+                    widget_border_opacity: Some((settings.widget_border_opacity + 10).min(100)),
+                    ..Default::default()
+                },
+            ))
+            .child(self.size_stepper(
+                cx,
+                self.t("settings.widgetIconsOpacity"),
+                format!("{}%", settings.widget_icons_opacity),
+                "widget-icons-minus",
+                "widget-icons-plus",
+                SettingsPatch {
+                    widget_icons_opacity: Some(settings.widget_icons_opacity.saturating_sub(10)),
+                    ..Default::default()
+                },
+                SettingsPatch {
+                    widget_icons_opacity: Some((settings.widget_icons_opacity + 10).min(100)),
+                    ..Default::default()
+                },
+            ))
+            .child(self.size_stepper(
+                cx,
+                self.t("settings.widgetBarsOpacity"),
+                format!("{}%", settings.widget_bars_opacity),
+                "widget-bars-minus",
+                "widget-bars-plus",
+                SettingsPatch {
+                    widget_bars_opacity: Some(settings.widget_bars_opacity.saturating_sub(10)),
+                    ..Default::default()
+                },
+                SettingsPatch {
+                    widget_bars_opacity: Some((settings.widget_bars_opacity + 10).min(100)),
+                    ..Default::default()
+                },
+            ));
+        pane
+    }
+
+    pub(super) fn general_widget_function_pane(&self, cx: &mut Context<Self>) -> Div {
+        let settings = current_settings(&self.state);
+        let mut pane = div().flex().flex_col().gap_3();
+        pane = pane
+            .child(
+                div()
+                    .text_base()
+                    .child(self.t("settings.navWidgetFunction")),
+            )
             .child(
                 div()
                     .flex()
@@ -794,36 +845,48 @@ impl SettingsView {
                             })),
                     ),
             )
-            .child(self.size_stepper(
-                cx,
-                self.t("settings.widgetBgOpacity"),
-                format!("{}%", settings.widget_bg_opacity),
-                "widget-bg-minus",
-                "widget-bg-plus",
-                SettingsPatch {
-                    widget_bg_opacity: Some(settings.widget_bg_opacity.saturating_sub(10)),
-                    ..Default::default()
-                },
-                SettingsPatch {
-                    widget_bg_opacity: Some((settings.widget_bg_opacity + 10).min(100)),
-                    ..Default::default()
-                },
-            ))
-            .child(self.size_stepper(
-                cx,
-                self.t("settings.widgetBorderOpacity"),
-                format!("{}%", settings.widget_border_opacity),
-                "widget-border-minus",
-                "widget-border-plus",
-                SettingsPatch {
-                    widget_border_opacity: Some(settings.widget_border_opacity.saturating_sub(10)),
-                    ..Default::default()
-                },
-                SettingsPatch {
-                    widget_border_opacity: Some((settings.widget_border_opacity + 10).min(100)),
-                    ..Default::default()
-                },
-            ));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.widgetAlwaysOnTop")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-widget-always-on-top")
+                            .checked(settings.widget_always_on_top)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        widget_always_on_top: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.widgetOnStartup")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-widget-startup")
+                            .checked(settings.widget_on_startup)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        widget_on_startup: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            );
         pane
     }
 
@@ -1066,6 +1129,9 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         widget_show_other: Some(s.widget_show_other),
         widget_bg_opacity: Some(s.widget_bg_opacity),
         widget_border_opacity: Some(s.widget_border_opacity),
+        widget_icons_opacity: Some(s.widget_icons_opacity),
+        widget_bars_opacity: Some(s.widget_bars_opacity),
+        widget_always_on_top: Some(s.widget_always_on_top),
     }
 }
 

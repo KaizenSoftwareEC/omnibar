@@ -313,6 +313,16 @@ pub struct AppSettings {
     /// Widget border translucency (percent 0..=100; 100 = opaque).
     #[serde(default = "default_widget_opacity")]
     pub widget_border_opacity: u64,
+    /// Widget provider-icon translucency (percent 0..=100).
+    #[serde(default = "default_widget_opacity")]
+    pub widget_icons_opacity: u64,
+    /// Widget bar-fill translucency (percent 0..=100).
+    #[serde(default = "default_widget_opacity")]
+    pub widget_bars_opacity: u64,
+    /// Widget window stays above all other windows (PopUp kind);
+    /// off = normal window the desktop can cover.
+    #[serde(default)]
+    pub widget_always_on_top: bool,
 }
 
 impl Default for AppSettings {
@@ -361,6 +371,9 @@ impl Default for AppSettings {
             widget_show_other: true,
             widget_bg_opacity: 100,
             widget_border_opacity: 100,
+            widget_icons_opacity: 100,
+            widget_bars_opacity: 100,
+            widget_always_on_top: false,
         }
     }
 }
@@ -464,6 +477,8 @@ impl AppSettings {
         self.overview_max_providers = self.overview_max_providers.clamp(1, 6);
         self.widget_bg_opacity = self.widget_bg_opacity.min(100);
         self.widget_border_opacity = self.widget_border_opacity.min(100);
+        self.widget_icons_opacity = self.widget_icons_opacity.min(100);
+        self.widget_bars_opacity = self.widget_bars_opacity.min(100);
         self.hotkey_panel_combo = canonical_hotkey_combo(&self.hotkey_panel_combo)
             .unwrap_or_else(|| DEFAULT_PANEL_HOTKEY.to_string());
         self.hotkey_cycle_combo = canonical_hotkey_combo(&self.hotkey_cycle_combo)
@@ -667,6 +682,9 @@ pub struct SettingsPatch {
     pub widget_show_other: Option<bool>,
     pub widget_bg_opacity: Option<u64>,
     pub widget_border_opacity: Option<u64>,
+    pub widget_icons_opacity: Option<u64>,
+    pub widget_bars_opacity: Option<u64>,
+    pub widget_always_on_top: Option<bool>,
 }
 
 /// Replace all settings wholesale with imported ones (portable preferences,
@@ -815,6 +833,15 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.widget_border_opacity {
         updated.widget_border_opacity = v;
+    }
+    if let Some(v) = patch.widget_icons_opacity {
+        updated.widget_icons_opacity = v;
+    }
+    if let Some(v) = patch.widget_bars_opacity {
+        updated.widget_bars_opacity = v;
+    }
+    if let Some(v) = patch.widget_always_on_top {
+        updated.widget_always_on_top = v;
     }
     let updated = updated.normalized();
     if let Ok(mut guard) = state.settings.lock() {
@@ -1032,6 +1059,37 @@ mod tests {
         assert!(legacy.show_threshold_markers && legacy.show_balances && legacy.show_spend);
         assert_eq!(legacy.overview_layout, "detailed");
         assert_eq!(legacy.overview_max_providers, 6);
+    }
+
+    #[test]
+    fn widget_style_fields_defaults_and_clamps() {
+        let s = AppSettings::default();
+        assert_eq!(s.widget_icons_opacity, 100);
+        assert_eq!(s.widget_bars_opacity, 100);
+        assert!(!s.widget_always_on_top);
+        let mut s = AppSettings::default();
+        s.widget_icons_opacity = 250;
+        s.widget_bars_opacity = 0;
+        s.widget_always_on_top = true;
+        let s = s.normalized();
+        assert_eq!(s.widget_icons_opacity, 100);
+        assert_eq!(s.widget_bars_opacity, 0);
+        assert!(s.widget_always_on_top);
+        let st = crate::state::AppState::new();
+        settings_update(
+            &st,
+            SettingsPatch {
+                widget_icons_opacity: Some(55),
+                widget_bars_opacity: Some(70),
+                widget_always_on_top: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let cur = current_settings(&st);
+        assert_eq!(cur.widget_icons_opacity, 55);
+        assert_eq!(cur.widget_bars_opacity, 70);
+        assert!(cur.widget_always_on_top);
     }
 
     #[test]

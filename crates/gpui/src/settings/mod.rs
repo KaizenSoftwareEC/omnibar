@@ -95,6 +95,7 @@ const POPULAR_THEMES: &[&str] = &[
 enum Category {
     Providers,
     Appearance,
+    Widget,
     General,
 }
 
@@ -103,6 +104,7 @@ impl Category {
         match self {
             Category::Providers => "settings.tabAccounts",
             Category::Appearance => "settings.tabAppearance",
+            Category::Widget => "settings.tabWidget",
             Category::General => "settings.tabGeneral",
         }
     }
@@ -110,6 +112,7 @@ impl Category {
         match self {
             Category::Providers => crate::panel::MaterialIcon::Accounts,
             Category::Appearance => crate::panel::MaterialIcon::Palette,
+            Category::Widget => crate::panel::MaterialIcon::Maximize,
             Category::General => crate::panel::MaterialIcon::Settings,
         }
     }
@@ -121,13 +124,13 @@ impl Category {
                 Page::AppearanceFonts,
                 Page::AppearancePanel,
             ],
+            Category::Widget => &[Page::WidgetStyle, Page::WidgetFunction],
             Category::General => &[
                 Page::GeneralStartup,
                 Page::GeneralRefresh,
                 Page::GeneralAlerts,
                 Page::GeneralKeys,
                 Page::GeneralData,
-                Page::GeneralWidget,
             ],
         }
     }
@@ -145,7 +148,8 @@ enum Page {
     GeneralAlerts,
     GeneralKeys,
     GeneralData,
-    GeneralWidget,
+    WidgetStyle,
+    WidgetFunction,
 }
 
 impl Page {
@@ -155,12 +159,12 @@ impl Page {
             Page::AppearanceThemes | Page::AppearanceFonts | Page::AppearancePanel => {
                 Category::Appearance
             }
+            Page::WidgetStyle | Page::WidgetFunction => Category::Widget,
             Page::GeneralStartup
             | Page::GeneralRefresh
             | Page::GeneralAlerts
             | Page::GeneralKeys
-            | Page::GeneralData
-            | Page::GeneralWidget => Category::General,
+            | Page::GeneralData => Category::General,
         }
     }
     fn label_key(self) -> &'static str {
@@ -174,7 +178,8 @@ impl Page {
             Page::GeneralAlerts => "settings.navAlerts",
             Page::GeneralKeys => "settings.shortcuts",
             Page::GeneralData => "settings.navData",
-            Page::GeneralWidget => "settings.navWidget",
+            Page::WidgetStyle => "settings.navWidgetStyle",
+            Page::WidgetFunction => "settings.navWidgetFunction",
         }
     }
 }
@@ -556,6 +561,7 @@ impl SettingsView {
             "settings apply"
         );
         let old_lang = self.lang.clone();
+        let on_top_patch = patch.widget_always_on_top.is_some();
         match settings_update(&self.state, patch) {
             Ok(updated) => {
                 let lang_changed = updated.language != old_lang;
@@ -572,6 +578,11 @@ impl SettingsView {
                 // (no tick, no canvas) stays stale until hover/refresh,
                 // and rapid theme switches leave surfaces desynced.
                 crate::shell::repaint_surfaces(cx, &self.shell);
+                if on_top_patch {
+                    // Window kind is creation-time: fetch_and_publish
+                    // recreates the widget at the new always-on-top value.
+                    Self::spawn_refresh(self.state.clone(), cx);
+                }
                 self.message = Some(self.t("settings.configSaved"));
             }
             Err(_) => self.message = Some(self.t("settings.configFailed")),
@@ -827,7 +838,12 @@ impl SettingsView {
                     .child(self.t("settings.categories")),
             );
         let searching = !needle.is_empty();
-        for category in [Category::Providers, Category::Appearance, Category::General] {
+        for category in [
+            Category::Providers,
+            Category::Appearance,
+            Category::Widget,
+            Category::General,
+        ] {
             let cat_label = self.t(category.label_key());
             let cat_matches = !searching || cat_label.to_lowercase().contains(&needle);
             let visible_pages: Vec<Page> = category
@@ -949,7 +965,8 @@ impl Render for SettingsView {
             Page::GeneralAlerts => self.general_alerts_pane(cx),
             Page::GeneralKeys => self.general_keys_pane(cx),
             Page::GeneralData => self.general_data_pane(cx),
-            Page::GeneralWidget => self.general_widget_pane(cx),
+            Page::WidgetStyle => self.general_widget_style_pane(cx),
+            Page::WidgetFunction => self.general_widget_function_pane(cx),
         });
         if let Some(message) = &self.message {
             content = content.child(
