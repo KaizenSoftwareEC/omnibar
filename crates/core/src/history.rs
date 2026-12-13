@@ -22,7 +22,10 @@ pub struct UsageSample {
 
 /// Insert or replace: samples for the same provider+window less than a
 /// minute apart collapse into one (manual refresh spam must not flood disk).
-pub fn upsert_sample(samples: &mut Vec<UsageSample>, sample: UsageSample) {
+/// Returns `true` when a new sample was inserted, `false` when it collapsed
+/// into the previous one — callers persisting to disk use this to skip
+/// appending a duplicate line for the collapsed case.
+pub fn upsert_sample(samples: &mut Vec<UsageSample>, sample: UsageSample) -> bool {
     if let Some(last) = samples.iter_mut().rev().find(|s| {
         s.provider == sample.provider
             && s.account_id == sample.account_id
@@ -32,9 +35,10 @@ pub fn upsert_sample(samples: &mut Vec<UsageSample>, sample: UsageSample) {
         last.used_percent = sample.used_percent;
         last.window_label = sample.window_label;
         last.sampled_at_unix = sample.sampled_at_unix;
-        return;
+        return false;
     }
     samples.push(sample);
+    true
 }
 
 pub fn prune_old(samples: &mut Vec<UsageSample>, now_unix: i64, retention_secs: i64) {
@@ -134,6 +138,46 @@ pub fn samples_to_csv(samples: &[UsageSample]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upsert_sample_reports_collapse_vs_insert() {
+        let mut samples = Vec::new();
+        let first = UsageSample {
+            provider: ProviderId::Kimi,
+            account_id: "default".to_string(),
+            window_id: "5h".into(),
+            window_label: "window.5h".into(),
+            used_percent: 10.0,
+            sampled_at_unix: 1000,
+        };
+        assert!(upsert_sample(&mut samples, first));
+        // Same provider+account+window <60s later collapses in place.
+        let dup = UsageSample {
+            provider: ProviderId::Kimi,
+            account_id: "default".to_string(),
+            window_id: "5h".into(),
+            window_label: "window.5h".into(),
+            used_percent: 10.0,
+            sampled_at_unix: 1030,
+        };
+        assert!(!upsert_sample(&mut samples, dup));
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0].sampled_at_unix, 1030);
+        // >=60s later is a new sample.
+        let later = UsageSample {
+            sampled_at_unix: 1100,
+            ..UsageSample {
+                provider: ProviderId::Kimi,
+                account_id: "default".to_string(),
+                window_id: "5h".into(),
+                window_label: "window.5h".into(),
+                used_percent: 12.0,
+                sampled_at_unix: 0,
+            }
+        };
+        assert!(upsert_sample(&mut samples, later));
+        assert_eq!(samples.len(), 2);
+    }
 
     #[test]
     fn parse_history_lines_skips_garbage() {

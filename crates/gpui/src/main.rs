@@ -250,10 +250,22 @@ Usage:
                     let settings = current_settings(&loop_shell.service);
                     let eff = settings
                         .effective_refresh_minutes(crate::shell::activity_recent(&loop_shell));
+                    // A manual/tray fetch also counts: the service stamps
+                    // every completed fetch, and the scheduler adopts the
+                    // newest stamp so it cannot fire a duplicate seconds
+                    // after a manual refresh.
+                    if let Some(stamped) = loop_shell.service.last_fetch_instant() {
+                        if last_fetch.is_none_or(|l| stamped > l) {
+                            last_fetch = Some(stamped);
+                        }
+                    }
                     let due = refresh_due(last_fetch, std::time::Instant::now(), eff);
                     if due {
                         fetch_and_publish(cx, &loop_shell).await;
-                        last_fetch = Some(std::time::Instant::now());
+                        last_fetch = loop_shell
+                            .service
+                            .last_fetch_instant()
+                            .or(Some(std::time::Instant::now()));
                     }
                 }
             })

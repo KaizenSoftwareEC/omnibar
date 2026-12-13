@@ -22,7 +22,7 @@ pub use login::{
     auth_login_status, cancel_login, complete_claude_login, start_antigravity_login,
     start_claude_login, start_codex_login, start_kimi_login, KimiStartInfo,
 };
-pub use pipeline::{compute_snapshots, now_unix};
+pub use pipeline::{compute_snapshots, compute_snapshots_fresh, now_unix};
 pub use settings::{
     canonical_hotkey_combo, current_settings, import_settings, settings_update, AccountMeta,
     AppSettings, ProviderAlertSetting, SettingsPatch, MAX_ACCOUNTS_PER_PROVIDER,

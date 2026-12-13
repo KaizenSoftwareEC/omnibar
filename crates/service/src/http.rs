@@ -66,12 +66,27 @@ pub(crate) fn form_pairs(v: &Value) -> Vec<(String, String)> {
     }
 }
 
+/// The one process-wide HTTP client. `reqwest::Client` clones share the
+/// connection pool internally, so handing out clones keeps DNS/TLS
+/// connections alive across refresh cycles instead of rebuilding the
+/// pool (and re-handshaking) on every fetch/login poll. Built lazily on
+/// first use, which is always inside the tokio runtime.
+pub(crate) fn shared_http_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .user_agent("OmniBar/0.1.0")
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
+}
+
+/// Back-compat alias: every caller now shares the process-wide client.
 pub(crate) fn auth_http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent("OmniBar/0.1.0")
-        .build()
-        .unwrap_or_default()
+    shared_http_client()
 }
 
 /// Percent-encode one form component (`application/x-www-form-urlencoded`).
@@ -222,6 +237,8 @@ pub fn store_tokens_for(
     // Register service-side so resolution can see this account even if
     // the Settings UI that started the login is already gone.
     register_stored_account(state, provider, account_id);
+    // The stored expiry just changed; cached alert-tick expiries are stale.
+    state.invalidate_expiry_cache();
     Ok(())
 }
 

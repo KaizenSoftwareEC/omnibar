@@ -984,16 +984,20 @@ pub(crate) fn evaluate_and_dispatch_alerts(
     let settings = current_settings(&shell.service);
     let now = service::now_unix();
     // Pace reports derive from the app's own sampled history (ROADMAP §7).
-    let samples = shell
-        .service
-        .history
-        .lock()
-        .map(|h| h.clone())
-        .unwrap_or_default();
-    let pace_reports: Vec<core::pace::PaceReport> = snaps
-        .iter()
-        .flat_map(|s| core::pace::compute_pace(s, &samples, now))
-        .collect();
+    // Borrow the history under its lock instead of cloning the whole
+    // 30-day vec every minute (and on every fetch publish).
+    let pace_reports: Vec<core::pace::PaceReport> = {
+        let empty: Vec<core::history::UsageSample> = Vec::new();
+        let guard = shell.service.history.lock();
+        let samples: &[core::history::UsageSample] = match &guard {
+            Ok(h) => h,
+            Err(_) => &empty,
+        };
+        snaps
+            .iter()
+            .flat_map(|s| core::pace::compute_pace(s, samples, now))
+            .collect()
+    };
     let mut events = Vec::new();
     if let Ok(mut state) = shell.alerts.lock() {
         events.extend(state.evaluate(snaps, &settings.alert_config(), now));

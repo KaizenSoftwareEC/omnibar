@@ -8,7 +8,7 @@ use core::providers::{
 };
 use core::{ProviderId, ProviderSnapshot, SnapshotStatus};
 use serde_json::Value;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn now_unix() -> i64 {
     SystemTime::now()
@@ -332,12 +332,51 @@ pub(crate) async fn resolve_snapshot(
     }
 }
 
+/// How long a just-completed fetch is reused for coalescing duplicate
+/// callers (panel open + refresh-on-open + widget spawn commonly fire
+/// together). Longer than this, a call always fetches fresh.
+pub const FETCH_COALESCE_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Fetch snapshots single-flight: concurrent callers serialize on the
+/// state fetch lock, and a caller arriving within
+/// [`FETCH_COALESCE_WINDOW`] of the last completed fetch reuses its
+/// result instead of re-reading the vault and re-hitting every provider.
+/// Login completions use [`compute_snapshots_fresh`] to bypass the window.
 pub async fn compute_snapshots(state: &AppState) -> Vec<ProviderSnapshot> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent("OmniBar/0.1.0")
-        .build()
-        .unwrap_or_default();
+    compute_snapshots_coalesced(state, false).await
+}
+
+/// Like [`compute_snapshots`] but always runs a fresh network pass (used
+/// right after a login stores new credentials, where a coalesced result
+/// from before the login would be stale).
+pub async fn compute_snapshots_fresh(state: &AppState) -> Vec<ProviderSnapshot> {
+    compute_snapshots_coalesced(state, true).await
+}
+
+async fn compute_snapshots_coalesced(
+    state: &AppState,
+    force: bool,
+) -> Vec<ProviderSnapshot> {
+    let _guard = state.fetch_lock.lock().await;
+    if !force {
+        if let Ok(slot) = state.fetch_cache.lock() {
+            if let Some((at, snaps)) = slot.as_ref() {
+                if at.elapsed() < FETCH_COALESCE_WINDOW {
+                    return (**snaps).clone();
+                }
+            }
+        }
+    }
+    let snaps = compute_snapshots_inner(state).await;
+    let shared = std::sync::Arc::new(snaps);
+    if let Ok(mut slot) = state.fetch_cache.lock() {
+        *slot = Some((std::time::Instant::now(), shared.clone()));
+    }
+    (*shared).clone()
+}
+
+async fn compute_snapshots_inner(state: &AppState) -> Vec<ProviderSnapshot> {
+    let client = crate::http::shared_http_client();
     let settings = crate::settings::current_settings(state);
 
     // Collect every resolvable account first, then fetch them

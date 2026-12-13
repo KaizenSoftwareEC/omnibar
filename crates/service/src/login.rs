@@ -6,7 +6,7 @@ use crate::http::{
     antigravity_client_credentials, antigravity_code_payload_env, auth_http_client, form_pairs,
     kimi_auth_base, open_url, post_form, post_json, random_from, store_tokens_for,
 };
-use crate::pipeline::{compute_snapshots, parse_provider};
+use crate::pipeline::{compute_snapshots_fresh, parse_provider};
 use crate::settings::current_settings;
 use crate::state::{AppState, PendingAuth};
 use core::auth::{
@@ -112,7 +112,7 @@ pub async fn complete_claude_login(
     if let Ok(mut map) = state.pending_auth.lock() {
         map.remove(&(ProviderId::Claude, account_id.to_string()));
     }
-    let _ = compute_snapshots(state).await;
+    let _ = compute_snapshots_fresh(state).await;
     Ok(())
 }
 
@@ -201,7 +201,7 @@ pub(crate) async fn begin_loopback_login(
         match run.await {
             Ok(()) => {
                 set_pending_status(&st, provider, &account_id, "complete");
-                let _ = compute_snapshots(&st).await;
+                let _ = compute_snapshots_fresh(&st).await;
             }
             Err(reason) => set_pending_status(
                 &st,
@@ -462,7 +462,7 @@ pub async fn start_kimi_login(
                                         &account_id,
                                         "complete",
                                     );
-                                    let _ = compute_snapshots(&st).await;
+                                    let _ = compute_snapshots_fresh(&st).await;
                                 }
                                 Err(e) => {
                                     tracing::warn!(error = %e, "kimi token response parse failed");

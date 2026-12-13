@@ -6,7 +6,7 @@ use core::history::{parse_history_lines, prune_old, upsert_sample, UsageSample};
 use core::{ProviderId, ProviderSnapshot, SecretStore, VaultError};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 const VAULT_SERVICE: &str = "OmniBar";
 
@@ -55,6 +55,19 @@ pub struct AppState {
     pub history_path: Mutex<Option<PathBuf>>,
     /// In-flight browser login flows, keyed by provider.
     pub pending_auth: Mutex<HashMap<(ProviderId, String), PendingAuth>>,
+    /// Serializes snapshot fetches across every caller surface (panel,
+    /// widget, settings, scheduler, tray) so simultaneous refreshes run
+    /// one network pass instead of several (single-flight).
+    pub fetch_lock: tokio::sync::Mutex<()>,
+    /// Last completed fetch + its snapshots, for the short coalescing
+    /// window: a second caller right behind the first reuses this instead
+    /// of re-reading the vault and re-hitting every provider.
+    pub fetch_cache: Mutex<Option<(std::time::Instant, Arc<Vec<ProviderSnapshot>>)>>,
+    /// Cached credential expiries with the unix time they were computed at.
+    /// The 60 s alert tick would otherwise re-read the OS vault for every
+    /// account every minute; entries refresh on TTL expiry or when tokens
+    /// are stored.
+    pub expiry_cache: Mutex<Option<(i64, HashMap<(ProviderId, String), Option<i64>>)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -86,10 +99,27 @@ pub(crate) fn record_samples(state: &AppState, snap: &ProviderSnapshot) {
                 used_percent: w.used_percent,
                 sampled_at_unix: now,
             };
-            if let Ok(line) = serde_json::to_string(&sample) {
-                lines.push(line);
+            // Skip the disk append when the 1-minute dedupe collapses this
+            // into the previous sample with the same percentage: the file
+            // would only gain a line the startup parse collapses anyway.
+            // A changed percentage still appends so a restart keeps the
+            // newest value.
+            let collapsed_same = hist
+                .iter()
+                .rev()
+                .find(|s| {
+                    s.provider == sample.provider
+                        && s.account_id == sample.account_id
+                        && s.window_id == sample.window_id
+                        && sample.sampled_at_unix - s.sampled_at_unix < 60
+                })
+                .is_some_and(|s| s.used_percent == sample.used_percent);
+            let inserted = upsert_sample(&mut hist, sample.clone());
+            if inserted || !collapsed_same {
+                if let Ok(line) = serde_json::to_string(&sample) {
+                    lines.push(line);
+                }
             }
-            upsert_sample(&mut hist, sample);
         }
         prune_old(&mut hist, now, RETENTION_SECS);
     }
@@ -133,7 +163,29 @@ pub(crate) fn has_stored_credential(
 /// Absolute credential expiry per provider (metadata only — the secret
 /// itself never leaves the vault). Providers with pasted keys, no credential,
 /// or legacy vault entries without a stamped expiry report `None`.
+/// How long a cached credential-expiry map stays valid. The alert tick
+/// runs every minute; the vault reads behind this map are the expensive
+/// part, and the 7-day warning horizon makes a few minutes of staleness
+/// irrelevant. Storing new tokens invalidates the cache immediately.
+pub const EXPIRY_CACHE_TTL_SECS: i64 = 300;
+
 pub fn credential_expiries(state: &AppState) -> HashMap<(ProviderId, String), Option<i64>> {
+    let now = now_unix();
+    if let Ok(slot) = state.expiry_cache.lock() {
+        if let Some((computed_at, cached)) = slot.as_ref() {
+            if now - *computed_at < EXPIRY_CACHE_TTL_SECS {
+                return cached.clone();
+            }
+        }
+    }
+    let computed = credential_expiries_uncached(state);
+    if let Ok(mut slot) = state.expiry_cache.lock() {
+        *slot = Some((now, computed.clone()));
+    }
+    computed
+}
+
+fn credential_expiries_uncached(state: &AppState) -> HashMap<(ProviderId, String), Option<i64>> {
     let settings = crate::settings::current_settings(state);
     let mut out = HashMap::new();
     for p in ProviderId::all_ordered() {
@@ -190,6 +242,27 @@ impl AppState {
             history: Mutex::new(Vec::new()),
             history_path: Mutex::new(None),
             pending_auth: Mutex::new(HashMap::new()),
+            fetch_lock: tokio::sync::Mutex::new(()),
+            fetch_cache: Mutex::new(None),
+            expiry_cache: Mutex::new(None),
+        }
+    }
+
+    /// Instant the last snapshot fetch completed, if any. The periodic
+    /// scheduler consults this so a manual/tray refresh counts toward
+    /// due-ness and the next periodic fetch does not fire seconds later.
+    pub fn last_fetch_instant(&self) -> Option<std::time::Instant> {
+        self.fetch_cache
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|(at, _)| *at))
+    }
+
+    /// Drop the cached credential expiries (called whenever tokens are
+    /// stored, so a fresh login's expiry is picked up right away).
+    pub fn invalidate_expiry_cache(&self) {
+        if let Ok(mut slot) = self.expiry_cache.lock() {
+            *slot = None;
         }
     }
 
@@ -212,5 +285,71 @@ impl AppState {
             *slot = parse_history_lines(&content);
             prune_old(&mut slot, now_unix(), 30 * 86_400);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credential_expiries_serves_fresh_cache_without_vault_reads() {
+        let state = AppState::new();
+        let sentinel: HashMap<(ProviderId, String), Option<i64>> =
+            HashMap::from([((ProviderId::Kimi, "default".to_string()), Some(42))]);
+        // Fresh cache entry: served as-is (no recompute can produce 42).
+        *state.expiry_cache.lock().unwrap() = Some((now_unix() - 10, sentinel.clone()));
+        assert_eq!(credential_expiries(&state), sentinel);
+        // Stale entry: recomputed (the vault-less state reports no expiry).
+        *state.expiry_cache.lock().unwrap() =
+            Some((now_unix() - EXPIRY_CACHE_TTL_SECS - 1, sentinel.clone()));
+        let recomputed = credential_expiries(&state);
+        assert_ne!(recomputed, sentinel);
+        // Invalidation forces a recompute on the next read.
+        state.invalidate_expiry_cache();
+        assert!(state.expiry_cache.lock().unwrap().is_none());
+        let _ = credential_expiries(&state);
+        assert!(state.expiry_cache.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn record_samples_skips_append_for_collapsed_same_percent() {
+        let dir = std::env::temp_dir().join(format!(
+            "omnibar-perf-test-{}-{}",
+            std::process::id(),
+            now_unix()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = AppState::new();
+        let path = dir.join("history.jsonl");
+        *state.history_path.lock().unwrap() = Some(path.clone());
+        let snap = core::ProviderSnapshot {
+            provider: ProviderId::Kimi,
+            account_id: "default".to_string(),
+            account_label: None,
+            auth_method: None,
+            plan: None,
+            status: core::SnapshotStatus::Ok,
+            windows: vec![core::QuotaWindow {
+                id: "5h".to_string(),
+                label: "window.5h".to_string(),
+                used_percent: 25.0,
+                resets_at_unix: None,
+                window_seconds: None,
+            }],
+            balances: Vec::new(),
+            fetched_at_unix: now_unix(),
+            stale: false,
+            detail: None,
+            detail_value: None,
+        };
+        record_samples(&state, &snap);
+        // Second sample within the same minute with the same percent must
+        // not append another line.
+        record_samples(&state, &snap);
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(content.lines().count(), 1, "content: {content}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
