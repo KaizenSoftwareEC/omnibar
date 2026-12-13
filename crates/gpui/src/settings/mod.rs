@@ -90,11 +90,89 @@ const POPULAR_THEMES: &[&str] = &[
     "catppuccin-latte",
 ];
 
+/// Sidebar categories: each expands to its sub-pages (accordion).
 #[derive(Clone, Copy, PartialEq)]
-enum Section {
+enum Category {
     Providers,
     Appearance,
     General,
+}
+
+impl Category {
+    fn label_key(self) -> &'static str {
+        match self {
+            Category::Providers => "settings.tabAccounts",
+            Category::Appearance => "settings.tabAppearance",
+            Category::General => "settings.tabGeneral",
+        }
+    }
+    fn icon(self) -> crate::panel::MaterialIcon {
+        match self {
+            Category::Providers => crate::panel::MaterialIcon::Accounts,
+            Category::Appearance => crate::panel::MaterialIcon::Palette,
+            Category::General => crate::panel::MaterialIcon::Settings,
+        }
+    }
+    fn pages(self) -> &'static [Page] {
+        match self {
+            Category::Providers => &[Page::ProvidersAccounts],
+            Category::Appearance => &[
+                Page::AppearanceThemes,
+                Page::AppearanceFonts,
+                Page::AppearancePanel,
+            ],
+            Category::General => &[
+                Page::GeneralStartup,
+                Page::GeneralRefresh,
+                Page::GeneralAlerts,
+                Page::GeneralKeys,
+                Page::GeneralData,
+            ],
+        }
+    }
+}
+
+/// Settings sub-pages, grouped under `Category` in the sidebar tree.
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    ProvidersAccounts,
+    AppearanceThemes,
+    AppearanceFonts,
+    AppearancePanel,
+    GeneralStartup,
+    GeneralRefresh,
+    GeneralAlerts,
+    GeneralKeys,
+    GeneralData,
+}
+
+impl Page {
+    fn category(self) -> Category {
+        match self {
+            Page::ProvidersAccounts => Category::Providers,
+            Page::AppearanceThemes | Page::AppearanceFonts | Page::AppearancePanel => {
+                Category::Appearance
+            }
+            Page::GeneralStartup
+            | Page::GeneralRefresh
+            | Page::GeneralAlerts
+            | Page::GeneralKeys
+            | Page::GeneralData => Category::General,
+        }
+    }
+    fn label_key(self) -> &'static str {
+        match self {
+            Page::ProvidersAccounts => "settings.navAccounts",
+            Page::AppearanceThemes => "settings.appearanceThemes",
+            Page::AppearanceFonts => "settings.appearanceFonts",
+            Page::AppearancePanel => "settings.panelDisplay",
+            Page::GeneralStartup => "settings.navStartup",
+            Page::GeneralRefresh => "settings.navRefresh",
+            Page::GeneralAlerts => "settings.navAlerts",
+            Page::GeneralKeys => "settings.shortcuts",
+            Page::GeneralData => "settings.navData",
+        }
+    }
 }
 
 type FontSelectState = SelectState<SearchableVec<appearance::FontItem>>;
@@ -110,7 +188,8 @@ pub struct SettingsView {
     state: Arc<AppState>,
     locales: Locales,
     lang: String,
-    section: Section,
+    page: Page,
+    expanded: Option<Category>,
     search: Entity<InputState>,
     snapshots: Vec<ProviderSnapshot>,
     fonts: Vec<String>,
@@ -118,8 +197,6 @@ pub struct SettingsView {
     mono_font_select: Entity<FontSelectState>,
     weight_select: Entity<SelectState<SearchableVec<String>>>,
     style_select: Entity<SelectState<SearchableVec<String>>>,
-    /// Appearance pane sub-tab: false = Themes, true = Fonts.
-    appearance_fonts_tab: bool,
     content_scroll: gpui::ScrollHandle,
     adding: bool,
     selected: Option<ProviderId>,
@@ -345,7 +422,8 @@ impl SettingsView {
             state,
             locales,
             lang,
-            section: Section::Providers,
+            page: Page::ProvidersAccounts,
+            expanded: Some(Category::Providers),
             search,
             snapshots: Vec::new(),
             // Loaded in the background by settings_entity: spawning
@@ -355,7 +433,6 @@ impl SettingsView {
             mono_font_select,
             weight_select,
             style_select,
-            appearance_fonts_tab: false,
             content_scroll: gpui::ScrollHandle::new(),
             adding: false,
             selected: None,
@@ -443,7 +520,8 @@ impl SettingsView {
     /// Deep-link target for the panel pager "+" page: land on the
     /// Providers section with the add-account picker expanded.
     pub(crate) fn open_add_account(&mut self, cx: &mut Context<Self>) {
-        self.section = Section::Providers;
+        self.page = Page::ProvidersAccounts;
+        self.expanded = Some(Category::Providers);
         self.adding = true;
         cx.notify();
     }
@@ -728,7 +806,7 @@ impl SettingsView {
         let t = theme_info.tokens;
         let needle = self.search.read(cx).value().trim().to_lowercase();
         let mut col = div()
-            .w(px(190.0))
+            .w(px(208.0))
             .h_full()
             .flex()
             .flex_col()
@@ -744,53 +822,96 @@ impl SettingsView {
                     .pt_2()
                     .child(self.t("settings.categories")),
             );
-        for (section, key) in [
-            (Section::Providers, "settings.tabAccounts"),
-            (Section::Appearance, "settings.tabAppearance"),
-            (Section::General, "settings.tabGeneral"),
-        ] {
-            let label = self.t(key);
-            let glyph = match section {
-                Section::Providers => crate::panel::MaterialIcon::Accounts,
-                Section::Appearance => crate::panel::MaterialIcon::Palette,
-                Section::General => crate::panel::MaterialIcon::Settings,
-            };
-            if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
+        let searching = !needle.is_empty();
+        for category in [Category::Providers, Category::Appearance, Category::General] {
+            let cat_label = self.t(category.label_key());
+            let cat_matches = !searching || cat_label.to_lowercase().contains(&needle);
+            let visible_pages: Vec<Page> = category
+                .pages()
+                .iter()
+                .copied()
+                .filter(|page| {
+                    cat_matches || self.t(page.label_key()).to_lowercase().contains(&needle)
+                })
+                .collect();
+            if visible_pages.is_empty() {
                 continue;
             }
-            let active = self.section == section;
+            let is_expanded = searching || self.expanded == Some(category);
+            let cat_active = self.page.category() == category;
+            let pages = category.pages();
             col = col.child(
                 div()
-                    .id(SharedString::from(format!("nav-{key}")))
+                    .id(SharedString::from(format!(
+                        "nav-cat-{}",
+                        category.label_key()
+                    )))
                     .w_full()
                     .px_2()
                     .py_1()
                     .rounded_md()
                     .cursor_pointer()
-                    .bg(rgb(if active { t.accent } else { t.surface }))
                     .hover(|s| s.bg(rgb(t.bar_track)))
                     .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.section = section;
+                        if !searching
+                            && this.expanded == Some(category)
+                            && this.page.category() == category
+                        {
+                            this.expanded = None;
+                        } else {
+                            this.expanded = Some(category);
+                            this.page = pages[0];
+                        }
                         cx.notify();
                     }))
                     .child(
                         div()
-                            .text_sm()
-                            .text_color(rgb(if active { t.bg } else { t.text }))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(crate::panel::material_icon(
+                                category.icon(),
+                                16.0,
+                                if cat_active { t.text } else { t.text_dim },
+                            ))
+                            .child(div().flex_1().child(cat_label.clone()))
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(crate::panel::material_icon(
-                                        glyph,
-                                        16.0,
-                                        if active { t.bg } else { t.text_dim },
-                                    ))
-                                    .child(label),
+                                    .text_xs()
+                                    .text_color(rgb(t.text_dim))
+                                    .child(if is_expanded { "\u{2304}" } else { "\u{203a}" }),
                             ),
                     ),
             );
+            if is_expanded {
+                for page in visible_pages {
+                    let active = self.page == page;
+                    let sub_label = self.t(page.label_key());
+                    col = col.child(
+                        div()
+                            .id(SharedString::from(format!("nav-{}", page.label_key())))
+                            .w_full()
+                            .pl(px(26.0))
+                            .pr_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(rgb(if active { t.accent } else { t.surface }))
+                            .hover(|s| s.bg(rgb(t.bar_track)))
+                            .on_click(cx.listener(move |this, _e, _w, cx| {
+                                this.page = page;
+                                this.expanded = Some(category);
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(if active { t.bg } else { t.text }))
+                                    .child(sub_label),
+                            ),
+                    );
+                }
+            }
         }
         col
     }
@@ -803,11 +924,7 @@ impl Render for SettingsView {
         window.set_rem_size(px(s.font_size));
         let theme_info = crate::themes::theme(&s.theme);
         let t = theme_info.tokens;
-        let title_key = match self.section {
-            Section::Providers => "settings.tabAccounts",
-            Section::Appearance => "settings.tabAppearance",
-            Section::General => "settings.tabGeneral",
-        };
+        let title_key = self.page.label_key();
         let mut content = div()
             .id(SharedString::from("settings-content"))
             .overflow_y_scroll()
@@ -818,10 +935,16 @@ impl Render for SettingsView {
             .gap_3()
             .p_4()
             .child(div().text_lg().child(self.t(title_key)));
-        content = content.child(match self.section {
-            Section::Providers => self.providers_pane(cx),
-            Section::Appearance => self.appearance_pane(cx),
-            Section::General => self.general_pane(cx),
+        content = content.child(match self.page {
+            Page::ProvidersAccounts => self.providers_pane(cx),
+            Page::AppearanceThemes => self.appearance_pane(cx, false),
+            Page::AppearanceFonts => self.appearance_pane(cx, true),
+            Page::AppearancePanel => self.general_panel_pane(cx),
+            Page::GeneralStartup => self.general_startup_pane(cx),
+            Page::GeneralRefresh => self.general_refresh_pane(cx),
+            Page::GeneralAlerts => self.general_alerts_pane(cx),
+            Page::GeneralKeys => self.general_keys_pane(cx),
+            Page::GeneralData => self.general_data_pane(cx),
         });
         if let Some(message) = &self.message {
             content = content.child(

@@ -1,12 +1,12 @@
-//! Settings → General pane: language, refresh interval, alert
-//! threshold, per-surface startup toggles and autostart.
+//! Settings → General sub-pages (split by sidebar subcategory):
+//! startup & language, refresh, alerts, keys and data. The panel
+//! display group lives in general_panel_pane under Apariencia.
 
 use super::*;
 
 impl SettingsView {
-    pub(super) fn general_pane(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn general_startup_pane(&self, cx: &mut Context<Self>) -> Div {
         let settings = current_settings(&self.state);
-        let t = self.tokens();
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
             .child(div().text_base().child(self.t("app.language")))
@@ -49,6 +49,78 @@ impl SettingsView {
                         }))
                     }),
             )
+            .child(div().text_base().child(self.t("settings.surfaces")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.widgetOnStartup")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-widget-startup")
+                            .checked(settings.widget_on_startup)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        widget_on_startup: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.panelOnStartup")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-panel-startup")
+                            .checked(settings.panel_on_startup)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        panel_on_startup: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.autostart")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-autostart")
+                            .checked(self.autostart_on)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                match crate::autostart::set_enabled(*checked) {
+                                    Ok(()) => {
+                                        this.autostart_on = *checked;
+                                        this.message = Some(this.t("settings.configSaved"));
+                                        crate::tray::refresh_tray();
+                                    }
+                                    Err(_) => this.message = Some(this.t("settings.configFailed")),
+                                }
+                                cx.notify()
+                            })),
+                    ),
+            );
+        pane
+    }
+    pub(super) fn general_refresh_pane(&self, cx: &mut Context<Self>) -> Div {
+        let settings = current_settings(&self.state);
+        let mut pane = div().flex().flex_col().gap_3();
+        pane = pane
             .child(div().text_base().child(self.t("settings.refreshInterval")))
             .child({
                 // Discrete cadence choices (ROADMAP §5); 0 = Manual.
@@ -144,7 +216,14 @@ impl SettingsView {
                                 )
                             })),
                     ),
-            )
+            );
+        pane
+    }
+    pub(super) fn general_alerts_pane(&self, cx: &mut Context<Self>) -> Div {
+        let settings = current_settings(&self.state);
+        let t = self.tokens();
+        let mut pane = div().flex().flex_col().gap_3();
+        pane = pane
             .child(div().text_base().child(self.t("settings.alertThreshold")))
             .child(
                 div()
@@ -328,7 +407,13 @@ impl SettingsView {
                                 )
                             })),
                     ),
-            )
+            );
+        pane
+    }
+    pub(super) fn general_panel_pane(&self, cx: &mut Context<Self>) -> Div {
+        let settings = current_settings(&self.state);
+        let mut pane = div().flex().flex_col().gap_3();
+        pane = pane
             .child(div().text_base().child(self.t("settings.panelDisplay")))
             .child(div().text_base().child(self.t("settings.resetFormat")))
             .child({
@@ -540,7 +625,14 @@ impl SettingsView {
                                 )
                             })),
                     ),
-            )
+            );
+        pane
+    }
+    pub(super) fn general_keys_pane(&self, cx: &mut Context<Self>) -> Div {
+        let settings = current_settings(&self.state);
+        let t = self.tokens();
+        let mut pane = div().flex().flex_col().gap_3();
+        pane = pane
             .child(div().text_base().child(self.t("settings.shortcuts")))
             .child(
                 div()
@@ -631,7 +723,13 @@ impl SettingsView {
                                     })),
                             ),
                     ),
-            )
+            );
+        pane
+    }
+    pub(super) fn general_data_pane(&self, cx: &mut Context<Self>) -> Div {
+        let t = self.tokens();
+        let mut pane = div().flex().flex_col().gap_3();
+        pane = pane
             .child(div().text_base().child(self.t("settings.diagnostics")))
             .child(
                 div()
@@ -712,72 +810,6 @@ impl SettingsView {
                                         cx.notify();
                                     }
                                 }
-                            })),
-                    ),
-            )
-            .child(div().text_base().child(self.t("settings.surfaces")))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().text_sm().child(self.t("settings.widgetOnStartup")))
-                    .child(
-                        gpui_component::switch::Switch::new("toggle-widget-startup")
-                            .checked(settings.widget_on_startup)
-                            .on_click(cx.listener(move |this, checked, _w, cx| {
-                                this.apply(
-                                    SettingsPatch {
-                                        widget_on_startup: Some(*checked),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                )
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().text_sm().child(self.t("settings.panelOnStartup")))
-                    .child(
-                        gpui_component::switch::Switch::new("toggle-panel-startup")
-                            .checked(settings.panel_on_startup)
-                            .on_click(cx.listener(move |this, checked, _w, cx| {
-                                this.apply(
-                                    SettingsPatch {
-                                        panel_on_startup: Some(*checked),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                )
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().text_sm().child(self.t("settings.autostart")))
-                    .child(
-                        gpui_component::switch::Switch::new("toggle-autostart")
-                            .checked(self.autostart_on)
-                            .on_click(cx.listener(move |this, checked, _w, cx| {
-                                match crate::autostart::set_enabled(*checked) {
-                                    Ok(()) => {
-                                        this.autostart_on = *checked;
-                                        this.message = Some(this.t("settings.configSaved"));
-                                        crate::tray::refresh_tray();
-                                    }
-                                    Err(_) => this.message = Some(this.t("settings.configFailed")),
-                                }
-                                cx.notify()
                             })),
                     ),
             );

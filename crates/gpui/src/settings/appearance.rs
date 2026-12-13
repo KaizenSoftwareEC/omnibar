@@ -86,44 +86,10 @@ impl SettingsView {
             )
     }
 
-    pub(super) fn appearance_pane(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn appearance_pane(&self, cx: &mut Context<Self>, fonts_tab: bool) -> Div {
         let settings = current_settings(&self.state);
         let edge = self.tokens().surface_edge;
         let mut pane = div().flex().flex_col().gap_3();
-        let fonts_tab = self.appearance_fonts_tab;
-        let mut themes_btn = Button::new("appearance-tab-themes")
-            .label(self.t("settings.appearanceThemes"))
-            .small()
-            .compact();
-        themes_btn = if fonts_tab {
-            themes_btn.secondary()
-        } else {
-            themes_btn.primary()
-        };
-        let mut fonts_btn = Button::new("appearance-tab-fonts")
-            .label(self.t("settings.appearanceFonts"))
-            .small()
-            .compact();
-        fonts_btn = if fonts_tab {
-            fonts_btn.primary()
-        } else {
-            fonts_btn.secondary()
-        };
-        pane = pane.child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    themes_btn.on_click(cx.listener(|this, _event, _window, cx| {
-                        this.appearance_fonts_tab = false;
-                        cx.notify();
-                    })),
-                )
-                .child(fonts_btn.on_click(cx.listener(|this, _event, _window, cx| {
-                    this.appearance_fonts_tab = true;
-                    cx.notify();
-                }))),
-        );
         if fonts_tab {
             pane = pane
                 .child(div().text_base().child(self.t("settings.font")))
