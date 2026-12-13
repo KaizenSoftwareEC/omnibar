@@ -139,7 +139,7 @@ fn hotkey_thread(state: Arc<AppState>, tx: mpsc::Sender<HotkeyAction>) {
                 // re-enabling the same combo retries registration.
                 failed[slot] = None;
             }
-            if want == registered[slot] || want == failed[slot] {
+            if want.is_some() && (want == registered[slot] || want == failed[slot]) {
                 continue;
             }
             if registered[slot].is_some() {
