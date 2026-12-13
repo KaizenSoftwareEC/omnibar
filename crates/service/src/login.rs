@@ -4,9 +4,10 @@
 
 use crate::http::{
     antigravity_client_credentials, antigravity_code_payload_env, auth_http_client, form_pairs,
-    open_url, post_form, post_json, random_from, store_tokens,
+    kimi_auth_base, open_url, post_form, post_json, random_from, store_tokens,
 };
 use crate::pipeline::{compute_snapshots, parse_provider};
+use crate::settings::current_settings;
 use crate::state::{AppState, PendingAuth};
 use core::auth::{
     antigravity_authorize_url, claude_authorize_url, claude_code_payload, codex_authorize_url,
@@ -288,7 +289,12 @@ fn is_trusted_kimi_uri(uri: &str) -> bool {
         Ok(u) => {
             u.scheme() == "https"
                 && u.host_str()
-                    .map(|h| h == "kimi.com" || h.ends_with(".kimi.com"))
+                    .map(|h| {
+                        h == "kimi.com"
+                            || h.ends_with(".kimi.com")
+                            || h == "kimi.ai"
+                            || h.ends_with(".kimi.ai")
+                    })
                     .unwrap_or(false)
         }
         Err(_) => false,
@@ -305,6 +311,7 @@ fn kimi_identity_headers() -> Vec<(&'static str, String)> {
 }
 
 pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, String> {
+    let auth_base = kimi_auth_base(current_settings(state).kimi_international).to_string();
     let client = auth_http_client();
     let owned_headers = kimi_identity_headers();
     let headers: Vec<(&str, &str)> = owned_headers
@@ -313,7 +320,7 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
         .collect();
     let (status, body) = post_form(
         &client,
-        "https://auth.kimi.com/api/oauth/device_authorization",
+        &format!("{auth_base}/api/oauth/device_authorization"),
         &form_pairs(&kimi_device_authorization_payload()),
         &headers,
     )
@@ -372,7 +379,7 @@ pub async fn start_kimi_login(state: &Arc<AppState>) -> Result<KimiStartInfo, St
                     let client = auth_http_client();
                     match post_form(
                         &client,
-                        "https://auth.kimi.com/api/oauth/token",
+                        &format!("{auth_base}/api/oauth/token"),
                         &form_pairs(&kimi_device_token_payload(&device_code)),
                         &headers,
                     )
@@ -442,4 +449,35 @@ pub fn cancel_login(state: &AppState, provider: String) -> Result<(), String> {
         map.remove(&provider);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_trusted_kimi_uri, kimi_auth_base};
+    use crate::http::kimi_api_base;
+
+    #[test]
+    fn kimi_region_bases() {
+        assert_eq!(kimi_auth_base(false), "https://auth.kimi.com");
+        assert_eq!(kimi_auth_base(true), "https://auth.kimi.ai");
+        assert_eq!(kimi_api_base(false), "https://api.kimi.com");
+        assert_eq!(kimi_api_base(true), "https://api.kimi.ai");
+    }
+
+    #[test]
+    fn trusted_kimi_uris_both_regions() {
+        assert!(is_trusted_kimi_uri(
+            "https://www.kimi.com/code/authorize_device"
+        ));
+        assert!(is_trusted_kimi_uri(
+            "https://www.kimi.ai/code/authorize_device?user_code=X"
+        ));
+        assert!(is_trusted_kimi_uri("https://auth.kimi.ai/"));
+        assert!(!is_trusted_kimi_uri("https://kimi.com.evil.com/phish"));
+        assert!(!is_trusted_kimi_uri("https://notkimi.com/phish"));
+        assert!(!is_trusted_kimi_uri("http://www.kimi.ai/phish"));
+        // Empty means "server sent no URI" — tolerated by design (the
+        // caller only opens non-empty URLs after this check).
+        assert!(is_trusted_kimi_uri(""));
+    }
 }

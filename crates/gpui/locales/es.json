@@ -103,6 +103,7 @@
     "shortcuts": "Atajos de teclado",
     "shortcutsHint": "En el panel: Ctrl+1-9 abre un proveedor, Ctrl+R actualiza.",
     "hotkeyPanel": "Mostrar u ocultar el panel desde cualquier lugar",
+    "kimiInternational": "Kimi internacional (kimi.ai)",
     "hotkeyCycle": "Rotar el proveedor visible",
     "hotkeyCapturing": "Pulsa un atajo… (Esc para cancelar)",
     "diagnostics": "Diagnósticos y datos",

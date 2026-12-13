@@ -309,6 +309,27 @@ impl SettingsView {
                     );
             }
             if provider == ProviderId::Kimi {
+                form = form.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().text_sm().child(self.t("settings.kimiInternational")))
+                        .child(
+                            gpui_component::switch::Switch::new("toggle-kimi-international")
+                                .checked(current_settings(&self.state).kimi_international)
+                                .on_click(cx.listener(move |this, checked, _w, cx| {
+                                    this.apply(
+                                        SettingsPatch {
+                                            kimi_international: Some(*checked),
+                                            ..Default::default()
+                                        },
+                                        cx,
+                                    )
+                                })),
+                        ),
+                );
                 if let Some(code) = &self.kimi_code {
                     form = form
                         .child(div().text_sm().child(self.t("auth.kimiInstruction")))

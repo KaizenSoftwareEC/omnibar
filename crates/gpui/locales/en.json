@@ -103,6 +103,7 @@
     "shortcuts": "Keyboard shortcuts",
     "shortcutsHint": "In the panel: Ctrl+1-9 opens a provider, Ctrl+R refreshes.",
     "hotkeyPanel": "Toggle panel from anywhere",
+    "kimiInternational": "Kimi international (kimi.ai)",
     "hotkeyCycle": "Cycle visible provider",
     "hotkeyCapturing": "Press a shortcut… (Esc to cancel)",
     "diagnostics": "Diagnostics & data",

@@ -58,6 +58,7 @@ pub(crate) async fn fetch_live(
     client: &reqwest::Client,
     provider: ProviderId,
     token: &str,
+    kimi_international: bool,
 ) -> Result<ProviderSnapshot, FetchError> {
     let now = now_unix();
     let (status_code, retry_after, body): (u16, Option<u64>, Value) = match provider {
@@ -90,7 +91,10 @@ pub(crate) async fn fetch_live(
         }
         ProviderId::Kimi => {
             let resp = client
-                .get("https://api.kimi.com/coding/v1/usages")
+                .get(format!(
+                    "{}/coding/v1/usages",
+                    crate::http::kimi_api_base(kimi_international)
+                ))
                 .bearer_auth(token)
                 .send()
                 .await
@@ -251,13 +255,27 @@ pub(crate) async fn resolve_snapshot(
     provider: ProviderId,
     stored: &core::auth::StoredCredential,
 ) -> ProviderSnapshot {
-    match fetch_live(client, provider, &stored.access_token).await {
+    let kimi_international = crate::settings::current_settings(state).kimi_international;
+    match fetch_live(client, provider, &stored.access_token, kimi_international).await {
         Ok(snap) => accept_snapshot(state, snap),
         Err(FetchError::AuthExpired) => {
             if let Some(refresh) = stored.refresh_token.clone() {
-                if let Ok(tokens) = refresh_provider(provider, &refresh).await {
+                if let Ok(tokens) = refresh_provider(
+                    provider,
+                    &refresh,
+                    crate::http::kimi_auth_base(kimi_international),
+                )
+                .await
+                {
                     let _ = store_tokens(state, provider, &tokens);
-                    return match fetch_live(client, provider, &tokens.access_token).await {
+                    return match fetch_live(
+                        client,
+                        provider,
+                        &tokens.access_token,
+                        kimi_international,
+                    )
+                    .await
+                    {
                         Ok(snap) => accept_snapshot(state, snap),
                         Err(e) => snapshot_from_error(state, provider, e),
                     };

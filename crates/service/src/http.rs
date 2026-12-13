@@ -192,11 +192,31 @@ pub(crate) fn antigravity_code_payload_env(code: &str, verifier: &str) -> Value 
     })
 }
 
+/// Kimi auth host by region: international (.ai) vs China (.com). The
+/// device flow, token endpoint, and client id are identical on both.
+pub(crate) fn kimi_auth_base(international: bool) -> &'static str {
+    if international {
+        "https://auth.kimi.ai"
+    } else {
+        "https://auth.kimi.com"
+    }
+}
+
+/// Kimi data API host by region (same split as the auth host).
+pub(crate) fn kimi_api_base(international: bool) -> &'static str {
+    if international {
+        "https://api.kimi.ai"
+    } else {
+        "https://api.kimi.com"
+    }
+}
+
 /// Exchange a refresh token for a fresh TokenSet (Claude/Kimi/Codex endpoints).
 /// Providers that do not return a new refresh token keep the previous one.
 pub(crate) async fn refresh_provider(
     provider: ProviderId,
     refresh_token: &str,
+    kimi_auth_base_url: &str,
 ) -> Result<TokenSet, String> {
     let client = auth_http_client();
     let (status, body) = match provider {
@@ -212,7 +232,7 @@ pub(crate) async fn refresh_provider(
         ProviderId::Kimi => {
             post_form(
                 &client,
-                "https://auth.kimi.com/api/oauth/token",
+                &format!("{kimi_auth_base_url}/api/oauth/token"),
                 &form_pairs(&kimi_refresh_payload(refresh_token)),
                 &[],
             )

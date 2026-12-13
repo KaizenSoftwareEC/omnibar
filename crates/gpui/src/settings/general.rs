@@ -885,6 +885,7 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         hotkey_panel_combo: Some(s.hotkey_panel_combo.clone()),
         hotkey_cycle_enabled: Some(s.hotkey_cycle_enabled),
         hotkey_cycle_combo: Some(s.hotkey_cycle_combo.clone()),
+        kimi_international: Some(s.kimi_international),
         alert_threshold_percent: Some(s.alert_threshold_percent),
         alerts_toast_enabled: Some(s.alerts_toast_enabled),
         alerts_sound_enabled: Some(s.alerts_sound_enabled),

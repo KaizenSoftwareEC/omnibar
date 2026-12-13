@@ -206,6 +206,9 @@ pub struct AppSettings {
     /// Canonical combo for the cycle hotkey. Default ctrl+shift+c.
     #[serde(default)]
     pub hotkey_cycle_combo: String,
+    /// Kimi international (.ai) instead of .com endpoints. Default off.
+    #[serde(default)]
+    pub kimi_international: bool,
     pub alert_threshold_percent: f64,
     /// Windows toast on threshold breach (ROADMAP §1). Default on.
     #[serde(default = "default_true")]
@@ -263,6 +266,7 @@ impl Default for AppSettings {
             hotkey_panel_combo: DEFAULT_PANEL_HOTKEY.to_string(),
             hotkey_cycle_enabled: false,
             hotkey_cycle_combo: DEFAULT_CYCLE_HOTKEY.to_string(),
+            kimi_international: false,
             alert_threshold_percent: 20.0,
             alerts_toast_enabled: true,
             alerts_sound_enabled: false,
@@ -495,6 +499,7 @@ pub struct SettingsPatch {
     pub hotkey_panel_combo: Option<String>,
     pub hotkey_cycle_enabled: Option<bool>,
     pub hotkey_cycle_combo: Option<String>,
+    pub kimi_international: Option<bool>,
     pub alert_threshold_percent: Option<f64>,
     pub alerts_toast_enabled: Option<bool>,
     pub alerts_sound_enabled: Option<bool>,
@@ -599,6 +604,9 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.hotkey_cycle_combo {
         updated.hotkey_cycle_combo = v;
+    }
+    if let Some(v) = patch.kimi_international {
+        updated.kimi_international = v;
     }
     if let Some(alert_threshold_percent) = patch.alert_threshold_percent {
         updated.alert_threshold_percent = alert_threshold_percent;
@@ -908,6 +916,26 @@ mod tests {
         assert_eq!(saved.hotkey_panel_combo, "ctrl+shift+p");
         assert!(saved.hotkey_panel_enabled);
         assert_eq!(current_settings(&state).overview_layout, "detailed");
+    }
+
+    #[test]
+    fn kimi_region_defaults_and_patch() {
+        let s = AppSettings::default();
+        assert!(!s.kimi_international);
+        let legacy: AppSettings = serde_json::from_str::<AppSettings>(r#"{"language":"es"}"#)
+            .expect("legacy")
+            .normalized();
+        assert!(!legacy.kimi_international);
+        let state = AppState::new();
+        let updated = settings_update(
+            &state,
+            SettingsPatch {
+                kimi_international: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(updated.kimi_international);
     }
 
     #[test]
