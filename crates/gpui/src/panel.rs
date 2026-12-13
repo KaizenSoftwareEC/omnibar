@@ -1040,7 +1040,7 @@ impl Render for PanelView {
             }
         }
 
-        let mut dots = div().flex().gap_2().justify_center();
+        let mut dots = div().flex().gap_2().justify_center().items_center();
         dots = dots.child(
             div()
                 .id(SharedString::from("dot-overview"))
@@ -1086,8 +1086,8 @@ impl Render for PanelView {
         dots = dots.child(
             div()
                 .id(SharedString::from("dot-add-account"))
-                .w(px(12.0))
-                .h(px(8.0))
+                .w(px(16.0))
+                .h(px(16.0))
                 .flex()
                 .items_center()
                 .justify_center()
