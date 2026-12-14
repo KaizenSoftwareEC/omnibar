@@ -47,6 +47,27 @@ pub(crate) fn dispatch(
     }
 }
 
+/// App-update notification: same toast/overlay channels and toggles as
+/// quota alerts, never sound. Dedupe/dismiss policy lives in the shell.
+pub(crate) fn dispatch_update_available(
+    info: &service::UpdateInfo,
+    settings: &AppSettings,
+    cx: &mut AsyncApp,
+    shell: &Arc<crate::shell::Shell>,
+) {
+    let locales = crate::i18n::Locales::load();
+    let lang = &settings.language;
+    let title = locales.t(lang, "updates.notifyTitle");
+    let body = locales.t_repl(lang, "updates.notifyBody", &[("version", &info.version)]);
+    tracing::info!(version = %info.version, "update available");
+    if settings.alerts_toast_enabled {
+        toast(&title, &body);
+    }
+    if settings.alerts_overlay_enabled {
+        crate::shell::show_alert_overlay(cx, shell, &title, &body);
+    }
+}
+
 fn window_label(
     snaps: &[ProviderSnapshot],
     provider: core::ProviderId,

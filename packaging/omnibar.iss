@@ -16,6 +16,11 @@ SetupIconFile=icon.ico
 DefaultDirName={localappdata}\Programs\OmniBar
 DefaultGroupName=OmniBar
 PrivilegesRequired=lowest
+; In-app updates download this installer while OmniBar is running:
+; let Setup close the running app (Restart Manager) before replacing
+; the exe, then the postinstall launch below starts the new version.
+CloseApplications=yes
+RestartManager=yes
 OutputDir=..\target\package-installer
 OutputBaseFilename=OmniBar-Setup
 Compression=lzma

@@ -12,7 +12,10 @@ use gpui::{
     point, px, size, AnyWindowHandle, App, AppContext, AsyncApp, Bounds, SharedString,
     TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
-use service::{compute_snapshots, credential_expiries, current_settings, AppState};
+use service::{
+    compute_snapshots, credential_expiries, current_settings, AppSettings, AppState, SettingsPatch,
+    UpdateInfo,
+};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,6 +29,17 @@ pub(crate) struct Shell {
     pub(crate) last_snapshots: Mutex<Vec<core::ProviderSnapshot>>,
     /// Edge-triggered alert transition memory across refreshes (ROADMAP §1).
     pub(crate) alerts: Mutex<AlertState>,
+    /// Latest known newer app version from the update checker; None when
+    /// up to date (or never checked). Read by Settings + banner surfaces.
+    pub(crate) app_update: Mutex<Option<UpdateInfo>>,
+    /// Version already notified this session (per-session dedupe; the
+    /// persisted dismissed version dedupes across restarts).
+    pub(crate) update_notified_version: Mutex<Option<String>>,
+    pub(crate) update_checking: Mutex<bool>,
+    /// True when the most recent check attempt failed (offline etc.), so
+    /// surfaces can say "couldn't check" instead of "up to date".
+    pub(crate) update_check_failed: Mutex<bool>,
+    pub(crate) update_downloading: Mutex<bool>,
     /// Last user activity (surface open / tray action) for adaptive refresh.
     pub(crate) last_activity: Mutex<Option<Instant>>,
     pub(crate) overlay: Mutex<Option<AnyWindowHandle>>,
@@ -60,6 +74,11 @@ impl Shell {
             service,
             last_snapshots: Mutex::new(Vec::new()),
             alerts: Mutex::new(AlertState::default()),
+            app_update: Mutex::new(None),
+            update_notified_version: Mutex::new(None),
+            update_checking: Mutex::new(false),
+            update_check_failed: Mutex::new(false),
+            update_downloading: Mutex::new(false),
             last_activity: Mutex::new(None),
             overlay: Mutex::new(None),
             overlay_gen: Mutex::new(0),
@@ -1340,6 +1359,18 @@ pub(crate) fn evaluate_and_dispatch_alerts(
 /// Minute tick: reset-soon and credential warnings must fire on time even
 /// when the refresh interval is far longer than 15 minutes.
 pub(crate) fn alert_tick(cx: &mut AsyncApp, shell: &Arc<Shell>) {
+    // App-update check rides the minute tick (throttled to 24 h inside)
+    // so it also runs when refresh is manual / nothing is configured.
+    {
+        let settings = current_settings(&shell.service);
+        if update_check_due(&settings, service::now_unix()) {
+            let shell_c = shell.clone();
+            cx.spawn(async move |cx| {
+                let _ = check_for_update(cx, &shell_c, false).await;
+            })
+            .detach();
+        }
+    }
     let snaps = shell
         .last_snapshots
         .lock()
@@ -1348,6 +1379,163 @@ pub(crate) fn alert_tick(cx: &mut AsyncApp, shell: &Arc<Shell>) {
     if !snaps.is_empty() {
         evaluate_and_dispatch_alerts(cx, shell, &snaps);
     }
+}
+
+/// Minimum gap between automatic update checks (persisted across restarts).
+const UPDATE_CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
+
+/// Whether an automatic (non-forced) update check is due right now.
+pub(crate) fn update_check_due(settings: &AppSettings, now_unix: i64) -> bool {
+    settings.update_checks_enabled
+        && (settings.update_last_checked_at <= 0
+            || now_unix - settings.update_last_checked_at >= UPDATE_CHECK_INTERVAL_SECS)
+}
+
+fn update_persist_dismissed(settings: &AppSettings, info: &UpdateInfo) -> bool {
+    settings.update_dismissed_version.as_deref() == Some(info.version.as_str())
+}
+
+fn notify_settings_view(cx: &mut AsyncApp, shell: &Arc<Shell>) {
+    if let Some(any) = shell.settings.lock().ok().and_then(|g| *g) {
+        let _ = with_inner::<SettingsView, _, _>(any, cx, |_view, cx| {
+            cx.notify();
+        });
+    }
+}
+
+/// Check GitHub Releases for a version newer than the running app.
+/// `force` bypasses the 24 h throttle (manual "Check now"). Failures
+/// only log; the attempt still stamps the throttle clock so an offline
+/// machine does not retry every minute.
+pub(crate) async fn check_for_update(
+    cx: &mut AsyncApp,
+    shell: &Arc<Shell>,
+    force: bool,
+) -> Result<Option<UpdateInfo>, String> {
+    {
+        let Ok(mut checking) = shell.update_checking.lock() else {
+            return Err("update check failed".to_string());
+        };
+        if *checking {
+            return Err("update check in progress".to_string());
+        }
+        *checking = true;
+    }
+    let run = async {
+        let settings = current_settings(&shell.service);
+        if !force && !update_check_due(&settings, service::now_unix()) {
+            return Ok(shell
+                .app_update
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default());
+        }
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let result = cx
+            .background_executor()
+            .spawn(async move { tokio_runtime().block_on(service::fetch_latest_update(&current)) })
+            .await;
+        let _ = service::settings_update(
+            &shell.service,
+            SettingsPatch {
+                update_last_checked_at: Some(service::now_unix()),
+                ..Default::default()
+            },
+        );
+        match result {
+            Ok(Some(info)) => {
+                if let Ok(mut failed) = shell.update_check_failed.lock() {
+                    *failed = false;
+                }
+                let settings = current_settings(&shell.service);
+                let mut should_notify = !update_persist_dismissed(&settings, &info);
+                if should_notify {
+                    if let Ok(mut seen) = shell.update_notified_version.lock() {
+                        if seen.as_deref() == Some(info.version.as_str()) {
+                            should_notify = false;
+                        } else {
+                            *seen = Some(info.version.clone());
+                        }
+                    }
+                }
+                if let Ok(mut slot) = shell.app_update.lock() {
+                    *slot = Some(info.clone());
+                }
+                if should_notify {
+                    crate::notify::dispatch_update_available(&info, &settings, cx, shell);
+                }
+                Ok(Some(info))
+            }
+            Ok(None) => {
+                if let Ok(mut slot) = shell.app_update.lock() {
+                    *slot = None;
+                }
+                if let Ok(mut seen) = shell.update_notified_version.lock() {
+                    *seen = None;
+                }
+                if let Ok(mut failed) = shell.update_check_failed.lock() {
+                    *failed = false;
+                }
+                Ok(None)
+            }
+            Err(e) => {
+                if let Ok(mut failed) = shell.update_check_failed.lock() {
+                    *failed = true;
+                }
+                tracing::warn!(error = %e, "update check failed");
+                Err(e)
+            }
+        }
+    };
+    let result = run.await;
+    if let Ok(mut checking) = shell.update_checking.lock() {
+        *checking = false;
+    }
+    notify_settings_view(cx, shell);
+    result
+}
+
+/// Download the pending update's installer (verified in service) and
+/// launch it with its normal visible flow. The installer itself closes
+/// the running app while replacing the exe (CloseApplications).
+/// Err strings are internal tokens the Settings view maps to locales.
+pub(crate) async fn download_and_install_update(
+    cx: &mut AsyncApp,
+    shell: &Arc<Shell>,
+) -> Result<(), String> {
+    let info = {
+        let slot = shell.app_update.lock().map_err(|_| "download failed")?;
+        slot.clone().ok_or_else(|| "no update".to_string())?
+    };
+    {
+        let mut downloading = shell
+            .update_downloading
+            .lock()
+            .map_err(|_| "download failed".to_string())?;
+        if *downloading {
+            return Err("download in progress".to_string());
+        }
+        *downloading = true;
+    }
+    let dir = crate::config_dir().map(|d| d.join("updates"));
+    let result = match dir {
+        None => Err("download failed".to_string()),
+        Some(dir) => {
+            let info_c = info.clone();
+            let path = cx
+                .background_executor()
+                .spawn(async move {
+                    tokio_runtime().block_on(service::download_update_installer(&info_c, &dir))
+                })
+                .await;
+            path.and_then(|p| service::launch_installer(&p))
+        }
+    };
+    if let Ok(mut downloading) = shell.update_downloading.lock() {
+        *downloading = false;
+    }
+    notify_settings_view(cx, shell);
+    result
 }
 
 /// Dismiss the alert overlay if one is showing. Deferred removal: callers
@@ -1442,7 +1630,8 @@ pub(crate) fn refresh_now(cx: &mut App, shell: &Arc<Shell>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{activity_recent_at, settings_initial_size};
+    use super::{activity_recent_at, settings_initial_size, update_check_due};
+    use service::AppSettings;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -1453,6 +1642,26 @@ mod tests {
         assert_eq!((w, h), (960.0, 640.0));
         assert!(w > 208.0 + 150.0 + 64.0);
         assert!(h >= 480.0);
+    }
+
+    #[test]
+    fn update_check_due_throttles_to_a_day() {
+        let now = 2_000_000_000;
+        let mut s = AppSettings::default();
+        // Never checked: due.
+        assert!(update_check_due(&s, now));
+        // Checked just now / 23 h ago: not due.
+        s.update_last_checked_at = now;
+        assert!(!update_check_due(&s, now));
+        s.update_last_checked_at = now - 23 * 3600;
+        assert!(!update_check_due(&s, now));
+        // 24 h ago: due again.
+        s.update_last_checked_at = now - 24 * 3600;
+        assert!(update_check_due(&s, now));
+        // Disabled: never due.
+        s.update_checks_enabled = false;
+        s.update_last_checked_at = 0;
+        assert!(!update_check_due(&s, now));
     }
 
     #[test]
