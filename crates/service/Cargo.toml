@@ -12,7 +12,8 @@ serde_json = "1"
 keyring = "4"
 reqwest = { version = "0.13", features = ["json"] }
 futures = "0.3"
-tokio = { version = "1", features = ["time", "rt", "net", "io-util"] }
+tokio = { version = "1", features = ["time", "rt", "net", "io-util", "fs"] }
+sha2 = "0.11"
 tracing = "0.1"
 
 [target.'cfg(windows)'.dependencies]

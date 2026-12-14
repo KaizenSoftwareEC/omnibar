@@ -197,6 +197,7 @@
     "descAlerts": "Umbrales de aviso y cómo aparecen (emergentes, sonido, en pantalla).",
     "descKeys": "Atajos del panel y tus propios atajos globales.",
     "descData": "Registros de ayuda y ajustes para exportar o importar.",
+    "descUpdates": "Busca una versión nueva de la app y actualízala desde aquí.",
     "descWidgetStyle": "Translucidez del fondo, bordes, iconos y barras de la barra flotante.",
     "descWidgetFunction": "Qué límites se ven en la barra flotante y en el panel, y cómo se comporta su ventana.",
     "navAccounts": "Cuentas",
@@ -204,6 +205,7 @@
     "navRefresh": "Refresco",
     "navAlerts": "Alertas",
     "navData": "Datos",
+    "navUpdates": "Actualizaciones",
     "widgetShowWeekly": "Límite semanal",
     "widgetShowSession": "Límite de 5 horas",
     "widgetShowOther": "Otros límites",
@@ -225,7 +227,30 @@
     "methodKimi": "Inicia sesión con un código de confirmación, sin instalar nada. También puedes pegar tu clave de Kimi.",
     "surfaces": "Superficies e inicio",
     "widgetOnStartup": "Mostrar la barra flotante al abrir la app",
-    "panelOnStartup": "Mostrar el panel al abrir la app"
+    "panelOnStartup": "Mostrar el panel al abrir la app",
+    "updatesSection": "Actualizaciones de la app",
+    "updateCurrentVersion": "Versión actual",
+    "updateLatestVersion": "Última versión",
+    "updateNoneChecked": "Aún no se ha buscado",
+    "updateUpToDate": "Esta versión está actualizada.",
+    "updateAvailable": "La versión {{version}} está disponible.",
+    "updateCheckNow": "Buscar ahora",
+    "updateChecking": "Buscando…",
+    "updateDownloadInstall": "Descargar e instalar",
+    "updateDownloading": "Descargando actualización…",
+    "updateAutoCheck": "Buscar automáticamente (una vez al día)",
+    "updateLastChecked": "Última búsqueda",
+    "updateNever": "Nunca",
+    "updateLastCheckedJustNow": "Ahora mismo",
+    "updateLastCheckedMinutes": "hace {{count}} min",
+    "updateLastCheckedHours": "hace {{count}} h",
+    "updateLastCheckedDays": "hace {{count}} días",
+    "updateDismiss": "Descartar",
+    "updateBanner": "La versión {{version}} está disponible. Abre Actualizaciones para instalarla.",
+    "updateInstallStarted": "El instalador está abierto. OmniBar se cerrará mientras se actualiza.",
+    "updateDownloadFailed": "La descarga no terminó. Revisa tu conexión e inténtalo de nuevo.",
+    "updateVerifyFailed": "La descarga no coincide con el archivo publicado, así que no se instaló nada.",
+    "updateCheckFailed": "No se pudo buscar actualizaciones ahora."
   },
   "detail": {
     "loginClaude": "Toca Iniciar sesión en Ajustes para entrar con Claude, sin instalar nada más. También puedes pegar tu clave de acceso.",
@@ -260,6 +285,10 @@
     "paceTitle": "{{provider}} puede agotarse — aviso de ritmo",
     "paceBody": "Al ritmo actual, {{window}} se agota en {{when}}, antes de renovarse.",
     "overlayDismiss": "Toca para cerrar"
+  },
+  "updates": {
+    "notifyTitle": "Actualización disponible",
+    "notifyBody": "La versión {{version}} de OmniBar está lista para instalar."
   },
   "panel": {
     "resetIn": "se renueva en {{when}}",

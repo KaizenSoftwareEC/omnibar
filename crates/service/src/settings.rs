@@ -117,6 +117,19 @@ impl Default for ProviderAlertSetting {
     }
 }
 
+/// A discovered app update persisted across restarts, so the banner
+/// and download action survive within the 24 h check throttle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredUpdate {
+    pub version: String,
+    pub tag: String,
+    pub html_url: String,
+    pub asset_url: String,
+    pub asset_name: String,
+    pub asset_size: u64,
+    pub asset_sha256: Option<String>,
+}
+
 /// Discrete auto-refresh choices in minutes (0 = Manual, ROADMAP §5).
 pub const REFRESH_INTERVAL_CHOICES: [u64; 6] = [0, 1, 2, 5, 15, 30];
 
@@ -300,6 +313,27 @@ pub struct AppSettings {
     /// On-screen overlay alert on breach. Default on.
     #[serde(default = "default_true")]
     pub alerts_overlay_enabled: bool,
+    /// Automatically check the GitHub releases for a newer app version
+    /// (throttled to once per 24 h). Default on.
+    #[serde(default = "default_true")]
+    pub update_checks_enabled: bool,
+    /// Unix seconds of the last update check (0 = never). Runtime state,
+    /// not a portable preference.
+    #[serde(default)]
+    pub update_last_checked_at: i64,
+    /// Latest version the user dismissed (banner/notification); that
+    /// version is not re-notified. None = nothing dismissed.
+    #[serde(default)]
+    pub update_dismissed_version: Option<String>,
+    /// Latest version already notified automatically; persisted so a
+    /// restart does not re-toast the same update. Manual checks may
+    /// re-notify; dismissal is separate above.
+    #[serde(default)]
+    pub update_notified_version: Option<String>,
+    /// Newer app version found by the last successful check (if any);
+    /// cleared when a check finds the app up to date.
+    #[serde(default)]
+    pub update_pending: Option<StoredUpdate>,
     /// Per-window-kind threshold overrides (remaining %); None = unset.
     #[serde(default)]
     pub alert_session_threshold_percent: Option<f64>,
@@ -415,6 +449,11 @@ impl Default for AppSettings {
             alerts_sound_enabled: false,
             alert_sound_name: None,
             alerts_overlay_enabled: true,
+            update_checks_enabled: true,
+            update_last_checked_at: 0,
+            update_dismissed_version: None,
+            update_notified_version: None,
+            update_pending: None,
             alert_session_threshold_percent: None,
             alert_weekly_threshold_percent: None,
             provider_thresholds: HashMap::new(),
@@ -625,6 +664,20 @@ impl AppSettings {
             v.custom_percent = clean_threshold(v.custom_percent);
             known.contains(&k.as_str())
         });
+        self.update_last_checked_at = self.update_last_checked_at.max(0);
+        self.update_dismissed_version = self.update_dismissed_version.take().and_then(|v| {
+            let v = v.trim().to_string();
+            (core::updates::parse_version(&v).is_some() && !v.is_empty()).then_some(v)
+        });
+        self.update_notified_version = self.update_notified_version.take().and_then(|v| {
+            let v = v.trim().to_string();
+            (core::updates::parse_version(&v).is_some() && !v.is_empty()).then_some(v)
+        });
+        self.update_pending = self.update_pending.take().filter(|p| {
+            core::updates::parse_version(&p.version).is_some()
+                && p.asset_url.starts_with("https://")
+                && p.asset_size > 0
+        });
         self
     }
 
@@ -825,6 +878,11 @@ pub struct SettingsPatch {
     pub alerts_sound_enabled: Option<bool>,
     pub alert_sound_name: Option<Option<String>>,
     pub alerts_overlay_enabled: Option<bool>,
+    pub update_checks_enabled: Option<bool>,
+    pub update_last_checked_at: Option<i64>,
+    pub update_dismissed_version: Option<Option<String>>,
+    pub update_notified_version: Option<Option<String>>,
+    pub update_pending: Option<Option<StoredUpdate>>,
     pub alert_session_threshold_percent: Option<Option<f64>>,
     pub alert_weekly_threshold_percent: Option<Option<f64>>,
     pub provider_thresholds: Option<HashMap<String, ProviderAlertSetting>>,
@@ -970,6 +1028,21 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     if let Some(v) = patch.alerts_overlay_enabled {
         updated.alerts_overlay_enabled = v;
     }
+    if let Some(v) = patch.update_checks_enabled {
+        updated.update_checks_enabled = v;
+    }
+    if let Some(v) = patch.update_last_checked_at {
+        updated.update_last_checked_at = v;
+    }
+    if let Some(v) = patch.update_dismissed_version {
+        updated.update_dismissed_version = v;
+    }
+    if let Some(v) = patch.update_notified_version {
+        updated.update_notified_version = v;
+    }
+    if let Some(v) = patch.update_pending {
+        updated.update_pending = v;
+    }
     if let Some(v) = patch.alert_session_threshold_percent {
         updated.alert_session_threshold_percent = v;
     }
@@ -1069,6 +1142,39 @@ mod tests {
         assert!(s.alerts_toast_enabled);
         assert!(s.alerts_overlay_enabled);
         assert!(!s.alerts_sound_enabled);
+    }
+
+    #[test]
+    fn legacy_settings_update_defaults() {
+        let s = serde_json::from_str::<AppSettings>(r#"{"language":"es"}"#)
+            .expect("legacy settings parse")
+            .normalized();
+        assert!(s.update_checks_enabled);
+        assert_eq!(s.update_last_checked_at, 0);
+        assert_eq!(s.update_dismissed_version, None);
+        assert_eq!(s.update_notified_version, None);
+        assert_eq!(s.update_pending, None);
+    }
+
+    #[test]
+    fn pending_update_survives_normalization_only_when_usable() {
+        let valid = StoredUpdate {
+            version: "2.0.0".to_string(),
+            tag: "v2.0.0".to_string(),
+            html_url: String::new(),
+            asset_url: "https://github.com/KaizenSoftwareEC/omnibar/releases/download/v2.0.0/OmniBar-Setup.exe".to_string(),
+            asset_name: "OmniBar-Setup.exe".to_string(),
+            asset_size: 10,
+            asset_sha256: None,
+        };
+        let mut s = AppSettings::default();
+        s.update_pending = Some(valid.clone());
+        assert_eq!(s.normalized().update_pending, Some(valid.clone()));
+        let mut bad = valid.clone();
+        bad.asset_url = "http://example.invalid/x.exe".to_string();
+        let mut s = AppSettings::default();
+        s.update_pending = Some(bad);
+        assert_eq!(s.normalized().update_pending, None);
     }
 
     #[test]

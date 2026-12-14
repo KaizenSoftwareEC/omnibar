@@ -12,7 +12,10 @@ use gpui::{
     point, px, size, AnyWindowHandle, App, AppContext, AsyncApp, Bounds, SharedString,
     TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
-use service::{compute_snapshots, credential_expiries, current_settings, AppState};
+use service::{
+    compute_snapshots, credential_expiries, current_settings, AppSettings, AppState, SettingsPatch,
+    StoredUpdate, UpdateInfo,
+};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,6 +29,18 @@ pub(crate) struct Shell {
     pub(crate) last_snapshots: Mutex<Vec<core::ProviderSnapshot>>,
     /// Edge-triggered alert transition memory across refreshes (ROADMAP §1).
     pub(crate) alerts: Mutex<AlertState>,
+    /// Latest known newer app version from the update checker; None when
+    /// up to date (or never checked). Read by Settings + banner surfaces.
+    pub(crate) app_update: Mutex<Option<UpdateInfo>>,
+    /// Published version found by the most recent successful check (for
+    /// the Settings "Latest version" row, even when up to date).
+    /// Notification dedupe itself is persisted in settings.
+    pub(crate) update_latest_known_version: Mutex<Option<String>>,
+    pub(crate) update_checking: Mutex<bool>,
+    /// True when the most recent check attempt failed (offline etc.), so
+    /// surfaces can say "couldn't check" instead of "up to date".
+    pub(crate) update_check_failed: Mutex<bool>,
+    pub(crate) update_downloading: Mutex<bool>,
     /// Last user activity (surface open / tray action) for adaptive refresh.
     pub(crate) last_activity: Mutex<Option<Instant>>,
     pub(crate) overlay: Mutex<Option<AnyWindowHandle>>,
@@ -56,10 +71,19 @@ pub(crate) struct Shell {
 
 impl Shell {
     pub(crate) fn new(service: Arc<AppState>) -> Self {
+        // Seed a persisted pending update so the banner/download action
+        // survives a restart inside the 24 h check throttle.
+        let pending = pending_update_info(&current_settings(&service), env!("CARGO_PKG_VERSION"));
+        let pending_version = pending.as_ref().map(|i| i.version.clone());
         Self {
             service,
             last_snapshots: Mutex::new(Vec::new()),
             alerts: Mutex::new(AlertState::default()),
+            app_update: Mutex::new(pending),
+            update_latest_known_version: Mutex::new(pending_version),
+            update_checking: Mutex::new(false),
+            update_check_failed: Mutex::new(false),
+            update_downloading: Mutex::new(false),
             last_activity: Mutex::new(None),
             overlay: Mutex::new(None),
             overlay_gen: Mutex::new(0),
@@ -1340,6 +1364,19 @@ pub(crate) fn evaluate_and_dispatch_alerts(
 /// Minute tick: reset-soon and credential warnings must fire on time even
 /// when the refresh interval is far longer than 15 minutes.
 pub(crate) fn alert_tick(cx: &mut AsyncApp, shell: &Arc<Shell>) {
+    seed_pending_update(shell);
+    // App-update check rides the minute tick (throttled to 24 h inside)
+    // so it also runs when refresh is manual / nothing is configured.
+    {
+        let settings = current_settings(&shell.service);
+        if update_check_due(&settings, service::now_unix()) {
+            let shell_c = shell.clone();
+            cx.spawn(async move |cx| {
+                let _ = check_for_update(cx, &shell_c, false).await;
+            })
+            .detach();
+        }
+    }
     let snaps = shell
         .last_snapshots
         .lock()
@@ -1348,6 +1385,240 @@ pub(crate) fn alert_tick(cx: &mut AsyncApp, shell: &Arc<Shell>) {
     if !snaps.is_empty() {
         evaluate_and_dispatch_alerts(cx, shell, &snaps);
     }
+}
+
+/// Minimum gap between automatic update checks (persisted across restarts).
+const UPDATE_CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
+
+/// Whether an automatic (non-forced) update check is due right now.
+pub(crate) fn update_check_due(settings: &AppSettings, now_unix: i64) -> bool {
+    settings.update_checks_enabled
+        && (settings.update_last_checked_at <= 0
+            || settings.update_last_checked_at > now_unix
+            || now_unix - settings.update_last_checked_at >= UPDATE_CHECK_INTERVAL_SECS)
+}
+
+fn update_persist_dismissed(settings: &AppSettings, info: &UpdateInfo) -> bool {
+    settings.update_dismissed_version.as_deref() == Some(info.version.as_str())
+}
+
+/// Whether discovering `info` should fire a notification: never for a
+/// dismissed version; automatic checks only once per version (persisted
+/// across restarts), while a manual (`force`) re-check may re-notify.
+pub(crate) fn should_notify_update(settings: &AppSettings, info: &UpdateInfo, force: bool) -> bool {
+    if update_persist_dismissed(settings, info) {
+        return false;
+    }
+    force || settings.update_notified_version.as_deref() != Some(info.version.as_str())
+}
+
+/// Convert the persisted pending update back into an `UpdateInfo`,
+/// only when it is still newer than the running app.
+pub(crate) fn pending_update_info(
+    settings: &AppSettings,
+    current_version: &str,
+) -> Option<UpdateInfo> {
+    let p = settings.update_pending.as_ref()?;
+    if !core::updates::is_newer_version(&p.version, current_version) {
+        return None;
+    }
+    Some(UpdateInfo {
+        version: p.version.clone(),
+        tag: p.tag.clone(),
+        html_url: p.html_url.clone(),
+        asset_url: p.asset_url.clone(),
+        asset_name: p.asset_name.clone(),
+        asset_size: p.asset_size,
+        asset_sha256: p.asset_sha256.clone(),
+    })
+}
+
+/// Seed in-memory update state from persisted settings when a check
+/// has not run yet this session (restart inside the throttle window).
+fn seed_pending_update(shell: &Arc<Shell>) {
+    let already = shell
+        .app_update
+        .lock()
+        .map(|g| g.is_some())
+        .unwrap_or(false);
+    if already {
+        return;
+    }
+    let settings = current_settings(&shell.service);
+    if let Some(info) = pending_update_info(&settings, env!("CARGO_PKG_VERSION")) {
+        if let Ok(mut slot) = shell.update_latest_known_version.lock() {
+            *slot = Some(info.version.clone());
+        }
+        if let Ok(mut slot) = shell.app_update.lock() {
+            *slot = Some(info);
+        }
+    }
+}
+
+fn notify_settings_view(cx: &mut AsyncApp, shell: &Arc<Shell>) {
+    if let Some(any) = shell.settings.lock().ok().and_then(|g| *g) {
+        let _ = with_inner::<SettingsView, _, _>(any, cx, |_view, cx| {
+            cx.notify();
+        });
+    }
+}
+
+/// Check GitHub Releases for a version newer than the running app.
+/// `force` bypasses the 24 h throttle (manual "Check now"). Failures
+/// only log; the attempt still stamps the throttle clock so an offline
+/// machine does not retry every minute.
+pub(crate) async fn check_for_update(
+    cx: &mut AsyncApp,
+    shell: &Arc<Shell>,
+    force: bool,
+) -> Result<Option<UpdateInfo>, String> {
+    {
+        let Ok(mut checking) = shell.update_checking.lock() else {
+            return Err("update check failed".to_string());
+        };
+        if *checking {
+            return Err("update check in progress".to_string());
+        }
+        *checking = true;
+    }
+    let run = async {
+        let settings = current_settings(&shell.service);
+        if !force && !update_check_due(&settings, service::now_unix()) {
+            return Ok(shell
+                .app_update
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default());
+        }
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let result = cx
+            .background_executor()
+            .spawn(async move {
+                tokio_runtime().block_on(service::fetch_latest_release_state(&current))
+            })
+            .await;
+        let _ = service::settings_update(
+            &shell.service,
+            SettingsPatch {
+                update_last_checked_at: Some(service::now_unix()),
+                ..Default::default()
+            },
+        );
+        match result {
+            Ok(state) => {
+                if let Ok(mut failed) = shell.update_check_failed.lock() {
+                    *failed = false;
+                }
+                if let Ok(mut known) = shell.update_latest_known_version.lock() {
+                    *known = Some(state.version.clone());
+                }
+                // Persist (or clear) the pending update so it survives
+                // a restart inside the 24 h throttle window.
+                let stored = state.update.as_ref().map(|info| StoredUpdate {
+                    version: info.version.clone(),
+                    tag: info.tag.clone(),
+                    html_url: info.html_url.clone(),
+                    asset_url: info.asset_url.clone(),
+                    asset_name: info.asset_name.clone(),
+                    asset_size: info.asset_size,
+                    asset_sha256: info.asset_sha256.clone(),
+                });
+                let _ = service::settings_update(
+                    &shell.service,
+                    SettingsPatch {
+                        update_pending: Some(stored),
+                        ..Default::default()
+                    },
+                );
+                match state.update {
+                    Some(info) => {
+                        let settings = current_settings(&shell.service);
+                        let notify_now = should_notify_update(&settings, &info, force);
+                        if notify_now {
+                            // Persist before dispatching so a restart
+                            // mid-notification cannot duplicate it.
+                            let _ = service::settings_update(
+                                &shell.service,
+                                SettingsPatch {
+                                    update_notified_version: Some(Some(info.version.clone())),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                        if let Ok(mut slot) = shell.app_update.lock() {
+                            *slot = Some(info.clone());
+                        }
+                        if notify_now {
+                            crate::notify::dispatch_update_available(&info, &settings, cx, shell);
+                        }
+                        Ok(Some(info))
+                    }
+                    None => {
+                        if let Ok(mut slot) = shell.app_update.lock() {
+                            *slot = None;
+                        }
+                        Ok(None)
+                    }
+                }
+            }
+            Err(e) => {
+                if let Ok(mut failed) = shell.update_check_failed.lock() {
+                    *failed = true;
+                }
+                tracing::warn!(error = %e, "update check failed");
+                Err(e)
+            }
+        }
+    };
+    let result = run.await;
+    if let Ok(mut checking) = shell.update_checking.lock() {
+        *checking = false;
+    }
+    notify_settings_view(cx, shell);
+    result
+}
+
+/// Download the pending update's installer (verified in service) and
+/// launch it with its normal visible flow. The installer itself closes
+/// the running app while replacing the exe (CloseApplications).
+/// Err strings are internal tokens the Settings view maps to locales.
+pub(crate) async fn download_and_install_update(
+    cx: &mut AsyncApp,
+    shell: &Arc<Shell>,
+) -> Result<(), String> {
+    let info = {
+        let slot = shell.app_update.lock().map_err(|_| "download failed")?;
+        slot.clone().ok_or_else(|| "no update".to_string())?
+    };
+    {
+        let mut downloading = shell
+            .update_downloading
+            .lock()
+            .map_err(|_| "download failed".to_string())?;
+        if *downloading {
+            return Err("download in progress".to_string());
+        }
+        *downloading = true;
+    }
+    let dir = crate::config_dir().map(|d| d.join("updates"));
+    let result = match dir {
+        None => Err("download failed".to_string()),
+        Some(dir) => {
+            let info_c = info.clone();
+            let path = cx
+                .background_executor()
+                .spawn(async move {
+                    tokio_runtime().block_on(service::download_update_installer(&info_c, &dir))
+                })
+                .await;
+            path.and_then(|p| service::launch_installer(&p))
+        }
+    };
+    if let Ok(mut downloading) = shell.update_downloading.lock() {
+        *downloading = false;
+    }
+    notify_settings_view(cx, shell);
+    result
 }
 
 /// Dismiss the alert overlay if one is showing. Deferred removal: callers
@@ -1442,7 +1713,12 @@ pub(crate) fn refresh_now(cx: &mut App, shell: &Arc<Shell>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{activity_recent_at, settings_initial_size};
+    use super::{
+        activity_recent_at, pending_update_info, settings_initial_size, should_notify_update,
+        update_check_due,
+    };
+    use service::AppSettings;
+    use service::UpdateInfo;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -1453,6 +1729,84 @@ mod tests {
         assert_eq!((w, h), (960.0, 640.0));
         assert!(w > 208.0 + 150.0 + 64.0);
         assert!(h >= 480.0);
+    }
+
+    #[test]
+    fn update_check_due_throttles_to_a_day() {
+        let now = 2_000_000_000;
+        let mut s = AppSettings::default();
+        // Never checked: due.
+        assert!(update_check_due(&s, now));
+        // Checked just now / 23 h ago: not due.
+        s.update_last_checked_at = now;
+        assert!(!update_check_due(&s, now));
+        s.update_last_checked_at = now - 23 * 3600;
+        assert!(!update_check_due(&s, now));
+        // 24 h ago: due again.
+        s.update_last_checked_at = now - 24 * 3600;
+        assert!(update_check_due(&s, now));
+        // Disabled: never due.
+        s.update_checks_enabled = false;
+        s.update_last_checked_at = 0;
+        assert!(!update_check_due(&s, now));
+        // Future/hand-edited timestamp: due, not suppressed forever.
+        s.update_checks_enabled = true;
+        s.update_last_checked_at = now + 86_400;
+        assert!(update_check_due(&s, now));
+    }
+
+    fn update_info(version: &str) -> UpdateInfo {
+        UpdateInfo {
+            version: version.to_string(),
+            tag: format!("v{version}"),
+            html_url: String::new(),
+            asset_url: "https://example.invalid/OmniBar-Setup.exe".to_string(),
+            asset_name: "OmniBar-Setup.exe".to_string(),
+            asset_size: 1,
+            asset_sha256: None,
+        }
+    }
+
+    #[test]
+    fn should_notify_update_dedupes_persisted_and_respects_dismiss() {
+        let info = update_info("2.0.0");
+        let mut s = AppSettings::default();
+        // Never notified: automatic check notifies.
+        assert!(should_notify_update(&s, &info, false));
+        // Already notified (persisted): automatic check stays quiet…
+        s.update_notified_version = Some("2.0.0".to_string());
+        assert!(!should_notify_update(&s, &info, false));
+        // …but a manual re-check may notify again.
+        assert!(should_notify_update(&s, &info, true));
+        // A different version notifies either way.
+        assert!(should_notify_update(&s, &update_info("2.1.0"), false));
+        // Dismissed: never, even manually.
+        s.update_dismissed_version = Some("2.0.0".to_string());
+        assert!(!should_notify_update(&s, &info, true));
+        assert!(!should_notify_update(&s, &info, false));
+    }
+
+    #[test]
+    fn pending_update_info_only_when_newer_than_current() {
+        use service::StoredUpdate;
+        let mut s = AppSettings::default();
+        assert!(pending_update_info(&s, "1.0.0").is_none());
+        s.update_pending = Some(StoredUpdate {
+            version: "2.0.0".to_string(),
+            tag: "v2.0.0".to_string(),
+            html_url: "https://example.invalid/r".to_string(),
+            asset_url: "https://github.com/KaizenSoftwareEC/omnibar/releases/download/v2.0.0/OmniBar-Setup.exe".to_string(),
+            asset_name: "OmniBar-Setup.exe".to_string(),
+            asset_size: 42,
+            asset_sha256: Some("ab".to_string()),
+        });
+        let info = pending_update_info(&s, "1.0.0").expect("newer pending converts");
+        assert_eq!(info.version, "2.0.0");
+        assert_eq!(info.asset_size, 42);
+        assert_eq!(info.asset_sha256.as_deref(), Some("ab"));
+        // No longer newer than the running app: not offered again.
+        assert!(pending_update_info(&s, "2.0.0").is_none());
+        assert!(pending_update_info(&s, "3.0.0").is_none());
     }
 
     #[test]

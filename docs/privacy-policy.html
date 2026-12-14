@@ -23,7 +23,13 @@ The app is a single native GPUI process &mdash; there is no web renderer.</li>
 <li>Network requests go directly from your machine to the provider endpoints:
 <code>api.anthropic.com</code> (Claude usage), <code>chatgpt.com</code> (Codex usage),
 <code>api.kimi.com</code> (Kimi usages), <code>daily-cloudcode-pa.googleapis.com</code>
-(Antigravity quota summary). No other destination receives your credentials.</li>
+(Antigravity quota summary). No other destination receives your credentials.
+The optional app-update check (Settings &rarr; Updates, on by default, can be
+turned off) additionally contacts <code>api.github.com</code> and GitHub's
+release download host to compare the installed version and, when you choose
+to update, download the official installer. It sends only the app version
+string — no credentials or account data — and never installs anything
+without your action.</li>
 <li>Cached snapshots shown as <code>STALE</code> after a failed refresh live only in
 process memory for the current run.</li>
 <li>Deleting a provider entry in <em>Connect accounts</em> removes its secret from the

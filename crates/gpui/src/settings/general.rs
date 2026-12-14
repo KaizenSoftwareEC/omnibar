@@ -457,6 +457,320 @@ impl SettingsView {
             );
         pane
     }
+
+    fn update_last_checked_label(&self, last_checked_at: i64, now_unix: i64) -> String {
+        if last_checked_at <= 0 {
+            return self.t("settings.updateNever");
+        }
+        let diff = (now_unix - last_checked_at).max(0);
+        if diff < 60 {
+            self.t("settings.updateLastCheckedJustNow")
+        } else if diff < 3600 {
+            self.locales.t_repl(
+                &self.lang,
+                "settings.updateLastCheckedMinutes",
+                &[("count", &(diff / 60).to_string())],
+            )
+        } else if diff < 86_400 {
+            self.locales.t_repl(
+                &self.lang,
+                "settings.updateLastCheckedHours",
+                &[("count", &(diff / 3600).to_string())],
+            )
+        } else {
+            self.locales.t_repl(
+                &self.lang,
+                "settings.updateLastCheckedDays",
+                &[("count", &(diff / 86_400).to_string())],
+            )
+        }
+    }
+
+    fn start_update_check(&mut self, cx: &mut Context<Self>) {
+        if self
+            .shell
+            .update_checking
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let shell = self.shell.clone();
+        cx.spawn(async move |this, cx| {
+            let result = crate::shell::check_for_update(cx, &shell, true).await;
+            let _ = this.update(cx, |view, cx| {
+                view.message = Some(match &result {
+                    Ok(Some(info)) => view.locales.t_repl(
+                        &view.lang,
+                        "settings.updateAvailable",
+                        &[("version", &info.version)],
+                    ),
+                    Ok(None) => view.t("settings.updateUpToDate"),
+                    Err(_) => view.t("settings.updateCheckFailed"),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn start_update_install(&mut self, cx: &mut Context<Self>) {
+        if self
+            .shell
+            .update_downloading
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let shell = self.shell.clone();
+        cx.spawn(async move |this, cx| {
+            let result = crate::shell::download_and_install_update(cx, &shell).await;
+            let _ = this.update(cx, |view, cx| {
+                view.message = Some(match &result {
+                    Ok(()) => view.t("settings.updateInstallStarted"),
+                    Err(e)
+                        if e == "download verification failed" || e == "download size mismatch" =>
+                    {
+                        view.t("settings.updateVerifyFailed")
+                    }
+                    Err(_) => view.t("settings.updateDownloadFailed"),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Accent banner shown on every Settings page (except Updates itself)
+    /// while a newer version is known and not dismissed.
+    pub(super) fn update_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let settings = current_settings(&self.state);
+        let info = self.shell.app_update.lock().ok().and_then(|g| g.clone())?;
+        if settings.update_dismissed_version.as_deref() == Some(info.version.as_str()) {
+            return None;
+        }
+        let t = self.tokens();
+        let version = info.version.clone();
+        let downloading = self
+            .shell
+            .update_downloading
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.accent))
+                        .child(self.locales.t_repl(
+                            &self.lang,
+                            "settings.updateBanner",
+                            &[("version", &info.version)],
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("update-banner-install")
+                                .label(self.t(if downloading {
+                                    "settings.updateDownloading"
+                                } else {
+                                    "settings.updateDownloadInstall"
+                                }))
+                                .compact()
+                                .primary()
+                                .on_click(cx.listener(|this, _event, _window, cx| {
+                                    this.start_update_install(cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("update-banner-dismiss")
+                                .label(self.t("settings.updateDismiss"))
+                                .compact()
+                                .secondary()
+                                .on_click(cx.listener(move |this, _event, _window, cx| {
+                                    this.apply(
+                                        SettingsPatch {
+                                            update_dismissed_version: Some(Some(version.clone())),
+                                            ..Default::default()
+                                        },
+                                        cx,
+                                    )
+                                })),
+                        ),
+                ),
+        )
+    }
+
+    pub(super) fn general_updates_pane(&self, cx: &mut Context<Self>) -> Div {
+        let settings = current_settings(&self.state);
+        let t = self.tokens();
+        let info = self.shell.app_update.lock().ok().and_then(|g| g.clone());
+        let checking = self
+            .shell
+            .update_checking
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false);
+        let downloading = self
+            .shell
+            .update_downloading
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false);
+        let failed = self
+            .shell
+            .update_check_failed
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false);
+        let (status_key, status_accent) = if checking {
+            ("settings.updateChecking", false)
+        } else if info.is_some() {
+            ("settings.updateAvailable", true)
+        } else if failed {
+            ("settings.updateCheckFailed", false)
+        } else if settings.update_last_checked_at > 0 {
+            ("settings.updateUpToDate", false)
+        } else {
+            ("settings.updateNoneChecked", false)
+        };
+        let status_text = if let Some(info) = &info {
+            if checking {
+                self.t(status_key)
+            } else {
+                self.locales
+                    .t_repl(&self.lang, status_key, &[("version", &info.version)])
+            }
+        } else {
+            self.t(status_key)
+        };
+        let latest_known = self
+            .shell
+            .update_latest_known_version
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        let mut buttons = div().flex().flex_wrap().gap_2().child(
+            Button::new("update-check-now")
+                .label(self.t(if checking {
+                    "settings.updateChecking"
+                } else {
+                    "settings.updateCheckNow"
+                }))
+                .compact()
+                .primary()
+                .on_click(cx.listener(|this, _event, _window, cx| this.start_update_check(cx))),
+        );
+        if info.is_some() {
+            buttons = buttons.child(
+                Button::new("update-download-install")
+                    .label(self.t(if downloading {
+                        "settings.updateDownloading"
+                    } else {
+                        "settings.updateDownloadInstall"
+                    }))
+                    .compact()
+                    .primary()
+                    .on_click(
+                        cx.listener(|this, _event, _window, cx| this.start_update_install(cx)),
+                    ),
+            );
+        }
+        let mut pane = div().flex().flex_col().gap_3();
+        pane = pane
+            .child(div().text_base().child(self.t("settings.updatesSection")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(self.t("settings.updateCurrentVersion")),
+                    )
+                    .child(div().text_sm().child(env!("CARGO_PKG_VERSION"))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(self.t("settings.updateLatestVersion")),
+                    )
+                    .child(div().text_sm().child(match &info {
+                        Some(info) => info.version.clone(),
+                        None => match &latest_known {
+                            Some(v) => v.clone(),
+                            None => {
+                                if settings.update_last_checked_at > 0 {
+                                    env!("CARGO_PKG_VERSION").to_string()
+                                } else {
+                                    self.t("settings.updateNoneChecked")
+                                }
+                            }
+                        },
+                    })),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(if status_accent { t.accent } else { t.text_dim }))
+                    .child(status_text),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.updateLastChecked")))
+                    .child(div().text_sm().child(self.update_last_checked_label(
+                        settings.update_last_checked_at,
+                        service::now_unix(),
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.updateAutoCheck")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-update-checks")
+                            .checked(settings.update_checks_enabled)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        update_checks_enabled: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(buttons);
+        pane
+    }
+
     pub(super) fn general_panel_pane(&self, cx: &mut Context<Self>) -> Div {
         let settings = current_settings(&self.state);
         let mut pane = div().flex().flex_col().gap_3();
@@ -1306,6 +1620,11 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         alerts_toast_enabled: Some(s.alerts_toast_enabled),
         alerts_sound_enabled: Some(s.alerts_sound_enabled),
         alerts_overlay_enabled: Some(s.alerts_overlay_enabled),
+        update_checks_enabled: Some(s.update_checks_enabled),
+        update_last_checked_at: Some(s.update_last_checked_at),
+        update_dismissed_version: Some(s.update_dismissed_version.clone()),
+        update_notified_version: Some(s.update_notified_version.clone()),
+        update_pending: Some(s.update_pending.clone()),
         alert_session_threshold_percent: Some(s.alert_session_threshold_percent),
         alert_weekly_threshold_percent: Some(s.alert_weekly_threshold_percent),
         provider_thresholds: Some(s.provider_thresholds.clone()),

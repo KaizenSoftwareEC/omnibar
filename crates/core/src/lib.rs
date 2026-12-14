@@ -10,6 +10,7 @@ pub mod auth;
 pub mod history;
 pub mod pace;
 pub mod providers;
+pub mod updates;
 use std::fmt;
 use std::sync::Mutex;
 

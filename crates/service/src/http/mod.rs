@@ -77,7 +77,7 @@ pub(crate) fn shared_http_client() -> reqwest::Client {
         .get_or_init(|| {
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(15))
-                .user_agent("OmniBar/0.1.0")
+                .user_agent(format!("OmniBar/{}", env!("CARGO_PKG_VERSION")))
                 .build()
                 .unwrap_or_default()
         })
@@ -319,11 +319,16 @@ pub(crate) fn parse_split_credential(
 
 mod antigravity;
 mod kimi;
+mod updates;
 
 pub(crate) use antigravity::{
     antigravity_client_credentials, antigravity_code_payload_env, antigravity_refresh_payload_env,
 };
 pub(crate) use kimi::{kimi_api_base, kimi_auth_base};
+pub use updates::{
+    download_update_installer, fetch_latest_release_state, fetch_latest_update, launch_installer,
+    LatestReleaseState, UpdateInfo,
+};
 
 /// Exchange a refresh token for a fresh TokenSet (Claude/Kimi/Codex endpoints).
 /// Providers that do not return a new refresh token keep the previous one.

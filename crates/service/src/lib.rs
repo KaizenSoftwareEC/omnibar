@@ -17,7 +17,10 @@ mod settings;
 mod state;
 
 pub use fonts::list_fonts;
-pub use http::{account_slot_available, store_tokens_for};
+pub use http::{
+    account_slot_available, download_update_installer, fetch_latest_release_state,
+    fetch_latest_update, launch_installer, store_tokens_for, LatestReleaseState, UpdateInfo,
+};
 pub use login::{
     auth_login_status, cancel_login, complete_claude_login, start_antigravity_login,
     start_claude_login, start_codex_login, start_kimi_login, KimiStartInfo,
@@ -25,7 +28,7 @@ pub use login::{
 pub use pipeline::{compute_snapshots, compute_snapshots_fresh, now_unix};
 pub use settings::{
     canonical_hotkey_combo, current_settings, current_theme_id, import_settings, settings_update,
-    settings_version, AccountMeta, AppSettings, ProviderAlertSetting, SettingsPatch, WidgetLayer,
-    MAX_ACCOUNTS_PER_PROVIDER, REFRESH_INTERVAL_CHOICES,
+    settings_version, AccountMeta, AppSettings, ProviderAlertSetting, SettingsPatch, StoredUpdate,
+    WidgetLayer, MAX_ACCOUNTS_PER_PROVIDER, REFRESH_INTERVAL_CHOICES,
 };
 pub use state::{credential_expiries, AppState, PendingAuth};
