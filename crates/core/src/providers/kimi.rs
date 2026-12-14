@@ -83,22 +83,37 @@ pub fn parse_kimi_usage(v: &Value, now: i64) -> Result<ProviderSnapshot, ParseEr
             }
         }
     }
+    // `usage`/`totalQuota` carry no duration: their kind is told by the
+    // reset horizon. Live evidence (history.jsonl): limits[] has ONE
+    // entry (the 5h window, duration 300) and `usage` is the second
+    // window whose reset lands ~6d20h out — the old parser hardcoded
+    // `usage` as window.5h (the duplicate "5 horas" bar), and deduping
+    // it against the limits 5h window dropped the weekly bar entirely.
+    // A reset more than 6h out (a 5h window can never reset later than
+    // that) and at most 8d out is the weekly window.
+    let kind_by_reset = |u: &Value| -> Option<(&'static str, &'static str, Option<u64>)> {
+        let reset_in = u
+            .get("resetTime")
+            .or_else(|| u.get("reset_time"))
+            .and_then(parse_instant)
+            .map(|r| r - now)?;
+        if (6 * 3_600..=8 * 86_400).contains(&reset_in) {
+            Some(("7d", "window.7d", Some(604_800)))
+        } else {
+            None
+        }
+    };
     if let Some(usage) = v.get("usage") {
-        add_usage(&mut snap, usage, "5h", "window.5h", Some(18_000));
+        let (id, label, secs) = kind_by_reset(usage).unwrap_or(("5h", "window.5h", Some(18_000)));
+        add_usage(&mut snap, usage, id, label, secs);
     }
     if let Some(total) = v.get("totalQuota").or_else(|| v.get("total_quota")) {
-        // On this plan the total quota is the weekly quota: when its
-        // reset lands 2-8 days out it is the 7-day window, not a generic
-        // total (and certainly not another 5h window).
-        let reset_in = total
-            .get("resetTime")
-            .or_else(|| total.get("reset_time"))
-            .and_then(parse_instant)
-            .map(|r| r - now);
-        if reset_in.is_some_and(|d| (2 * 86_400..=8 * 86_400).contains(&d)) {
-            add_usage(&mut snap, total, "7d", "window.7d", Some(604_800));
-        } else {
-            add_usage(&mut snap, total, "total", "window.total", None);
+        // Same inference: on this plan the total quota is the weekly
+        // quota when its reset lands days out, not a generic total
+        // (and certainly not another 5h window).
+        match kind_by_reset(total) {
+            Some((id, label, secs)) => add_usage(&mut snap, total, id, label, secs),
+            None => add_usage(&mut snap, total, "total", "window.total", None),
         }
     }
     // Weekly first, 5h below — same order Antigravity shows, regardless

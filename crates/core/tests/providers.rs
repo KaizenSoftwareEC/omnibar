@@ -132,6 +132,30 @@ fn kimi_limits_weekly_first_and_not_mislabeled_as_5h() {
 }
 
 #[test]
+fn kimi_usage_with_weekly_reset_is_7d_not_duplicate_5h() {
+    // Live payload shape (history.jsonl evidence): limits[] carries only
+    // the 5h window (duration 300, no unit); `usage` is the second
+    // window and its reset lands ~6d20h out. Hardcoding usage as 5h
+    // produced the duplicate "5 horas" bar; deduping it against the
+    // limits 5h window dropped the weekly bar entirely.
+    let v = json!({
+        "limits": [
+            {"window": {"duration": 300}, "detail": {"limit": 100, "used": 10, "resetTime": NOW + 3600}}
+        ],
+        "usage": {"limit": 1000, "used": 900, "resetTime": NOW + 6 * 86400 + 20 * 3600}
+    });
+    let snap = parse_kimi_usage(&v, NOW).unwrap();
+    assert_eq!(snap.windows.len(), 2);
+    assert_eq!(snap.windows[0].id, "7d");
+    assert_eq!(snap.windows[0].label, "window.7d");
+    assert_eq!(snap.windows[0].window_seconds, Some(604800));
+    assert!((snap.windows[0].used_percent - 90.0).abs() < 1e-9);
+    assert_eq!(snap.windows[1].id, "5h");
+    assert_eq!(snap.windows[1].label, "window.5h");
+    assert_eq!(snap.windows[1].window_seconds, Some(18000));
+}
+
+#[test]
 fn antigravity_groups_remaining_fraction() {
     let v = json!({
         "groups": [
