@@ -206,6 +206,28 @@ impl Default for AccountMeta {
     }
 }
 
+/// Where a `Local` provider account's credential came from (S3). Stored in
+/// `AppSettings::local_accounts` keyed by `local_account_key` so `AccountMeta`
+/// and older settings files stay untouched. Never holds secret material.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LocalAccountSource {
+    /// Connector id ("opencode").
+    pub connector: String,
+    /// Environment id ("windows" or "wsl:<distro>").
+    pub environment: String,
+    /// OpenCode integration id (e.g. "kimi-code-plan-global").
+    pub integration_id: String,
+    /// OpenCode credential connection id (e.g. "cred_...").
+    pub connection_id: String,
+    /// Vault id of the remote provider whose quota API is queried.
+    pub upstream: String,
+}
+
+/// Settings key for a local account's source metadata.
+pub fn local_account_key(provider: ProviderId, account_id: &str) -> String {
+    format!("{}:{account_id}", provider.vault_id())
+}
+
 /// User configuration persisted next to the app (`settings.json` in the OS
 /// config dir). The frontend mirrors language/theme from here so the tray
 /// menu, widget and panel always agree.
@@ -298,6 +320,9 @@ pub struct AppSettings {
     /// in the OS vault). Empty means the legacy implicit "default" account.
     #[serde(default)]
     pub provider_accounts: Vec<AccountMeta>,
+    /// Source metadata for `Local` provider accounts (e.g. OpenCode).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub local_accounts: std::collections::BTreeMap<String, LocalAccountSource>,
     pub alert_threshold_percent: f64,
     /// Windows toast on threshold breach (ROADMAP §1). Default on.
     #[serde(default = "default_true")]
@@ -444,6 +469,7 @@ impl Default for AppSettings {
             hotkey_cycle_combo: DEFAULT_CYCLE_HOTKEY.to_string(),
             kimi_international: false,
             provider_accounts: Vec::new(),
+            local_accounts: std::collections::BTreeMap::new(),
             alert_threshold_percent: 20.0,
             alerts_toast_enabled: true,
             alerts_sound_enabled: false,
@@ -648,6 +674,34 @@ impl AppSettings {
                 kept.push(a);
             }
             self.provider_accounts = kept;
+        }
+        {
+            // Local source metadata follows the account registry: orphaned,
+            // non-OpenCode or malformed entries are dropped on load/patch.
+            let registered: std::collections::HashSet<(&str, &str)> = self
+                .provider_accounts
+                .iter()
+                .map(|a| (a.provider.as_str(), a.id.as_str()))
+                .collect();
+            self.local_accounts.retain(|key, src| {
+                let Some((vault, account_id)) = key.split_once(':') else {
+                    return false;
+                };
+                if vault != ProviderId::OpenCode.vault_id()
+                    || !registered.contains(&(vault, account_id))
+                    || src.connector != "opencode"
+                    || core::connectors::opencode::OpenCodeEnvironment::from_id(&src.environment)
+                        .is_none()
+                    || src.integration_id.trim().is_empty()
+                    || src.integration_id.chars().count() > 128
+                    || src.connection_id.chars().count() > 128
+                {
+                    return false;
+                }
+                ProviderId::all_ordered()
+                    .iter()
+                    .any(|p| p.kind() == core::ProviderKind::Remote && p.vault_id() == src.upstream)
+            });
         }
         if !self.alert_threshold_percent.is_finite() {
             self.alert_threshold_percent = 20.0;
@@ -873,6 +927,7 @@ pub struct SettingsPatch {
     pub hotkey_cycle_combo: Option<String>,
     pub kimi_international: Option<bool>,
     pub provider_accounts: Option<Vec<AccountMeta>>,
+    pub local_accounts: Option<std::collections::BTreeMap<String, LocalAccountSource>>,
     pub alert_threshold_percent: Option<f64>,
     pub alerts_toast_enabled: Option<bool>,
     pub alerts_sound_enabled: Option<bool>,
@@ -1013,6 +1068,9 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     if let Some(v) = patch.provider_accounts {
         updated.provider_accounts = v;
     }
+    if let Some(v) = patch.local_accounts {
+        updated.local_accounts = v;
+    }
     if let Some(alert_threshold_percent) = patch.alert_threshold_percent {
         updated.alert_threshold_percent = alert_threshold_percent;
     }
@@ -1120,6 +1178,60 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn local_accounts_keep_only_valid_registered_opencode_sources() {
+        let mut s = AppSettings::default();
+        s.provider_accounts = vec![AccountMeta {
+            provider: "opencode".into(),
+            id: "acc-0123456789abcdef".into(),
+            label: Some("Kimi · WSL".into()),
+            widget_hidden: false,
+        }];
+        let valid = LocalAccountSource {
+            connector: "opencode".into(),
+            environment: "wsl:Ubuntu".into(),
+            integration_id: "kimi-code-plan-global".into(),
+            connection_id: "cred_01".into(),
+            upstream: "kimi".into(),
+        };
+        s.local_accounts.insert(
+            local_account_key(ProviderId::OpenCode, "acc-0123456789abcdef"),
+            valid.clone(),
+        );
+        // Orphaned account, non-local provider, bad upstream and bad distro id.
+        for (key, mut src) in [
+            ("opencode:acc-ffffffffffffffff".to_string(), valid.clone()),
+            ("kimi:default".to_string(), valid.clone()),
+            ("opencode:bad-upstream".to_string(), {
+                let mut v = valid.clone();
+                v.upstream = "opencode".into();
+                v
+            }),
+            ("opencode:bad-env".to_string(), {
+                let mut v = valid.clone();
+                v.environment = "wsl:".into();
+                v
+            }),
+        ] {
+            if key == "opencode:bad-upstream" || key == "opencode:bad-env" {
+                s.provider_accounts.push(AccountMeta {
+                    provider: "opencode".into(),
+                    id: key.trim_start_matches("opencode:").into(),
+                    label: None,
+                    widget_hidden: false,
+                });
+            }
+            src.connector = "opencode".into();
+            s.local_accounts.insert(key, src);
+        }
+        let n = s.normalized();
+        assert_eq!(n.local_accounts.len(), 1);
+        assert_eq!(
+            n.local_accounts.get("opencode:acc-0123456789abcdef"),
+            Some(&valid)
+        );
+    }
 
     #[test]
     fn alert_defaults_toast_and_overlay_on_sound_off() {

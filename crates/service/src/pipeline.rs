@@ -47,7 +47,40 @@ pub(crate) fn login_hint(provider: ProviderId) -> &'static str {
         ProviderId::Codex => "detail.loginCodex",
         ProviderId::Kimi => "detail.loginKimi",
         ProviderId::Antigravity => "detail.loginAntigravity",
+        ProviderId::OpenCode => "detail.loginOpenCode",
     }
+}
+
+/// Local accounts never rotate OAuth refresh tokens in place (SECURITY.md):
+/// rotating a refresh token shared with OpenCode could invalidate the user's
+/// OpenCode session. Expired local imports are renewed by explicit re-import.
+pub(crate) fn allows_in_place_refresh(provider: ProviderId) -> bool {
+    provider.kind() == core::ProviderKind::Remote
+}
+
+/// Resolve a `Local` provider account to the remote provider whose quota API
+/// it queries, plus its Kimi region override (`.ai` vs `.com`).
+fn upstream_fetch_target(
+    state: &AppState,
+    provider: ProviderId,
+    account_id: &str,
+    kimi_international: bool,
+) -> (ProviderId, bool) {
+    if provider != ProviderId::OpenCode {
+        return (provider, kimi_international);
+    }
+    let settings = crate::settings::current_settings(state);
+    let key = crate::settings::local_account_key(provider, account_id);
+    let Some(source) = settings.local_accounts.get(&key) else {
+        return (provider, kimi_international);
+    };
+    let upstream = ProviderId::all_ordered()
+        .into_iter()
+        .find(|p| p.kind() == core::ProviderKind::Remote && p.vault_id() == source.upstream)
+        .unwrap_or(provider);
+    let kimi_intl = core::connectors::opencode::kimi_international_for(&source.integration_id)
+        .unwrap_or(kimi_international);
+    (upstream, kimi_intl)
 }
 
 #[derive(Debug)]
@@ -70,6 +103,9 @@ pub(crate) async fn fetch_live(
     token: &str,
     kimi_international: bool,
 ) -> Result<ProviderSnapshot, FetchError> {
+    let requested = provider;
+    let (provider, kimi_international) =
+        upstream_fetch_target(state, provider, account_id, kimi_international);
     let now = now_unix();
     let (status_code, retry_after, body): (u16, Option<u64>, Value) = match provider {
         ProviderId::Claude => {
@@ -131,6 +167,11 @@ pub(crate) async fn fetch_live(
             let body = resp.json::<Value>().await.unwrap_or(Value::Null);
             (sc, ra, body)
         }
+        // `upstream_fetch_target` maps OpenCode accounts to their remote
+        // provider above; an unmapped local account fails closed.
+        ProviderId::OpenCode => {
+            return Err(FetchError::Unavailable("detail.invalidResponse", None));
+        }
     };
 
     match status_code {
@@ -153,6 +194,9 @@ pub(crate) async fn fetch_live(
         ProviderId::Codex => parse_codex_usage(&body, now),
         ProviderId::Kimi => parse_kimi_usage(&body, now),
         ProviderId::Antigravity => parse_antigravity_quota(&body, None, now),
+        ProviderId::OpenCode => {
+            return Err(FetchError::Unavailable("detail.invalidResponse", None));
+        }
     };
     let mut snap = parsed.map_err(|_| FetchError::Unavailable("detail.invalidResponse", None))?;
     if provider == ProviderId::Antigravity {
@@ -183,6 +227,7 @@ pub(crate) async fn fetch_live(
             }
         }
     }
+    snap.provider = requested;
     Ok(snap)
 }
 
@@ -331,30 +376,32 @@ pub(crate) async fn resolve_snapshot(
     {
         Ok(snap) => accept_snapshot(state, stamp(snap)),
         Err(FetchError::AuthExpired) => {
-            if let Some(refresh) = stored.refresh_token.clone() {
-                if let Ok(tokens) = refresh_provider(
-                    provider,
-                    &refresh,
-                    crate::http::kimi_auth_base(kimi_international),
-                )
-                .await
-                {
-                    let _ = store_tokens_for(state, provider, account_id, &tokens);
-                    return match fetch_live(
-                        state,
-                        account_id,
-                        client,
+            if allows_in_place_refresh(provider) {
+                if let Some(refresh) = stored.refresh_token.clone() {
+                    if let Ok(tokens) = refresh_provider(
                         provider,
-                        &tokens.access_token,
-                        kimi_international,
+                        &refresh,
+                        crate::http::kimi_auth_base(kimi_international),
                     )
                     .await
                     {
-                        Ok(snap) => accept_snapshot(state, stamp(snap)),
-                        Err(e) => {
-                            snapshot_from_error(state, provider, account_id, account_label, e)
-                        }
-                    };
+                        let _ = store_tokens_for(state, provider, account_id, &tokens);
+                        return match fetch_live(
+                            state,
+                            account_id,
+                            client,
+                            provider,
+                            &tokens.access_token,
+                            kimi_international,
+                        )
+                        .await
+                        {
+                            Ok(snap) => accept_snapshot(state, stamp(snap)),
+                            Err(e) => {
+                                snapshot_from_error(state, provider, account_id, account_label, e)
+                            }
+                        };
+                    }
                 }
             }
             snapshot_from_error(
@@ -491,6 +538,28 @@ pub(crate) fn parse_provider(s: &str) -> Result<ProviderId, String> {
         "claude" => Ok(ProviderId::Claude),
         "codex" => Ok(ProviderId::Codex),
         "kimi" => Ok(ProviderId::Kimi),
+        "opencode" => Ok(ProviderId::OpenCode),
         other => Err(format!("unknown provider: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opencode_parses_and_never_refreshes_in_place() {
+        assert_eq!(parse_provider("opencode"), Ok(ProviderId::OpenCode));
+        assert_eq!(parse_provider("OpenCode"), Ok(ProviderId::OpenCode));
+        assert!(!allows_in_place_refresh(ProviderId::OpenCode));
+        for p in [
+            ProviderId::Antigravity,
+            ProviderId::Claude,
+            ProviderId::Codex,
+            ProviderId::Kimi,
+        ] {
+            assert!(allows_in_place_refresh(p));
+        }
+        assert_eq!(login_hint(ProviderId::OpenCode), "detail.loginOpenCode");
     }
 }

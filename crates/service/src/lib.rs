@@ -9,6 +9,7 @@
 //! `SecretStore`, snapshots handed out are sanitized
 //! (`ProviderSnapshot`), and nothing secret is logged or serialized.
 
+mod connectors;
 mod fonts;
 mod http;
 mod login;
@@ -16,6 +17,9 @@ mod pipeline;
 mod settings;
 mod state;
 
+pub use connectors::opencode::{
+    discover_opencode, import_opencode_accounts, OpenCodeDiscoveredAccount, OpenCodeImportRequest,
+};
 pub use fonts::list_fonts;
 pub use http::{
     account_slot_available, download_update_installer, fetch_latest_release_state,
@@ -27,8 +31,9 @@ pub use login::{
 };
 pub use pipeline::{compute_snapshots, compute_snapshots_fresh, now_unix};
 pub use settings::{
-    canonical_hotkey_combo, current_settings, current_theme_id, import_settings, settings_update,
-    settings_version, AccountMeta, AppSettings, ProviderAlertSetting, SettingsPatch, StoredUpdate,
-    WidgetLayer, MAX_ACCOUNTS_PER_PROVIDER, REFRESH_INTERVAL_CHOICES,
+    canonical_hotkey_combo, current_settings, current_theme_id, import_settings, local_account_key,
+    settings_update, settings_version, AccountMeta, AppSettings, LocalAccountSource,
+    ProviderAlertSetting, SettingsPatch, StoredUpdate, WidgetLayer, MAX_ACCOUNTS_PER_PROVIDER,
+    REFRESH_INTERVAL_CHOICES,
 };
 pub use state::{credential_expiries, AppState, PendingAuth};

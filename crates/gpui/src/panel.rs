@@ -29,6 +29,7 @@ pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
     static CLAUDE: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
     static CODEX: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
     static KIMI: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    static OPENCODE: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
     let (bytes, cache): (&[u8], &std::sync::OnceLock<std::sync::Arc<gpui::Image>>) = match id {
         ProviderId::Antigravity => (
             include_bytes!("../assets/providers/antigravity.svg"),
@@ -37,6 +38,10 @@ pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
         ProviderId::Claude => (include_bytes!("../assets/providers/claude.svg"), &CLAUDE),
         ProviderId::Codex => (include_bytes!("../assets/providers/codex.svg"), &CODEX),
         ProviderId::Kimi => (include_bytes!("../assets/providers/kimi.svg"), &KIMI),
+        ProviderId::OpenCode => (
+            include_bytes!("../assets/providers/opencode.svg"),
+            &OPENCODE,
+        ),
     };
     let image = cache.get_or_init(|| {
         std::sync::Arc::new(gpui::Image::from_bytes(

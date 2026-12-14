@@ -1,19 +1,35 @@
 use core::{
-    configured_panel_snapshots, sort_snapshots, MemorySecretStore, ProviderId, ProviderSnapshot,
-    QuotaWindow, SecretStore, SnapshotStatus,
+    configured_panel_snapshots, sort_snapshots, MemorySecretStore, ProviderId, ProviderKind,
+    ProviderSnapshot, QuotaWindow, SecretStore, SnapshotStatus,
 };
 
 #[test]
-fn all_ordered_is_alphabetical_antigravity_claude_codex_kimi() {
+fn all_ordered_is_alphabetical_with_opencode_last() {
     assert_eq!(
         ProviderId::all_ordered(),
         [
             ProviderId::Antigravity,
             ProviderId::Claude,
             ProviderId::Codex,
-            ProviderId::Kimi
+            ProviderId::Kimi,
+            ProviderId::OpenCode,
         ]
     );
+}
+
+#[test]
+fn provider_kind_splits_remote_and_local() {
+    for p in [
+        ProviderId::Antigravity,
+        ProviderId::Claude,
+        ProviderId::Codex,
+        ProviderId::Kimi,
+    ] {
+        assert_eq!(p.kind(), ProviderKind::Remote);
+    }
+    assert_eq!(ProviderId::OpenCode.kind(), ProviderKind::Local);
+    assert_eq!(ProviderId::OpenCode.display_name(), "OpenCode");
+    assert_eq!(ProviderId::OpenCode.vault_id(), "opencode");
 }
 
 #[test]
@@ -33,6 +49,7 @@ fn sort_snapshots_orders_by_display_name() {
         detail_value: None,
     };
     let mut snaps = vec![
+        mk(ProviderId::OpenCode),
         mk(ProviderId::Kimi),
         mk(ProviderId::Claude),
         mk(ProviderId::Antigravity),
@@ -46,7 +63,8 @@ fn sort_snapshots_orders_by_display_name() {
             ProviderId::Antigravity,
             ProviderId::Claude,
             ProviderId::Codex,
-            ProviderId::Kimi
+            ProviderId::Kimi,
+            ProviderId::OpenCode,
         ]
     );
 }

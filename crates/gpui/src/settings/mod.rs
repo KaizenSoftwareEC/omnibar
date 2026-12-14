@@ -947,6 +947,9 @@ impl SettingsView {
                         ProviderId::Kimi => {
                             start_kimi_login(&st, &acc).await.map(|info| info.user_code)
                         }
+                        // Local providers import from on-disk tools instead
+                        // of running a cloud OAuth flow (wired in T3).
+                        ProviderId::OpenCode => Err("detail.loginOpenCode".to_string()),
                     }
                 })
                 .await;
