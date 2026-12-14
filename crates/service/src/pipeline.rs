@@ -51,36 +51,10 @@ pub(crate) fn login_hint(provider: ProviderId) -> &'static str {
     }
 }
 
-/// Local accounts never rotate OAuth refresh tokens in place (SECURITY.md):
-/// rotating a refresh token shared with OpenCode could invalidate the user's
-/// OpenCode session. Expired local imports are renewed by explicit re-import.
+/// Local accounts read on-disk tool data only and never hold OAuth refresh
+/// tokens to rotate against a provider's token endpoint.
 pub(crate) fn allows_in_place_refresh(provider: ProviderId) -> bool {
     provider.kind() == core::ProviderKind::Remote
-}
-
-/// Resolve a `Local` provider account to the remote provider whose quota API
-/// it queries, plus its Kimi region override (`.ai` vs `.com`).
-fn upstream_fetch_target(
-    state: &AppState,
-    provider: ProviderId,
-    account_id: &str,
-    kimi_international: bool,
-) -> (ProviderId, bool) {
-    if provider != ProviderId::OpenCode {
-        return (provider, kimi_international);
-    }
-    let settings = crate::settings::current_settings(state);
-    let key = crate::settings::local_account_key(provider, account_id);
-    let Some(source) = settings.local_accounts.get(&key) else {
-        return (provider, kimi_international);
-    };
-    let upstream = ProviderId::all_ordered()
-        .into_iter()
-        .find(|p| p.kind() == core::ProviderKind::Remote && p.vault_id() == source.upstream)
-        .unwrap_or(provider);
-    let kimi_intl = core::connectors::opencode::kimi_international_for(&source.integration_id)
-        .unwrap_or(kimi_international);
-    (upstream, kimi_intl)
 }
 
 #[derive(Debug)]
@@ -103,9 +77,6 @@ pub(crate) async fn fetch_live(
     token: &str,
     kimi_international: bool,
 ) -> Result<ProviderSnapshot, FetchError> {
-    let requested = provider;
-    let (provider, kimi_international) =
-        upstream_fetch_target(state, provider, account_id, kimi_international);
     let now = now_unix();
     let (status_code, retry_after, body): (u16, Option<u64>, Value) = match provider {
         ProviderId::Claude => {
@@ -167,8 +138,7 @@ pub(crate) async fn fetch_live(
             let body = resp.json::<Value>().await.unwrap_or(Value::Null);
             (sc, ra, body)
         }
-        // `upstream_fetch_target` maps OpenCode accounts to their remote
-        // provider above; an unmapped local account fails closed.
+        // Local providers never query remote quota endpoints.
         ProviderId::OpenCode => {
             return Err(FetchError::Unavailable("detail.invalidResponse", None));
         }
@@ -227,7 +197,6 @@ pub(crate) async fn fetch_live(
             }
         }
     }
-    snap.provider = requested;
     Ok(snap)
 }
 
@@ -350,28 +319,18 @@ pub(crate) async fn resolve_snapshot(
     let stamp = |mut snap: ProviderSnapshot| -> ProviderSnapshot {
         snap.account_id = account_id.to_string();
         snap.account_label = account_label.clone();
-        // Local imports intentionally drop the shared refresh token, so the
-        // recorded source method is the truthful badge ("oauth" vs "key").
-        let recorded_method = if provider.kind() == core::ProviderKind::Local {
-            let settings = crate::settings::current_settings(state);
-            settings
-                .local_accounts
-                .get(&crate::settings::local_account_key(provider, account_id))
-                .map(|s| s.auth_method.clone())
-                .filter(|m| matches!(m.as_str(), "oauth" | "key"))
-        } else {
-            None
-        };
-        let inferred = if stored
-            .refresh_token
-            .as_deref()
-            .is_some_and(|r| !r.is_empty())
-        {
-            "oauth"
-        } else {
-            "key"
-        };
-        snap.auth_method = Some(recorded_method.unwrap_or_else(|| inferred.to_string()));
+        snap.auth_method = Some(
+            if stored
+                .refresh_token
+                .as_deref()
+                .is_some_and(|r| !r.is_empty())
+            {
+                "oauth"
+            } else {
+                "key"
+            }
+            .to_string(),
+        );
         snap
     };
     match fetch_live(
@@ -477,11 +436,18 @@ async fn compute_snapshots_inner(state: &AppState) -> Vec<ProviderSnapshot> {
     // emitted snapshots follow the user's account order across
     // providers. Shared state touched by concurrent resolves (snapshot
     // cache, history, settings) is mutex-guarded.
-    struct Job {
-        provider: ProviderId,
-        account_id: String,
-        account_label: Option<String>,
-        stored: core::auth::StoredCredential,
+    enum Job {
+        Remote {
+            provider: ProviderId,
+            account_id: String,
+            account_label: Option<String>,
+            stored: core::auth::StoredCredential,
+        },
+        Local {
+            account_id: String,
+            account_label: Option<String>,
+            source: crate::settings::LocalAccountSource,
+        },
     }
     let global = settings
         .resolved_accounts_global(&|p| crate::state::has_stored_credential(state, p, "default"));
@@ -490,10 +456,32 @@ async fn compute_snapshots_inner(state: &AppState) -> Vec<ProviderSnapshot> {
     let mut covered: std::collections::HashSet<ProviderId> = Default::default();
     for (provider, account_id, account_label) in &global {
         covered.insert(*provider);
+        if provider.kind() == core::ProviderKind::Local {
+            // Local accounts read on-disk tool data (never the OS vault).
+            let key = crate::settings::local_account_key(*provider, account_id);
+            match settings.local_accounts.get(&key) {
+                Some(source) => {
+                    slots.push(None);
+                    jobs.push(Job::Local {
+                        account_id: account_id.clone(),
+                        account_label: account_label.clone(),
+                        source: source.clone(),
+                    });
+                }
+                None => slots.push(Some(empty_snapshot(
+                    *provider,
+                    account_id,
+                    account_label.clone(),
+                    SnapshotStatus::AuthRequired,
+                    login_hint(*provider),
+                ))),
+            }
+            continue;
+        }
         match crate::state::load_stored_credential(state, *provider, account_id) {
             Some(stored) => {
                 slots.push(None);
-                jobs.push(Job {
+                jobs.push(Job::Remote {
                     provider: *provider,
                     account_id: account_id.clone(),
                     account_label: account_label.clone(),
@@ -510,14 +498,41 @@ async fn compute_snapshots_inner(state: &AppState) -> Vec<ProviderSnapshot> {
         }
     }
     let resolved = futures::future::join_all(jobs.iter().map(|job| {
-        resolve_snapshot(
-            state,
-            &client,
-            job.provider,
-            &job.account_id,
-            job.account_label.clone(),
-            &job.stored,
-        )
+        let client = &client;
+        async move {
+            match job {
+                Job::Remote {
+                    provider,
+                    account_id,
+                    account_label,
+                    stored,
+                } => {
+                    resolve_snapshot(
+                        state,
+                        client,
+                        *provider,
+                        account_id,
+                        account_label.clone(),
+                        stored,
+                    )
+                    .await
+                }
+                Job::Local {
+                    account_id,
+                    account_label,
+                    source,
+                } => {
+                    crate::connectors::opencode::fetch_local_snapshot(
+                        state,
+                        account_id,
+                        account_label.clone(),
+                        source,
+                        false,
+                    )
+                    .await
+                }
+            }
+        }
     }))
     .await;
     let mut resolved_iter = resolved.into_iter();
@@ -571,79 +586,5 @@ mod tests {
             assert!(allows_in_place_refresh(p));
         }
         assert_eq!(login_hint(ProviderId::OpenCode), "detail.loginOpenCode");
-    }
-
-    #[test]
-    fn opencode_upstream_routing_region_and_vault_roundtrip() {
-        use crate::settings::{local_account_key, AccountMeta, AppSettings, LocalAccountSource};
-        let mk = |acc: &str, integ: &str, upstream: &str, intl: bool| {
-            let st = crate::state::AppState::new();
-            let mut s = AppSettings::default();
-            s.kimi_international = intl;
-            s.provider_accounts.push(AccountMeta {
-                provider: "opencode".into(),
-                id: acc.into(),
-                label: None,
-                widget_hidden: false,
-            });
-            s.local_accounts.insert(
-                local_account_key(ProviderId::OpenCode, acc),
-                LocalAccountSource {
-                    connector: "opencode".into(),
-                    environment: "wsl:Ubuntu".into(),
-                    integration_id: integ.into(),
-                    connection_id: "c1".into(),
-                    upstream: upstream.into(),
-                    auth_method: "oauth".into(),
-                },
-            );
-            *st.settings.lock().unwrap() = s.normalized();
-            st
-        };
-        let st = mk("acc-g", "kimi-code-plan-global", "kimi", false);
-        assert_eq!(
-            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-g", false),
-            (ProviderId::Kimi, true)
-        );
-        let st = mk("acc-c", "kimi-code-plan", "kimi", true);
-        assert_eq!(
-            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-c", true),
-            (ProviderId::Kimi, false)
-        );
-        let st = mk("acc-gen", "kimi", "kimi", true);
-        assert_eq!(
-            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-gen", true),
-            (ProviderId::Kimi, true)
-        );
-        assert_eq!(
-            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-gen", false),
-            (ProviderId::Kimi, false)
-        );
-        let st = mk("acc-cl", "anthropic", "claude", false);
-        assert_eq!(
-            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-cl", true),
-            (ProviderId::Claude, true)
-        );
-        let st = crate::state::AppState::new();
-        assert_eq!(
-            upstream_fetch_target(&st, ProviderId::OpenCode, "missing", false),
-            (ProviderId::OpenCode, false)
-        );
-        assert_eq!(
-            upstream_fetch_target(&st, ProviderId::Kimi, "default", true),
-            (ProviderId::Kimi, true)
-        );
-
-        let secret = core::connectors::opencode::OpenCodeSecret::OAuth {
-            access: "at-xyz".into(),
-            expires_ms: Some(1_761_735_358_000),
-        };
-        let ts = secret.into_token_set();
-        let (entry, refresh_entry) = crate::http::token_storage_parts(&ts);
-        assert!(refresh_entry.is_none());
-        let parsed = core::auth::parse_stored_secret(&entry);
-        assert_eq!(parsed.refresh_token, None);
-        assert_eq!(parsed.expires_at_unix, Some(1_761_735_358));
-        assert!(!allows_in_place_refresh(ProviderId::OpenCode));
     }
 }

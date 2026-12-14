@@ -1,19 +1,20 @@
-//! Pure parsers for OpenCode's local credential surface (Windows + WSL).
+//! Pure parsers and snapshot builder for OpenCode's LOCAL usage surface
+//! (Windows + WSL), with no credential export or third-party API calls.
 //!
-//! OpenCode v2 stores credentials in SQLite and exposes them through
-//! `opencode auth list --format json` (secret-free metadata) and
-//! `opencode auth export <integrationID>` (JSON including secrets). Legacy
-//! OpenCode v1 wrote `~/.local/share/opencode/auth.json`.
+//! Verified against OpenCode v2.5.1 `/openapi.json`:
+//! - `opencode api GET /api/experimental/usage/limits` returns OpenCode Go
+//!   meters (`rolling` = 5h, `weekly` = 7d, `monthly` = 30d) and Console
+//!   budgets when signed in to an OpenCode Console workspace, or
+//!   `{"location": ..., "data": null}` when signed out.
+//! - `opencode stats --json --days N` returns local token/cost usage from
+//!   `opencode.db` without requiring any sign-in.
 //!
-//! Security invariant (SECURITY.md): OAuth refresh tokens from OpenCode are
-//! never copied into OmniBar's vault — rotating a shared refresh token can
-//! invalidate OpenCode's own session. The wire structs below intentionally
-//! omit `refresh`, so deserialization discards it immediately.
+//! OpenCode does NOT store third-party provider (Kimi/Claude/Codex) quota
+//! percentages locally, so this module never fabricates quota bars from
+//! token counts.
 
-use crate::auth::TokenSet;
-use crate::ProviderId;
+use crate::{Balance, ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
 use serde::Deserialize;
-use std::collections::BTreeMap;
 
 /// Where an OpenCode installation was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,8 +54,9 @@ impl OpenCodeEnvironment {
     }
 }
 
-/// Decode `wsl.exe -l -q` output (UTF-16LE on Windows, with or without BOM).
-/// Empty lines and Docker Desktop's internal utility distros are skipped.
+/// Decode `wsl.exe -l -q` / `wsl.exe -l --running -q` output (UTF-16LE on
+/// Windows, with or without BOM). Empty lines and Docker Desktop's internal
+/// utility distros are skipped.
 pub fn parse_wsl_distro_list(bytes: &[u8]) -> Vec<String> {
     let body = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
     let units: Vec<u16> = body
@@ -80,258 +82,354 @@ pub fn parse_wsl_distro_list(bytes: &[u8]) -> Vec<String> {
     out
 }
 
-/// Secret-free metadata for one credential connection in OpenCode v2.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenCodeIntegrationMeta {
-    pub integration_id: String,
-    pub name: String,
-    pub connection_id: String,
-    pub label: String,
-    /// `"key"`, `"oauth"`, or whatever method OpenCode reports.
-    pub method: String,
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeMeter {
+    pub used_percent: f64,
+    pub limited: bool,
+    pub resets_at_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeGoLimits {
+    pub rolling: OpenCodeMeter,
+    pub weekly: OpenCodeMeter,
+    pub monthly: OpenCodeMeter,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeBudget {
+    pub id: String,
+    pub limit_usd: f64,
+    pub spent_usd: f64,
+    pub resets_at_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeLimits {
+    pub workspace_name: Option<String>,
+    pub go: Option<OpenCodeGoLimits>,
+    pub budgets: Vec<OpenCodeBudget>,
 }
 
 #[derive(Deserialize)]
-struct WireListedIntegration {
-    id: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    connections: Vec<WireListedConnection>,
+struct WireLimitsResponse {
+    data: Option<WireLimitsInfo>,
 }
 
 #[derive(Deserialize)]
-struct WireListedConnection {
-    #[serde(rename = "type", default)]
-    kind: String,
-    id: String,
+struct WireLimitsInfo {
+    workspace: Option<WireWorkspace>,
+    go: Option<WireGo>,
     #[serde(default)]
-    label: String,
-    #[serde(default)]
-    method: String,
+    budgets: Vec<WireBudget>,
 }
 
-/// Decode a JSON array row-by-row: non-array / all-malformed payloads fail
-/// closed, while a single malformed row never hides valid siblings.
-fn parse_rows_tolerant<T: serde::de::DeserializeOwned>(
-    json: &str,
-    err_msg: &str,
-) -> Result<Vec<T>, String> {
-    let raw: Vec<serde_json::Value> =
-        serde_json::from_str(json).map_err(|_| err_msg.to_string())?;
-    let mut parsed = Vec::new();
-    let mut failures = 0usize;
-    for value in raw {
-        match serde_json::from_value::<T>(value) {
-            Ok(row) => parsed.push(row),
-            Err(_) => failures += 1,
+#[derive(Deserialize)]
+struct WireWorkspace {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WireGo {
+    rolling: WireMeter,
+    weekly: WireMeter,
+    monthly: WireMeter,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireMeter {
+    percent: f64,
+    #[serde(default)]
+    limited: bool,
+    resets_at: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireBudget {
+    id: String,
+    limit: f64,
+    spent: f64,
+    resets_at: Option<f64>,
+}
+
+fn ms_to_unix(ms: Option<f64>) -> Option<i64> {
+    ms.filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| (v / 1000.0).floor() as i64)
+}
+
+impl WireMeter {
+    fn into_meter(self) -> OpenCodeMeter {
+        let pct = if self.percent.is_finite() {
+            self.percent.clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        OpenCodeMeter {
+            // A limited meter is currently blocking usage even if the
+            // workspace reports a raw percentage below 100.
+            used_percent: if self.limited { 100.0 } else { pct },
+            limited: self.limited,
+            resets_at_unix: ms_to_unix(self.resets_at),
         }
     }
-    if failures > 0 && parsed.is_empty() {
-        return Err(err_msg.to_string());
-    }
-    Ok(parsed)
 }
 
-/// Parse `opencode auth list --format json` (metadata only, never secrets).
-pub fn parse_auth_list(json: &str) -> Result<Vec<OpenCodeIntegrationMeta>, String> {
-    let rows: Vec<WireListedIntegration> = parse_rows_tolerant(json, "invalid opencode auth list")?;
-    let mut out = Vec::new();
-    for row in rows {
-        for conn in row.connections {
-            if !conn.kind.is_empty() && conn.kind != "credential" {
+/// Parse `GET /api/experimental/usage/limits`. `Ok(None)` means the location
+/// is not signed in to an OpenCode Console workspace.
+pub fn parse_usage_limits(json: &str) -> Result<Option<OpenCodeLimits>, String> {
+    let raw: serde_json::Value =
+        serde_json::from_str(json).map_err(|_| "invalid opencode usage limits".to_string())?;
+    if !raw.is_object() || raw.get("data").is_none() {
+        return Err("invalid opencode usage limits".to_string());
+    }
+    let resp: WireLimitsResponse =
+        serde_json::from_value(raw).map_err(|_| "invalid opencode usage limits".to_string())?;
+    Ok(resp.data.map(|info| OpenCodeLimits {
+        workspace_name: info
+            .workspace
+            .and_then(|w| w.name)
+            .filter(|n| !n.trim().is_empty()),
+        go: info.go.map(|g| OpenCodeGoLimits {
+            rolling: g.rolling.into_meter(),
+            weekly: g.weekly.into_meter(),
+            monthly: g.monthly.into_meter(),
+        }),
+        budgets: info
+            .budgets
+            .into_iter()
+            .filter(|b| b.limit.is_finite() && b.spent.is_finite())
+            .map(|b| OpenCodeBudget {
+                id: b.id,
+                limit_usd: b.limit.max(0.0),
+                spent_usd: b.spent.max(0.0),
+                resets_at_unix: ms_to_unix(b.resets_at),
+            })
+            .collect(),
+    }))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeModelUsage {
+    pub provider_id: String,
+    pub model_id: String,
+    pub variant: Option<String>,
+    pub steps: u64,
+    pub total_tokens: u64,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeUsageStats {
+    pub sessions: u64,
+    pub prompts: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost_usd: f64,
+    pub models: Vec<OpenCodeModelUsage>,
+}
+
+impl OpenCodeUsageStats {
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.reasoning_tokens)
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_write_tokens)
+    }
+}
+
+#[derive(Deserialize)]
+struct WireStats {
+    #[serde(default)]
+    sessions: u64,
+    #[serde(default)]
+    prompts: u64,
+    #[serde(default)]
+    tokens: WireTokens,
+    #[serde(default)]
+    cost: f64,
+    #[serde(default)]
+    models: Vec<WireModelUsage>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct WireTokens {
+    #[serde(default)]
+    input: u64,
+    #[serde(default)]
+    output: u64,
+    #[serde(default)]
+    reasoning: u64,
+    #[serde(default)]
+    cache: WireCacheTokens,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct WireCacheTokens {
+    #[serde(default)]
+    read: u64,
+    #[serde(default)]
+    write: u64,
+}
+
+#[derive(Deserialize)]
+struct WireModelUsage {
+    model: WireModelId,
+    #[serde(default)]
+    steps: u64,
+    #[serde(default)]
+    tokens: WireTokens,
+    #[serde(default)]
+    cost: f64,
+}
+
+#[derive(Deserialize)]
+struct WireModelId {
+    id: String,
+    #[serde(rename = "providerID")]
+    provider_id: String,
+    variant: Option<String>,
+}
+
+/// Parse `opencode stats --json [--days N]`. Missing counters default to 0;
+/// a non-object payload fails closed.
+pub fn parse_usage_stats(json: &str) -> Result<OpenCodeUsageStats, String> {
+    let raw: serde_json::Value =
+        serde_json::from_str(json).map_err(|_| "invalid opencode stats".to_string())?;
+    if !raw.is_object() {
+        return Err("invalid opencode stats".to_string());
+    }
+    let s: WireStats =
+        serde_json::from_value(raw).map_err(|_| "invalid opencode stats".to_string())?;
+    Ok(OpenCodeUsageStats {
+        sessions: s.sessions,
+        prompts: s.prompts,
+        input_tokens: s.tokens.input,
+        output_tokens: s.tokens.output,
+        reasoning_tokens: s.tokens.reasoning,
+        cache_read_tokens: s.tokens.cache.read,
+        cache_write_tokens: s.tokens.cache.write,
+        cost_usd: if s.cost.is_finite() {
+            s.cost.max(0.0)
+        } else {
+            0.0
+        },
+        models: s
+            .models
+            .into_iter()
+            .map(|m| OpenCodeModelUsage {
+                provider_id: m.model.provider_id,
+                model_id: m.model.id,
+                variant: m.model.variant,
+                steps: m.steps,
+                total_tokens: m
+                    .tokens
+                    .input
+                    .saturating_add(m.tokens.output)
+                    .saturating_add(m.tokens.reasoning)
+                    .saturating_add(m.tokens.cache.read)
+                    .saturating_add(m.tokens.cache.write),
+                cost_usd: if m.cost.is_finite() {
+                    m.cost.max(0.0)
+                } else {
+                    0.0
+                },
+            })
+            .collect(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeLocalData {
+    pub limits: Option<OpenCodeLimits>,
+    pub today: OpenCodeUsageStats,
+    pub week: OpenCodeUsageStats,
+}
+
+/// Build a sanitized `ProviderSnapshot` from local OpenCode data only.
+pub fn build_local_snapshot(
+    account_id: &str,
+    account_label: Option<String>,
+    data: &OpenCodeLocalData,
+    now: i64,
+) -> ProviderSnapshot {
+    let mut windows = Vec::new();
+    let mut balances = Vec::new();
+    let mut plan = None;
+
+    if let Some(limits) = &data.limits {
+        plan = limits.workspace_name.clone();
+        if let Some(go) = &limits.go {
+            for (id, label, secs, meter) in [
+                ("5h", "window.5h", 5 * 3600, &go.rolling),
+                ("7d", "window.7d", 7 * 86_400, &go.weekly),
+                ("monthly", "window.monthly", 30 * 86_400, &go.monthly),
+            ] {
+                windows.push(QuotaWindow {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    used_percent: meter.used_percent,
+                    resets_at_unix: meter.resets_at_unix,
+                    window_seconds: Some(secs),
+                });
+            }
+        }
+        for budget in &limits.budgets {
+            if budget.limit_usd <= 0.0 {
                 continue;
             }
-            out.push(OpenCodeIntegrationMeta {
-                integration_id: row.id.clone(),
-                name: if row.name.is_empty() {
-                    row.id.clone()
-                } else {
-                    row.name.clone()
-                },
-                label: if conn.label.is_empty() {
-                    row.id.clone()
-                } else {
-                    conn.label
-                },
-                connection_id: conn.id,
-                method: conn.method,
+            windows.push(QuotaWindow {
+                id: format!("budget:{}", budget.id),
+                label: "window.budget".to_string(),
+                used_percent: (budget.spent_usd / budget.limit_usd * 100.0).clamp(0.0, 100.0),
+                resets_at_unix: budget.resets_at_unix,
+                window_seconds: None,
+            });
+            balances.push(Balance {
+                label: "balance.consoleBudget".to_string(),
+                amount: (budget.limit_usd - budget.spent_usd).max(0.0),
+                currency: "USD".to_string(),
             });
         }
     }
-    Ok(out)
-}
 
-/// A credential exported from OpenCode, normalized for OmniBar's vault.
-/// OAuth carries access + expiry ONLY (never a shared refresh token).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OpenCodeSecret {
-    ApiKey(String),
-    OAuth {
-        access: String,
-        expires_ms: Option<i64>,
-    },
-}
+    balances.push(Balance {
+        label: "balance.openCodeTokensToday".to_string(),
+        amount: data.today.total_tokens() as f64,
+        currency: "tokens".to_string(),
+    });
+    balances.push(Balance {
+        label: "balance.openCodeTokens7d".to_string(),
+        amount: data.week.total_tokens() as f64,
+        currency: "tokens".to_string(),
+    });
+    balances.push(Balance {
+        label: "balance.openCodeCost7d".to_string(),
+        amount: data.week.cost_usd,
+        currency: "USD".to_string(),
+    });
 
-impl OpenCodeSecret {
-    pub fn is_oauth(&self) -> bool {
-        matches!(self, Self::OAuth { .. })
-    }
-
-    /// Convert into the vault's `TokenSet` (always `refresh_token: None`).
-    pub fn into_token_set(self) -> TokenSet {
-        match self {
-            Self::ApiKey(key) => TokenSet {
-                access_token: key,
-                refresh_token: None,
-                expires_in_secs: None,
-                expires_at_unix: None,
-            },
-            Self::OAuth { access, expires_ms } => TokenSet {
-                access_token: access,
-                refresh_token: None,
-                expires_in_secs: None,
-                expires_at_unix: expires_ms.filter(|ms| *ms > 0).map(|ms| ms / 1000),
-            },
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenCodeExportedCredential {
-    pub connection_id: String,
-    pub integration_id: String,
-    pub label: String,
-    pub active: bool,
-    pub secret: OpenCodeSecret,
-}
-
-#[derive(Deserialize)]
-struct WireExport {
-    id: String,
-    #[serde(rename = "integrationID")]
-    integration_id: String,
-    #[serde(default)]
-    label: String,
-    #[serde(default)]
-    active: bool,
-    value: WireSecretValue,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-enum WireSecretValue {
-    // v2 `auth export` tags API keys as `"key"`; v1 / migration used `"api"`.
-    #[serde(rename = "key", alias = "api")]
-    Api { key: String },
-    Oauth {
-        access: String,
-        expires: Option<i64>,
-    },
-    #[serde(other)]
-    Other,
-}
-
-impl WireSecretValue {
-    fn into_secret(self) -> Option<OpenCodeSecret> {
-        match self {
-            Self::Api { key } if !key.trim().is_empty() => Some(OpenCodeSecret::ApiKey(key)),
-            Self::Oauth { access, expires } if !access.trim().is_empty() => {
-                Some(OpenCodeSecret::OAuth {
-                    access,
-                    expires_ms: expires,
-                })
-            }
-            _ => None,
-        }
-    }
-}
-
-/// Parse `opencode auth export <integrationID>` output. Unknown entry types
-/// (e.g. `wellknown`) are skipped without failing the whole export.
-pub fn parse_auth_export(json: &str) -> Result<Vec<OpenCodeExportedCredential>, String> {
-    let rows: Vec<WireExport> = parse_rows_tolerant(json, "invalid opencode auth export")?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| {
-            let secret = row.value.into_secret()?;
-            Some(OpenCodeExportedCredential {
-                connection_id: row.id,
-                label: if row.label.is_empty() {
-                    row.integration_id.clone()
-                } else {
-                    row.label
-                },
-                integration_id: row.integration_id,
-                active: row.active,
-                secret,
-            })
-        })
-        .collect())
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-enum LegacyEntry {
-    Api {
-        key: String,
-    },
-    Oauth {
-        access: String,
-        expires: Option<i64>,
-    },
-    #[serde(other)]
-    Other,
-}
-
-/// Read-only fallback for OpenCode v1 `~/.local/share/opencode/auth.json`.
-pub fn parse_legacy_auth_json(json: &str) -> Vec<OpenCodeExportedCredential> {
-    let map: BTreeMap<String, LegacyEntry> = match serde_json::from_str(json) {
-        Ok(map) => map,
-        Err(_) => return Vec::new(),
-    };
-    map.into_iter()
-        .filter_map(|(id, entry)| {
-            let secret = match entry {
-                LegacyEntry::Api { key } if !key.trim().is_empty() => OpenCodeSecret::ApiKey(key),
-                LegacyEntry::Oauth { access, expires } if !access.trim().is_empty() => {
-                    OpenCodeSecret::OAuth {
-                        access,
-                        expires_ms: expires,
-                    }
-                }
-                _ => return None,
-            };
-            Some(OpenCodeExportedCredential {
-                connection_id: format!("legacy-{id}"),
-                label: id.clone(),
-                integration_id: id,
-                active: true,
-                secret,
-            })
-        })
-        .collect()
-}
-
-/// Map an OpenCode integration id to the OmniBar remote provider whose
-/// quota endpoint and parser can read it. Returns `None` for integrations
-/// OmniBar cannot meter (custom endpoints, Copilot, Meta, plain Gemini keys).
-pub fn upstream_for(integration_id: &str, is_oauth: bool) -> Option<ProviderId> {
-    match integration_id.trim().to_ascii_lowercase().as_str() {
-        "anthropic" | "claude" | "claude-code" => Some(ProviderId::Claude),
-        "openai" | "openai-codex" => Some(ProviderId::Codex),
-        "kimi" | "kimi-code" | "kimi-code-plan" | "kimi-code-plan-global" => Some(ProviderId::Kimi),
-        "google" | "antigravity" if is_oauth => Some(ProviderId::Antigravity),
-        _ => None,
-    }
-}
-
-/// OpenCode's Kimi plan ids encode the account region (`global` = `.ai`).
-/// Returns `None` when the generic Kimi ids defer to the user's setting.
-pub fn kimi_international_for(integration_id: &str) -> Option<bool> {
-    match integration_id.trim().to_ascii_lowercase().as_str() {
-        "kimi-code-plan-global" => Some(true),
-        "kimi-code-plan" => Some(false),
-        _ => None,
+    ProviderSnapshot {
+        provider: ProviderId::OpenCode,
+        account_id: account_id.to_string(),
+        account_label,
+        auth_method: Some("local".to_string()),
+        plan,
+        windows,
+        balances,
+        status: SnapshotStatus::Ok,
+        fetched_at_unix: now,
+        stale: false,
+        detail: if data.limits.is_none() {
+            Some("detail.openCodeStatsOnly".to_string())
+        } else {
+            None
+        },
+        detail_value: None,
     }
 }

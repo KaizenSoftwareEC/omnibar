@@ -206,24 +206,16 @@ impl Default for AccountMeta {
     }
 }
 
-/// Where a `Local` provider account's credential came from (S3). Stored in
-/// `AppSettings::local_accounts` keyed by `local_account_key` so `AccountMeta`
-/// and older settings files stay untouched. Never holds secret material.
+/// Where a `Local` provider account reads its local data from (S3). Stored
+/// in `AppSettings::local_accounts` keyed by `local_account_key` so
+/// `AccountMeta` and older settings files stay untouched. Never holds
+/// secret material.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalAccountSource {
     /// Connector id ("opencode").
     pub connector: String,
     /// Environment id ("windows" or "wsl:<distro>").
     pub environment: String,
-    /// OpenCode integration id (e.g. "kimi-code-plan-global").
-    pub integration_id: String,
-    /// OpenCode credential connection id (e.g. "cred_...").
-    pub connection_id: String,
-    /// Vault id of the remote provider whose quota API is queried.
-    pub upstream: String,
-    /// How the source authenticates ("oauth" or "key"; empty in older files).
-    #[serde(default)]
-    pub auth_method: String,
 }
 
 /// Settings key for a local account's source metadata.
@@ -690,21 +682,11 @@ impl AppSettings {
                 let Some((vault, account_id)) = key.split_once(':') else {
                     return false;
                 };
-                if vault != ProviderId::OpenCode.vault_id()
-                    || !registered.contains(&(vault, account_id))
-                    || src.connector != "opencode"
-                    || core::connectors::opencode::OpenCodeEnvironment::from_id(&src.environment)
-                        .is_none()
-                    || src.integration_id.trim().is_empty()
-                    || src.integration_id.chars().count() > 128
-                    || src.connection_id.chars().count() > 128
-                    || !matches!(src.auth_method.as_str(), "" | "key" | "oauth")
-                {
-                    return false;
-                }
-                ProviderId::all_ordered()
-                    .iter()
-                    .any(|p| p.kind() == core::ProviderKind::Remote && p.vault_id() == src.upstream)
+                vault == ProviderId::OpenCode.vault_id()
+                    && registered.contains(&(vault, account_id))
+                    && src.connector == "opencode"
+                    && core::connectors::opencode::OpenCodeEnvironment::from_id(&src.environment)
+                        .is_some()
             });
         }
         if !self.alert_threshold_percent.is_finite() {
@@ -1195,22 +1177,18 @@ mod tests {
         let valid = LocalAccountSource {
             connector: "opencode".into(),
             environment: "wsl:Ubuntu".into(),
-            integration_id: "kimi-code-plan-global".into(),
-            connection_id: "cred_01".into(),
-            upstream: "kimi".into(),
-            auth_method: "key".into(),
         };
         s.local_accounts.insert(
             local_account_key(ProviderId::OpenCode, "acc-0123456789abcdef"),
             valid.clone(),
         );
-        // Orphaned account, non-local provider, bad upstream and bad distro id.
+        // Orphaned account, non-local provider, bad connector and bad distro id.
         for (key, mut src) in [
             ("opencode:acc-ffffffffffffffff".to_string(), valid.clone()),
             ("kimi:default".to_string(), valid.clone()),
-            ("opencode:bad-upstream".to_string(), {
+            ("opencode:bad-connector".to_string(), {
                 let mut v = valid.clone();
-                v.upstream = "opencode".into();
+                v.connector = "other".into();
                 v
             }),
             ("opencode:bad-env".to_string(), {
@@ -1219,7 +1197,7 @@ mod tests {
                 v
             }),
         ] {
-            if key == "opencode:bad-upstream" || key == "opencode:bad-env" {
+            if key == "opencode:bad-connector" || key == "opencode:bad-env" {
                 s.provider_accounts.push(AccountMeta {
                     provider: "opencode".into(),
                     id: key.trim_start_matches("opencode:").into(),
@@ -1227,7 +1205,6 @@ mod tests {
                     widget_hidden: false,
                 });
             }
-            src.connector = "opencode".into();
             s.local_accounts.insert(key, src);
         }
         let n = s.normalized();
@@ -1261,10 +1238,6 @@ mod tests {
             LocalAccountSource {
                 connector: "opencode".into(),
                 environment: "wsl:Ubuntu".into(),
-                integration_id: "kimi-code-plan-global".into(),
-                connection_id: "cred_1".into(),
-                upstream: "kimi".into(),
-                auth_method: "key".into(),
             },
         );
         *state.settings.lock().unwrap() = s.normalized();

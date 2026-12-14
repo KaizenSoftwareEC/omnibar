@@ -18,7 +18,7 @@ mod settings;
 mod state;
 
 pub use connectors::opencode::{
-    discover_opencode, import_opencode_accounts, OpenCodeDiscoveredAccount, OpenCodeImportRequest,
+    add_opencode_environment, discover_opencode_environments, OpenCodeEnvironmentInfo,
 };
 pub use fonts::list_fonts;
 pub use http::{
