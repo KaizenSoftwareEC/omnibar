@@ -89,6 +89,7 @@ impl SettingsView {
             let account_badge: Option<String> = match snap.auth_method.as_deref() {
                 Some("oauth") => Some(self.t("settings.authBadgeOauth")),
                 Some("key") => Some(self.t("settings.authBadgeKey")),
+                Some("local") => Some(self.t("settings.authBadgeLocal")),
                 _ => None,
             };
             let mut name_row = div()
@@ -438,7 +439,7 @@ impl SettingsView {
                             let secret_handle = this.secret.read(cx).focus_handle(cx);
                             window.focus(&secret_handle, cx);
                         } else {
-                            this.opencode_rows = None;
+                            this.opencode_envs = None;
                         }
                         this.login_account = if already {
                             Some(super::generate_account_id(&ids_for_gen))
@@ -475,7 +476,7 @@ impl SettingsView {
                     ),
             );
             if provider.kind() == ProviderKind::Local {
-                form = form.child(self.opencode_import_panel(cx));
+                form = form.child(self.opencode_environment_panel(cx));
                 root = root.child(form);
                 return root;
             }
@@ -612,14 +613,14 @@ impl SettingsView {
         root
     }
 
-    /// Local OpenCode panel: explicit Detect button + sanitized preview
-    /// with per-connection Import/Renew actions (never shows secrets).
-    fn opencode_import_panel(&self, cx: &mut Context<Self>) -> Div {
+    /// Local OpenCode panel: explicit Detect button + detected Windows/WSL
+    /// environments to add as local accounts (never reads or imports keys).
+    fn opencode_environment_panel(&self, cx: &mut Context<Self>) -> Div {
         let t = self.tokens();
         let detect_label = if self.opencode_scanning {
             self.t("settings.openCodeScanning")
-        } else if self.opencode_importing {
-            self.t("settings.openCodeImporting")
+        } else if self.opencode_adding {
+            self.t("settings.openCodeAdding")
         } else {
             self.t("settings.openCodeDetect")
         };
@@ -632,10 +633,10 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _event, _window, cx| this.detect_opencode(cx))),
             ),
         );
-        let Some(rows) = &self.opencode_rows else {
+        let Some(envs) = &self.opencode_envs else {
             return panel;
         };
-        if rows.is_empty() {
+        if envs.is_empty() {
             return panel.child(
                 div()
                     .text_sm()
@@ -643,17 +644,13 @@ impl SettingsView {
                     .child(self.t("settings.openCodeEmpty")),
             );
         }
-        let local_sources = current_settings(&self.state).local_accounts;
-        let mut supported = Vec::new();
-        for (idx, row) in rows.iter().enumerate() {
-            let already = local_sources.values().any(|src| {
-                src.environment == row.environment
-                    && src.integration_id == row.integration_id
-                    && src.connection_id == row.connection_id
-            });
-            let badge = match row.auth_method.as_str() {
-                "oauth" => self.t("settings.authBadgeOauth"),
-                _ => self.t("settings.authBadgeKey"),
+        for (idx, env) in envs.iter().enumerate() {
+            let status_key = if !env.running {
+                "settings.openCodeStopped"
+            } else if env.console_signed_in {
+                "settings.openCodeConsole"
+            } else {
+                "settings.openCodeLocalOnly"
             };
             let mut line = div()
                 .flex()
@@ -668,58 +665,34 @@ impl SettingsView {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_sm().child(format!(
-                            "{} · {}",
-                            row.integration_name, row.environment_label
-                        )))
+                        .child(div().text_sm().child(env.environment_label.clone()))
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(rgb(t.text_dim))
-                                .child(format!("{} · {}", row.label, badge)),
+                                .child(self.t(status_key)),
                         ),
                 );
-            if row.upstream.is_some() {
-                let req = service::OpenCodeImportRequest {
-                    environment: row.environment.clone(),
-                    integration_id: row.integration_id.clone(),
-                    connection_id: row.connection_id.clone(),
-                };
-                supported.push(req.clone());
-                let action_key = if already {
-                    "settings.openCodeRenew"
-                } else {
-                    "settings.openCodeImport"
-                };
-                line = line.child(
-                    Button::new(SharedString::from(format!("opencode-import-{idx}")))
-                        .label(self.t(action_key))
-                        .compact()
-                        .secondary()
-                        .on_click(cx.listener(move |this, _event, _window, cx| {
-                            this.import_opencode(vec![req.clone()], cx);
-                        })),
-                );
-            } else {
+            if env.already_added {
                 line = line.child(
                     div()
                         .text_xs()
                         .text_color(rgb(t.text_dim))
-                        .child(self.t("settings.openCodeUnsupported")),
+                        .child(self.t("settings.openCodeAdded")),
+                );
+            } else {
+                let environment = env.environment.clone();
+                line = line.child(
+                    Button::new(SharedString::from(format!("opencode-add-{idx}")))
+                        .label(self.t("settings.openCodeAdd"))
+                        .compact()
+                        .secondary()
+                        .on_click(cx.listener(move |this, _event, _window, cx| {
+                            this.add_opencode_environment(environment.clone(), cx);
+                        })),
                 );
             }
             panel = panel.child(line);
-        }
-        if supported.len() > 1 {
-            panel = panel.child(
-                Button::new("opencode-import-all")
-                    .label(self.t("settings.openCodeImportAll"))
-                    .compact()
-                    .primary()
-                    .on_click(cx.listener(move |this, _event, _window, cx| {
-                        this.import_opencode(supported.clone(), cx);
-                    })),
-            );
         }
         panel
     }
@@ -756,6 +729,7 @@ impl SettingsView {
         let account_badge: Option<String> = match snap.auth_method.as_deref() {
             Some("oauth") => Some(self.t("settings.authBadgeOauth")),
             Some("key") => Some(self.t("settings.authBadgeKey")),
+            Some("local") => Some(self.t("settings.authBadgeLocal")),
             _ => None,
         };
         let mut name_row = div()

@@ -2,7 +2,8 @@
 
 Windows tray app (GPUI + Rust, single native binary, no WebView) showing AI
 provider quota/balance for Antigravity, Claude, Codex, Kimi (Remote) and
-OpenCode (Local: on-demand Windows/WSL import). Read
+OpenCode (Local: pure local Go/Console limits + usage stats on Windows/WSL,
+no keys imported). Read
 [CONTRIBUTING.md](CONTRIBUTING.md) for ground rules before writing code;
 this file is the map.
 
@@ -36,9 +37,10 @@ gradient for now.
 ## Invariants (do not break)
 
 - **Secrets never leave the service**: no UI surface reads stored
-  credentials back; login/paste/local-import flows are write-only for
-  secrets. Local connectors run only on an explicit Detect/Import click;
-  imported OAuth credentials never store shared refresh tokens. No logging
+  credentials back; login/paste flows are write-only for secrets. Local
+  connectors never export or store tool credentials at all: OpenCode reads
+  only local `usage/limits` + `stats`, detects on explicit click, and on
+  background refresh queries only already-running WSL distros. No logging
   of tokens/responses (see SECURITY.md, AI_POLICY.md).
 - **Alphabetical provider order** (Antigravity, Claude, Codex, Kimi,
   OpenCode) via `configured_panel_snapshots` in core; only *configured*

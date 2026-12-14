@@ -254,10 +254,10 @@ pub struct SettingsView {
     login_account: Option<String>,
     /// Account awaiting remove confirmation.
     confirming_remove: Option<(ProviderId, String)>,
-    /// Local OpenCode detection/import state (Add Provider modal).
+    /// Local OpenCode environment detection state (Add Provider modal).
     opencode_scanning: bool,
-    opencode_importing: bool,
-    opencode_rows: Option<Vec<service::OpenCodeDiscoveredAccount>>,
+    opencode_adding: bool,
+    opencode_envs: Option<Vec<service::OpenCodeEnvironmentInfo>>,
     /// Modal overlay currently open, if any.
     modal: Option<ModalKind>,
     modal_scroll: gpui::ScrollHandle,
@@ -558,8 +558,8 @@ impl SettingsView {
             login_account: None,
             confirming_remove: None,
             opencode_scanning: false,
-            opencode_importing: false,
-            opencode_rows: None,
+            opencode_adding: false,
+            opencode_envs: None,
             modal: None,
             modal_scroll: gpui::ScrollHandle::new(),
             rename_input,
@@ -1062,64 +1062,53 @@ impl SettingsView {
         .detach();
     }
 
-    /// On-demand OpenCode scan across Windows and WSL (S1). Runs only from
-    /// the explicit Detect click in the Add Provider modal.
+    /// On-demand OpenCode environment scan across Windows and WSL (S1).
+    /// Runs only from the explicit Detect click in the Add Provider modal.
     fn detect_opencode(&mut self, cx: &mut Context<Self>) {
-        if self.opencode_scanning || self.opencode_importing {
+        if self.opencode_scanning || self.opencode_adding {
             return;
         }
         self.opencode_scanning = true;
-        self.opencode_rows = None;
+        self.opencode_envs = None;
         self.message = None;
+        let state = self.state.clone();
         cx.spawn(async move |this, cx| {
             let result = crate::tokio_runtime()
-                .spawn(service::discover_opencode())
+                .spawn(async move { service::discover_opencode_environments(&state).await })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.opencode_scanning = false;
-                view.opencode_rows = Some(result.unwrap_or_default());
+                view.opencode_envs = Some(result.unwrap_or_default());
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// Import (or renew) selected OpenCode connections into the OS vault.
-    /// Sends identifiers only; the service re-reads secrets itself.
-    fn import_opencode(
-        &mut self,
-        requests: Vec<service::OpenCodeImportRequest>,
-        cx: &mut Context<Self>,
-    ) {
-        if requests.is_empty() || self.opencode_scanning || self.opencode_importing {
+    /// Register a detected OpenCode environment as a Local account.
+    /// Settings only — no credential is read or written to the OS vault.
+    fn add_opencode_environment(&mut self, environment: String, cx: &mut Context<Self>) {
+        if self.opencode_scanning || self.opencode_adding {
             return;
         }
-        self.opencode_importing = true;
+        self.opencode_adding = true;
         self.message = None;
         let state = self.state.clone();
         cx.spawn(async move |this, cx| {
             let result = crate::tokio_runtime()
-                .spawn(async move { service::import_opencode_accounts(&state, requests).await })
+                .spawn(async move { service::add_opencode_environment(&state, &environment).await })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.opencode_importing = false;
+                view.opencode_adding = false;
                 match result {
-                    Ok(Ok(count)) if count > 0 => {
-                        view.message = Some(view.locales.t_repl(
-                            &view.lang,
-                            "settings.openCodeImported",
-                            &[("count", &count.to_string())],
-                        ));
+                    Ok(Ok(_)) => {
                         view.modal = None;
                         view.selected = None;
-                        view.opencode_rows = None;
+                        view.opencode_envs = None;
                         SettingsView::spawn_refresh(view.state.clone(), cx);
                     }
-                    Ok(Ok(_)) => {
-                        view.message = Some(view.t("settings.openCodeImportFailed"));
-                    }
                     Ok(Err(err)) => view.message = Some(err),
-                    Err(_) => view.message = Some(view.t("settings.openCodeImportFailed")),
+                    Err(_) => view.message = Some(view.t("settings.saveFailed")),
                 }
                 cx.notify();
             });

@@ -13,28 +13,32 @@ in Settings → Providers.
 | Claude      | Remote | usage windows (limits)        | extra-usage credits when reported | Official OAuth (manual code paste) or paste token |
 | Codex       | Remote | wham usage windows            | credit balance when reported     | Official OAuth (loopback, port 1455) or paste token |
 | Kimi        | Remote | 7-day + 5-hour windows        | total quota                      | Device-code sign-in or paste API key |
-| OpenCode    | Local  | windows of each supported integration inside OpenCode | — | On-demand Detect → Import from Windows or WSL |
+| OpenCode    | Local  | OpenCode Go meters (5h / weekly / monthly) and Console budgets, when signed in to OpenCode Console | Console budget left + local tokens (today / 7 days) and cost (7 days) | Pure local read from Windows or WSL — no keys imported |
 
 ## Local connectors: OpenCode (Windows + WSL)
 
 - In Settings → Providers → Add → **Local → OpenCode**, click **Detect
-  OpenCode**. Detection runs only on that click (never in the background)
-  and lists the integrations configured in OpenCode on Windows and in each
-  WSL distro, without exposing secrets to the UI.
-- Supported OpenCode integrations: `anthropic` (Claude), `openai` /
-  `openai-codex` (Codex), `kimi-code-plan-global` / `kimi-code-plan` /
-  `kimi-code` / `kimi` (Kimi, with `.ai` vs `.com` endpoints inferred from
-  the plan id), and `google` with OAuth (Antigravity). Other integrations
-  (e.g. `meta`, GitHub Copilot, custom endpoints, plain Gemini API keys)
-  are shown as *Not supported yet* and cannot be imported.
-- Click **Import** on a connection (or **Import all supported**). OmniBar
-  stores the credential in the Windows Credential Manager as an OpenCode
-  account. Clicking **Renew** on an already-imported connection refreshes
-  its stored credential in place instead of creating a duplicate.
-- **OpenCode v2+** is read through `opencode auth list --format json` and
-  `opencode auth export <id>` (looked up on `PATH` and in
-  `~/.opencode/bin`). Legacy **OpenCode v1** `auth.json` is used only when
-  the v2 CLI is not installed. OmniBar never edits OpenCode's database or
+  OpenCode**. Detection runs only on that click and lists the OpenCode
+  installations found on Windows and in each WSL distro. Click **Add** on
+  an environment to show it in the panel and widget.
+- **Pure local reader — no keys imported:** OmniBar never calls
+  `opencode auth export`, never reads `auth.json`, never stores OpenCode
+  secrets in the Windows Credential Manager, and never calls Kimi/Claude/
+  Codex APIs with OpenCode's credentials.
+- **OpenCode Go / Console limits:** read locally via `opencode api GET
+  /api/experimental/usage/limits`. This returns OpenCode Go's `rolling`
+  (5-hour), `weekly` (7-day) and `monthly` meters plus Console budgets in
+  USD **only when you are signed in to OpenCode Console inside OpenCode**.
+- **Local usage (no sign-in required):** read via `opencode stats --json`
+  from OpenCode's local database (`opencode.db`). Shows tokens used today
+  and over the last 7 days, plus 7-day cost. OpenCode does not store
+  third-party provider (Kimi/Claude/Codex) quota percentages locally, so
+  without an OpenCode Console session the card honestly shows local usage
+  only rather than fabricated quota bars.
+- **WSL power behavior:** background refreshes only query WSL distros that
+  are already running (`wsl.exe -l --running -q`); a stopped WSL VM is
+  never woken up just to read stats (the card shows its stopped/stale
+  state until WSL is running). OmniBar never edits OpenCode's database or
   files, and never scans session logs.
 
 ## How data is fetched
@@ -46,10 +50,8 @@ in Settings → Providers.
   unprefixed host returns dummy fractions.
 - On 401/403 the backend refreshes the OAuth token once for Remote
   providers (rotated refresh tokens are persisted) and retries. Local
-  OpenCode imports never rotate shared OAuth refresh tokens in place (that
-  could invalidate OpenCode's own session): OAuth imports keep only the
-  access token and expiry, so when one expires, renew it with an explicit
-  re-import. Transient failures show last-known-good stale data.
+  OpenCode accounts read only OpenCode's own local usage endpoints and
+  stats. Transient failures show last-known-good stale data.
 - Parsers are pure `serde_json::Value -> ProviderSnapshot` functions in
   `crates/core/src/providers/` with fixture tests — endpoints are
   undocumented and drift, so fixtures pin the fields we read.
@@ -59,8 +61,8 @@ in Settings → Providers.
 - Pasted keys/tokens and OAuth token sets are stored **only** in the Windows
   Credential Manager (via the `keyring` crate), keyed per provider.
 - The frontend can save/clear a secret (`save_secret` / `delete_secret`) but
-  can never read one back. Local imports pass identifiers only; the service
-  re-reads the secret from the tool itself.
+  can never read one back. Local OpenCode accounts store no secrets at all
+  (only the environment id, e.g. `wsl:Ubuntu`, in `settings.json`).
 - No provider CLI is required for Remote providers, and OmniBar never scans
   local session logs; if a provider's official API is unavailable, the card
   shows its status honestly instead of fake data.

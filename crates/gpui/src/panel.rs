@@ -54,6 +54,24 @@ pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
         .h(px(16.0))
 }
 
+/// Compact display for large local token counters (e.g. `1.95M`, `43.2k`)
+/// while leaving currency balances untouched.
+fn format_balance_amount(amount: f64, currency: &str) -> String {
+    if currency == "tokens" && amount.is_finite() && amount >= 10_000.0 {
+        let (divisor, suffix) = if amount >= 1_000_000_000.0 {
+            (1_000_000_000.0, "B")
+        } else if amount >= 1_000_000.0 {
+            (1_000_000.0, "M")
+        } else {
+            (1_000.0, "k")
+        };
+        let scaled = format!("{:.2}", amount / divisor);
+        let trimmed = scaled.trim_end_matches('0').trim_end_matches('.');
+        return format!("{trimmed}{suffix}");
+    }
+    format!("{amount}")
+}
+
 /// Monochrome Material UI icons vendored in `assets/icons/` (Apache-2.0,
 /// see NOTICE.md), painted via GPUI's tintable `svg()` element.
 #[derive(Clone, Copy)]
@@ -421,17 +439,22 @@ impl PanelView {
 
         if settings.show_balances && !compact {
             for balance in &snap.balances {
+                let label = if balance.label.starts_with("balance.") {
+                    self.locales.t(&self.lang, &balance.label)
+                } else {
+                    balance.label.clone()
+                };
                 body = body.child(
                     div()
                         .flex()
                         .gap_1()
                         .text_sm()
                         .text_color(rgb(t.text_dim))
-                        .child(div().child(format!("{}:", balance.label)))
+                        .child(div().child(format!("{label}:")))
                         .child(
                             div()
                                 .font_family(mono.clone())
-                                .child(format!("{}", balance.amount)),
+                                .child(format_balance_amount(balance.amount, &balance.currency)),
                         )
                         .child(div().child(balance.currency.clone())),
                 );
@@ -440,7 +463,10 @@ impl PanelView {
 
         // `detail` may carry an i18n key (translated via the shared
         // locales); expired-session copy is user-facing, never a secret.
-        if !compact && !matches!(snap.status, SnapshotStatus::Ok) {
+        // OpenCode also shows its `Ok` hint when no Console session exists.
+        if !compact
+            && (!matches!(snap.status, SnapshotStatus::Ok) || snap.provider == ProviderId::OpenCode)
+        {
             if let Some(detail) = &snap.detail {
                 let text = if detail.starts_with("detail.") {
                     self.locales.t(&self.lang, detail)
@@ -2054,7 +2080,17 @@ pub(crate) fn panel_entity(
 
 #[cfg(test)]
 mod tests {
-    use super::{countdown_text, utc_hhmm};
+    use super::{countdown_text, format_balance_amount, utc_hhmm};
+
+    #[test]
+    fn balance_amount_compacts_large_token_counts_only() {
+        assert_eq!(format_balance_amount(4_200.0, "tokens"), "4200");
+        assert_eq!(format_balance_amount(43_200.0, "tokens"), "43.2k");
+        assert_eq!(format_balance_amount(1_953_897.0, "tokens"), "1.95M");
+        assert_eq!(format_balance_amount(62_695_123.0, "tokens"), "62.7M");
+        assert_eq!(format_balance_amount(3_980_643_038.0, "tokens"), "3.98B");
+        assert_eq!(format_balance_amount(1_500_000.0, "USD"), "1500000");
+    }
 
     #[test]
     fn countdown_and_utc_boundaries() {
