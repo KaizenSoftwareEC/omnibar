@@ -9,6 +9,11 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      id-token: write
+    env:
+      AZURE_CODE_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_CODE_SIGNING_ACCOUNT_NAME }}
+      AZURE_CODE_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_CODE_SIGNING_CERTIFICATE_PROFILE_NAME }}
+      AZURE_CODE_SIGNING_ENDPOINT: ${{ vars.AZURE_CODE_SIGNING_ENDPOINT }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,13 +33,98 @@ jobs:
           Copy-Item "target\x86_64-pc-windows-msvc\release\gpui.exe" "$stage\OmniBar-GPUI.exe" -Force
           Copy-Item packaging\README.txt "$stage\README.txt" -Force
           Copy-Item LICENSE "$stage\LICENSE.txt" -Force
-          Compress-Archive -Path $stage -DestinationPath "OmniBar-${{ github.ref_name }}-windows.zip" -Force
+
+      # --- Azure Artifact Signing (formerly Trusted Signing) ---
+      # Set repository variables AZURE_CODE_SIGNING_ACCOUNT_NAME,
+      # AZURE_CODE_SIGNING_CERTIFICATE_PROFILE_NAME (and optionally
+      # AZURE_CODE_SIGNING_ENDPOINT) plus secrets AZURE_CLIENT_ID,
+      # AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (OIDC app registration
+      # with the Artifact Signing Certificate Profile Signer role).
+      # Without them the release builds unsigned and warns loudly;
+      # Microsoft Store submissions (policy 10.2.9) MUST set them.
+      - name: Prepare Artifact Signing client
+        if: ${{ vars.AZURE_CODE_SIGNING_ACCOUNT_NAME != '' }}
+        shell: pwsh
+        run: |
+          $dlibVersion = "1.0.60"
+          $signDir = "target\artifact-signing"
+          New-Item -ItemType Directory -Force $signDir | Out-Null
+          $nupkg = "$signDir\Microsoft.Trusted.Signing.Client.$dlibVersion.nupkg"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/$dlibVersion/microsoft.trusted.signing.client.$dlibVersion.nupkg" -OutFile $nupkg
+          Expand-Archive $nupkg -DestinationPath "$signDir\dlib" -Force
+          $dlib = Get-ChildItem "$signDir\dlib" -Recurse -Filter "Azure.CodeSigning.Dlib.dll" | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          if (-not $dlib) { throw "Azure.CodeSigning.Dlib.dll not found in Microsoft.Trusted.Signing.Client $dlibVersion" }
+          $sdkBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $signtool = Get-ChildItem $sdkBin -Recurse -Filter "signtool.exe" | Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe (x64) not found in Windows SDK" }
+          $endpoint = $env:AZURE_CODE_SIGNING_ENDPOINT
+          if (-not $endpoint) { $endpoint = "https://eus.codesigning.azure.net/" }
+          $metadata = Join-Path $signDir "metadata.json"
+          @{ Endpoint = $endpoint; CodeSigningAccountName = $env:AZURE_CODE_SIGNING_ACCOUNT_NAME; CertificateProfileName = $env:AZURE_CODE_SIGNING_CERTIFICATE_PROFILE_NAME } | ConvertTo-Json | Set-Content $metadata -Encoding UTF8
+          "ARTIFACT_SIGNING_DLIB=$($dlib.FullName)" >> $env:GITHUB_ENV
+          "ARTIFACT_SIGNING_SIGNTOOL=$($signtool.FullName)" >> $env:GITHUB_ENV
+          "ARTIFACT_SIGNING_METADATA=$((Resolve-Path $metadata).Path)" >> $env:GITHUB_ENV
+
+      - name: Azure login (Artifact Signing OIDC)
+        if: ${{ vars.AZURE_CODE_SIGNING_ACCOUNT_NAME != '' }}
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign payload exe
+        if: ${{ vars.AZURE_CODE_SIGNING_ACCOUNT_NAME != '' }}
+        shell: pwsh
+        run: ./scripts/sign-artifact-signing.ps1 -File "target\package\OmniBar-GPUI\OmniBar-GPUI.exe"
+
+      - name: Warn when release is UNSIGNED
+        if: ${{ vars.AZURE_CODE_SIGNING_ACCOUNT_NAME == '' }}
+        shell: pwsh
+        run: |
+          Write-Warning "AZURE_CODE_SIGNING_* variables not set: this release is UNSIGNED and will fail Microsoft Store policy 10.2.9"
+
+      - name: Compress portable package
+        shell: pwsh
+        run: Compress-Archive -Path "target\package\OmniBar-GPUI" -DestinationPath "OmniBar-${{ github.ref_name }}-windows.zip" -Force
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer (signed uninstaller + Setup when signing enabled)
+        shell: pwsh
+        run: |
+          $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          $iscc = if ($isccCmd) { $isccCmd.Source } else { "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          if ($env:AZURE_CODE_SIGNING_ACCOUNT_NAME) {
+            $signScript = (Resolve-Path "scripts\sign-artifact-signing.ps1").Path
+            $signCmd = "trusted=powershell -ExecutionPolicy Bypass -NoProfile -File `"$signScript`" `$f"
+            & $iscc /DTrustedSigning "/S$signCmd" "packaging\omnibar.iss"
+          } else {
+            Write-Warning "Building UNSIGNED installer (Artifact Signing not configured)"
+            & $iscc "packaging\omnibar.iss"
+          }
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          if (-not (Test-Path "target\package-installer\OmniBar-Setup.exe")) { throw "OmniBar-Setup.exe not produced" }
+
+      - name: Verify signatures
+        if: ${{ vars.AZURE_CODE_SIGNING_ACCOUNT_NAME != '' }}
+        shell: pwsh
+        run: |
+          & $env:ARTIFACT_SIGNING_SIGNTOOL verify /pa "target\package\OmniBar-GPUI\OmniBar-GPUI.exe"
+          if ($LASTEXITCODE -ne 0) { throw "payload signature verification failed" }
+          & $env:ARTIFACT_SIGNING_SIGNTOOL verify /pa "target\package-installer\OmniBar-Setup.exe"
+          if ($LASTEXITCODE -ne 0) { throw "installer signature verification failed" }
 
       - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
           name: omnibar-windows
-          path: OmniBar-${{ github.ref_name }}-windows.zip
+          path: |
+            OmniBar-${{ github.ref_name }}-windows.zip
+            target/package-installer/OmniBar-Setup.exe
 
       - name: Publish GitHub Release
         shell: bash
@@ -44,4 +134,5 @@ jobs:
           gh release create "${{ github.ref_name }}" \
             --title "OmniBar ${{ github.ref_name }}" \
             --generate-notes \
-            "OmniBar-${{ github.ref_name }}-windows.zip"
+            "OmniBar-${{ github.ref_name }}-windows.zip" \
+            "target/package-installer/OmniBar-Setup.exe"

@@ -128,7 +128,7 @@ See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
   fractions).
 - **Scenes**: only Aurora is animated in GPUI so far; the other 19 animated
   themes paint their static sky gradient.
-- Installers are not code-signed yet (Windows SmartScreen may warn).
+- Release installers are signed with Azure Artifact Signing (SHA256) when the repository signing variables are configured; unsigned local builds may trigger SmartScreen.
 
 ## Contributing
 

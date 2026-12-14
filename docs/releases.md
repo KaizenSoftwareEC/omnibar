@@ -10,18 +10,39 @@
 3. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`
 4. `.github/workflows/release.yml` builds on `windows-latest` (MSVC + fxc
    present) and publishes a GitHub Release with the portable zip
-   `OmniBar-<tag>-windows.zip`. Release notes are generated from merged
-   PRs (`--generate-notes`).
-   For a local installer instead: `.\scripts\build-windows.ps1`, then
-   compile `packaging\omnibar.iss` with Inno Setup (`ISCC.exe`).
+   `OmniBar-<tag>-windows.zip` and the Inno installer `OmniBar-Setup.exe`.
+   Release notes are generated from merged PRs (`--generate-notes`).
+   For a local signed installer instead: `.\scripts\build-windows.ps1 -Sign`
+   (see Signing below); without `-Sign` it prints the manual unsigned
+   `ISCC.exe packaging\omnibar.iss` path.
 
-## Signing (known gap)
+## Signing (Azure Artifact Signing)
 
-Release binaries are currently **unsigned**. Windows Smart App Control and
-some SmartScreen flows may block or warn on unsigned executables. Until the
-project ships with a trusted certificate (e.g. SignPath free signing for
-open source), expect that friction and document it in release notes.
-Do not work around it by disabling user security features in instructions.
+Release binaries are signed with **Azure Artifact Signing** (formerly
+Trusted Signing): SHA256 file digest, RFC3161 timestamp
+(`http://timestamp.acs.microsoft.com`, SHA256). The payload
+`OmniBar-GPUI.exe`, the Inno `OmniBar-Setup.exe`, and the generated
+uninstaller (`SignedUninstaller`) are all signed — Microsoft Store
+policy 10.2.9 requires every PE file in the package to chain to the
+Microsoft Trusted Root Program, and v1.0.0 was rejected for shipping
+unsigned. CI verifies signatures (`signtool verify /pa`) before
+publishing and fails the release if verification fails.
+
+One-time account-holder setup (Settings in Azure + GitHub):
+
+| Where | Name | Value |
+| --- | --- | --- |
+| Azure | Artifact Signing account + certificate profile | Identity validated as **Kaizen Software** (must match the Partner Center publisher display name); profile signer role assigned |
+| GitHub variable | `AZURE_CODE_SIGNING_ACCOUNT_NAME` | Artifact Signing account name |
+| GitHub variable | `AZURE_CODE_SIGNING_CERTIFICATE_PROFILE_NAME` | Certificate profile name |
+| GitHub variable (optional) | `AZURE_CODE_SIGNING_ENDPOINT` | e.g. `https://eus.codesigning.azure.net/` (default) |
+| GitHub secret | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | OIDC app registration used by `azure/login` |
+
+Without the signing variables the workflow still builds, but warns
+`UNSIGNED` and the binaries will trip SmartScreen/Smart App Control
+and fail Store certification. Do not work around it by disabling user
+security features in instructions. Locally, `-Sign` uses the same
+signing script via `az login` (DefaultAzureCredential).
 
 ## Pre-release checklist
 
