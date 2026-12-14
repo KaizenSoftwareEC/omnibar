@@ -9,6 +9,22 @@ Development history before this changelog existed lives in
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
+### Added
+
+- App update notifications and in-app installer updates: the shell checks
+  GitHub Releases, persists notification state across restarts, and only
+  launches verified installer assets (Settings → Updates page + banner).
+
+### Fixed
+
+- Kimi weekly quota window was mislabeled as "5 horas": `limits[]` windows
+  now carry real `window_seconds` with canonical `5h`/`7d` ids, `usage`/
+  `totalQuota` aggregates are deduplicated against them, and the weekly
+  window sorts first — same order as Antigravity (7 días arriba, 5 horas
+  abajo).
+
 ### Added
 
 - Tray app with panel (Resumen), floating widget bar, and standalone Settings
