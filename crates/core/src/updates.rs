@@ -2,9 +2,9 @@
 //!
 //! Versions are the workspace `Cargo.toml` version (e.g. `1.2.3`); release
 //! tags carry a `v` prefix (e.g. `v1.2.3`). Comparison is numeric per
-//! dot-separated component, missing components count as 0, and any
-//! suffix after the leading digits of a component (pre-release marker)
-//! is ignored for ordering.
+//! dot-separated component, missing components count as 0, and a
+//! `-`/`+` suffix after a component's digits (pre-release/build marker)
+//! is ignored for ordering; other trailing junk rejects the version.
 
 use std::cmp::Ordering;
 
@@ -25,6 +25,12 @@ pub fn parse_version(version: &str) -> Option<Vec<u64>> {
     for part in version.split('.') {
         let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
         if digits.is_empty() {
+            return None;
+        }
+        // Only a pre-release/build suffix may follow the digits;
+        // anything else (path separators, junk) is not a version.
+        let suffix = &part[digits.len()..];
+        if !suffix.is_empty() && !suffix.starts_with('-') && !suffix.starts_with('+') {
             return None;
         }
         parts.push(digits.parse::<u64>().ok()?);
@@ -83,6 +89,13 @@ mod tests {
     fn ignores_suffix_after_leading_digits() {
         assert!(is_newer_version("1.2.3-beta", "1.2.2"));
         assert_eq!(parse_version("v1.2.3-rc.1"), Some(vec![1, 2, 3, 1]));
+    }
+
+    #[test]
+    fn rejects_components_without_pure_digits() {
+        assert_eq!(parse_version("v2/evil"), None);
+        assert_eq!(parse_version("1.2.x"), None);
+        assert_eq!(parse_version("1.2.3 beta"), None);
     }
 
     #[test]

@@ -655,114 +655,119 @@ impl SettingsView {
         } else {
             self.t(status_key)
         };
+        let latest_known = self
+            .shell
+            .update_latest_known_version
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        let mut buttons = div().flex().flex_wrap().gap_2().child(
+            Button::new("update-check-now")
+                .label(self.t(if checking {
+                    "settings.updateChecking"
+                } else {
+                    "settings.updateCheckNow"
+                }))
+                .compact()
+                .primary()
+                .on_click(cx.listener(|this, _event, _window, cx| this.start_update_check(cx))),
+        );
+        if info.is_some() {
+            buttons = buttons.child(
+                Button::new("update-download-install")
+                    .label(self.t(if downloading {
+                        "settings.updateDownloading"
+                    } else {
+                        "settings.updateDownloadInstall"
+                    }))
+                    .compact()
+                    .primary()
+                    .on_click(
+                        cx.listener(|this, _event, _window, cx| this.start_update_install(cx)),
+                    ),
+            );
+        }
         let mut pane = div().flex().flex_col().gap_3();
-        pane =
-            pane.child(div().text_base().child(self.t("settings.updatesSection")))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .child(self.t("settings.updateCurrentVersion")),
-                        )
-                        .child(div().text_sm().child(env!("CARGO_PKG_VERSION"))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .child(self.t("settings.updateLatestVersion")),
-                        )
-                        .child(div().text_sm().child(match &info {
-                            Some(info) => info.version.clone(),
-                            None => self.t("settings.updateNoneChecked"),
-                        })),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(if status_accent { t.accent } else { t.text_dim }))
-                        .child(status_text),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(div().text_sm().child(self.t("settings.updateLastChecked")))
-                        .child(div().text_sm().child(self.update_last_checked_label(
-                            settings.update_last_checked_at,
-                            service::now_unix(),
-                        ))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(div().text_sm().child(self.t("settings.updateAutoCheck")))
-                        .child(
-                            gpui_component::switch::Switch::new("toggle-update-checks")
-                                .checked(settings.update_checks_enabled)
-                                .on_click(cx.listener(move |this, checked, _w, cx| {
-                                    this.apply(
-                                        SettingsPatch {
-                                            update_checks_enabled: Some(*checked),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    )
-                                })),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            Button::new("update-check-now")
-                                .label(self.t(if checking {
-                                    "settings.updateChecking"
+        pane = pane
+            .child(div().text_base().child(self.t("settings.updatesSection")))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(self.t("settings.updateCurrentVersion")),
+                    )
+                    .child(div().text_sm().child(env!("CARGO_PKG_VERSION"))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(self.t("settings.updateLatestVersion")),
+                    )
+                    .child(div().text_sm().child(match &info {
+                        Some(info) => info.version.clone(),
+                        None => match &latest_known {
+                            Some(v) => v.clone(),
+                            None => {
+                                if settings.update_last_checked_at > 0 {
+                                    env!("CARGO_PKG_VERSION").to_string()
                                 } else {
-                                    "settings.updateCheckNow"
-                                }))
-                                .compact()
-                                .primary()
-                                .on_click(cx.listener(|this, _event, _window, cx| {
-                                    this.start_update_check(cx)
-                                })),
-                        )
-                        .child(if info.is_some() {
-                            Button::new("update-download-install")
-                                .label(self.t(if downloading {
-                                    "settings.updateDownloading"
-                                } else {
-                                    "settings.updateDownloadInstall"
-                                }))
-                                .compact()
-                                .primary()
-                                .on_click(cx.listener(|this, _event, _window, cx| {
-                                    this.start_update_install(cx)
-                                }))
-                        } else {
-                            Button::new("update-download-install")
-                                .label(self.t("settings.updateDownloadInstall"))
-                                .compact()
-                                .secondary()
-                        }),
-                );
+                                    self.t("settings.updateNoneChecked")
+                                }
+                            }
+                        },
+                    })),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(if status_accent { t.accent } else { t.text_dim }))
+                    .child(status_text),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.updateLastChecked")))
+                    .child(div().text_sm().child(self.update_last_checked_label(
+                        settings.update_last_checked_at,
+                        service::now_unix(),
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(self.t("settings.updateAutoCheck")))
+                    .child(
+                        gpui_component::switch::Switch::new("toggle-update-checks")
+                            .checked(settings.update_checks_enabled)
+                            .on_click(cx.listener(move |this, checked, _w, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        update_checks_enabled: Some(*checked),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            )
+            .child(buttons);
         pane
     }
 
@@ -1618,6 +1623,7 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         update_checks_enabled: Some(s.update_checks_enabled),
         update_last_checked_at: Some(s.update_last_checked_at),
         update_dismissed_version: Some(s.update_dismissed_version.clone()),
+        update_notified_version: Some(s.update_notified_version.clone()),
         alert_session_threshold_percent: Some(s.alert_session_threshold_percent),
         alert_weekly_threshold_percent: Some(s.alert_weekly_threshold_percent),
         provider_thresholds: Some(s.provider_thresholds.clone()),

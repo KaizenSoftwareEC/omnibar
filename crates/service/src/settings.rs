@@ -312,6 +312,11 @@ pub struct AppSettings {
     /// version is not re-notified. None = nothing dismissed.
     #[serde(default)]
     pub update_dismissed_version: Option<String>,
+    /// Latest version already notified automatically; persisted so a
+    /// restart does not re-toast the same update. Manual checks may
+    /// re-notify; dismissal is separate above.
+    #[serde(default)]
+    pub update_notified_version: Option<String>,
     /// Per-window-kind threshold overrides (remaining %); None = unset.
     #[serde(default)]
     pub alert_session_threshold_percent: Option<f64>,
@@ -430,6 +435,7 @@ impl Default for AppSettings {
             update_checks_enabled: true,
             update_last_checked_at: 0,
             update_dismissed_version: None,
+            update_notified_version: None,
             alert_session_threshold_percent: None,
             alert_weekly_threshold_percent: None,
             provider_thresholds: HashMap::new(),
@@ -645,6 +651,10 @@ impl AppSettings {
             let v = v.trim().to_string();
             (core::updates::parse_version(&v).is_some() && !v.is_empty()).then_some(v)
         });
+        self.update_notified_version = self.update_notified_version.take().and_then(|v| {
+            let v = v.trim().to_string();
+            (core::updates::parse_version(&v).is_some() && !v.is_empty()).then_some(v)
+        });
         self
     }
 
@@ -848,6 +858,7 @@ pub struct SettingsPatch {
     pub update_checks_enabled: Option<bool>,
     pub update_last_checked_at: Option<i64>,
     pub update_dismissed_version: Option<Option<String>>,
+    pub update_notified_version: Option<Option<String>>,
     pub alert_session_threshold_percent: Option<Option<f64>>,
     pub alert_weekly_threshold_percent: Option<Option<f64>>,
     pub provider_thresholds: Option<HashMap<String, ProviderAlertSetting>>,
@@ -1002,6 +1013,9 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     if let Some(v) = patch.update_dismissed_version {
         updated.update_dismissed_version = v;
     }
+    if let Some(v) = patch.update_notified_version {
+        updated.update_notified_version = v;
+    }
     if let Some(v) = patch.alert_session_threshold_percent {
         updated.alert_session_threshold_percent = v;
     }
@@ -1101,6 +1115,17 @@ mod tests {
         assert!(s.alerts_toast_enabled);
         assert!(s.alerts_overlay_enabled);
         assert!(!s.alerts_sound_enabled);
+    }
+
+    #[test]
+    fn legacy_settings_update_defaults() {
+        let s = serde_json::from_str::<AppSettings>(r#"{"language":"es"}"#)
+            .expect("legacy settings parse")
+            .normalized();
+        assert!(s.update_checks_enabled);
+        assert_eq!(s.update_last_checked_at, 0);
+        assert_eq!(s.update_dismissed_version, None);
+        assert_eq!(s.update_notified_version, None);
     }
 
     #[test]

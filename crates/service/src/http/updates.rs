@@ -32,9 +32,26 @@ pub struct UpdateInfo {
     pub asset_sha256: Option<String>,
 }
 
+/// Full latest-release state: the published version plus the update
+/// payload when it is newer than the running app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LatestReleaseState {
+    /// Normalized published version, no `v` prefix.
+    pub version: String,
+    pub update: Option<UpdateInfo>,
+}
+
 /// Fetch the latest release; `Ok(None)` = already up to date (or no
 /// newer parseable version published).
 pub async fn fetch_latest_update(current_version: &str) -> Result<Option<UpdateInfo>, String> {
+    Ok(fetch_latest_release_state(current_version).await?.update)
+}
+
+/// Fetch the latest release keeping its published version even when
+/// the running app is already up to date.
+pub async fn fetch_latest_release_state(
+    current_version: &str,
+) -> Result<LatestReleaseState, String> {
     let client = super::shared_http_client();
     let resp = client
         .get(LATEST_RELEASE_URL)
@@ -47,7 +64,7 @@ pub async fn fetch_latest_update(current_version: &str) -> Result<Option<UpdateI
         return Err("network error".to_string());
     }
     let body: Value = resp.json().await.map_err(|_| "bad response".to_string())?;
-    parse_latest_release(&body, current_version)
+    parse_latest_release_state(&body, current_version)
 }
 
 /// Parse a GitHub latest-release JSON body into an update for
@@ -56,6 +73,18 @@ pub fn parse_latest_release(
     body: &Value,
     current_version: &str,
 ) -> Result<Option<UpdateInfo>, String> {
+    Ok(parse_latest_release_state(body, current_version)?.update)
+}
+
+/// Parse a latest-release body keeping the published version even when
+/// it is not newer (so the UI can show what was found). A newer
+/// release must carry a usable installer asset: https URL, a positive
+/// size (always verified), and a digest in `sha256:<64 hex>` form when
+/// one is published — anything else fails closed.
+pub fn parse_latest_release_state(
+    body: &Value,
+    current_version: &str,
+) -> Result<LatestReleaseState, String> {
     let tag = body
         .get("tag_name")
         .and_then(Value::as_str)
@@ -63,8 +92,12 @@ pub fn parse_latest_release(
     if core::updates::parse_version(tag).is_none() {
         return Err("bad response".to_string());
     }
+    let version = core::updates::normalize_version_tag(tag).to_string();
     if !core::updates::is_newer_version(tag, current_version) {
-        return Ok(None);
+        return Ok(LatestReleaseState {
+            version,
+            update: None,
+        });
     }
     let assets = body
         .get("assets")
@@ -77,41 +110,58 @@ pub fn parse_latest_release(
     let asset_url = asset
         .get("browser_download_url")
         .and_then(Value::as_str)
-        .ok_or_else(|| "bad response".to_string())?
-        .to_string();
-    let asset_sha256 = asset
-        .get("digest")
-        .and_then(Value::as_str)
-        .map(|d| {
-            d.strip_prefix("sha256:")
-                .unwrap_or(d)
-                .trim()
-                .to_ascii_lowercase()
-        })
-        .filter(|d| !d.is_empty());
-    Ok(Some(UpdateInfo {
-        version: core::updates::normalize_version_tag(tag).to_string(),
-        tag: tag.to_string(),
-        html_url: body
-            .get("html_url")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        asset_url,
-        asset_name: INSTALLER_ASSET_NAME.to_string(),
-        asset_size: asset.get("size").and_then(Value::as_u64).unwrap_or(0),
-        asset_sha256,
-    }))
+        .ok_or_else(|| "bad response".to_string())?;
+    if !asset_url.starts_with("https://") {
+        return Err("bad response".to_string());
+    }
+    let asset_size = asset
+        .get("size")
+        .and_then(Value::as_u64)
+        .filter(|s| *s > 0)
+        .ok_or_else(|| "update asset not available".to_string())?;
+    let asset_sha256 = match asset.get("digest").and_then(Value::as_str) {
+        None => None,
+        Some(d) => {
+            let hex = d
+                .strip_prefix("sha256:")
+                .ok_or_else(|| "bad response".to_string())?
+                .trim();
+            if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("bad response".to_string());
+            }
+            Some(hex.to_ascii_lowercase())
+        }
+    };
+    Ok(LatestReleaseState {
+        version: version.clone(),
+        update: Some(UpdateInfo {
+            version,
+            tag: tag.to_string(),
+            html_url: body
+                .get("html_url")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            asset_url: asset_url.to_string(),
+            asset_name: INSTALLER_ASSET_NAME.to_string(),
+            asset_size,
+            asset_sha256,
+        }),
+    })
 }
 
 /// Verify a finished download against the expected size/digest.
-/// Either expectation may be absent (size 0 / digest None = unchecked).
+/// Fails closed when neither expectation is present: a download with
+/// nothing to check against must never be treated as verified.
 pub fn verify_download(
     written: u64,
     computed_sha256_hex: &str,
     expected_size: u64,
     expected_sha256: Option<&str>,
 ) -> Result<(), String> {
+    if expected_size == 0 && expected_sha256.is_none() {
+        return Err("download verification failed".to_string());
+    }
     if expected_size > 0 && written != expected_size {
         return Err("download size mismatch".to_string());
     }
@@ -217,7 +267,7 @@ mod tests {
                 "name": "OmniBar-Setup.exe",
                 "browser_download_url": "https://example.invalid/dl/OmniBar-Setup.exe",
                 "size": 12345,
-                "digest": "sha256:ABCDEF0123"
+                "digest": "sha256:ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
             }])
         } else {
             json!([])
@@ -237,7 +287,10 @@ mod tests {
         assert_eq!(info.version, "1.2.0");
         assert_eq!(info.tag, "v1.2.0");
         assert_eq!(info.asset_size, 12345);
-        assert_eq!(info.asset_sha256.as_deref(), Some("abcdef0123"));
+        assert_eq!(
+            info.asset_sha256.as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+        );
     }
 
     #[test]
@@ -265,6 +318,32 @@ mod tests {
         assert!(verify_download(100, "aa", 100, Some("aa")).is_ok());
         assert!(verify_download(99, "aa", 100, Some("aa")).is_err());
         assert!(verify_download(100, "bb", 100, Some("aa")).is_err());
-        assert!(verify_download(100, "bb", 0, None).is_ok());
+        // No expectations at all: fail closed, never launch unverified.
+        assert!(verify_download(100, "bb", 0, None).is_err());
+    }
+
+    #[test]
+    fn asset_without_size_or_digest_is_rejected() {
+        let body = json!({"tag_name":"v9.0.0","assets":[{"name":"OmniBar-Setup.exe","browser_download_url":"https://example.invalid/x.exe"}]});
+        assert!(parse_latest_release(&body, "1.0.0").is_err());
+    }
+
+    #[test]
+    fn non_https_asset_url_is_rejected() {
+        let body = json!({"tag_name":"v9.0.0","assets":[{"name":"OmniBar-Setup.exe","browser_download_url":"http://example.invalid/x.exe","size":3,"digest":"sha256:aa"}]});
+        assert!(parse_latest_release(&body, "1.0.0").is_err());
+    }
+
+    #[test]
+    fn malformed_digest_is_rejected() {
+        let body = json!({"tag_name":"v9.0.0","assets":[{"name":"OmniBar-Setup.exe","browser_download_url":"https://example.invalid/x.exe","size":3,"digest":"md5:aa"}]});
+        assert!(parse_latest_release(&body, "1.0.0").is_err());
+    }
+
+    #[test]
+    fn state_keeps_published_version_when_up_to_date() {
+        let state = parse_latest_release_state(&release_json("v1.0.0", true), "1.2.0").unwrap();
+        assert_eq!(state.version, "1.0.0");
+        assert!(state.update.is_none());
     }
 }

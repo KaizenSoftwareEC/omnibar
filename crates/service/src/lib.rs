@@ -18,8 +18,8 @@ mod state;
 
 pub use fonts::list_fonts;
 pub use http::{
-    account_slot_available, download_update_installer, fetch_latest_update, launch_installer,
-    store_tokens_for, UpdateInfo,
+    account_slot_available, download_update_installer, fetch_latest_release_state,
+    fetch_latest_update, launch_installer, store_tokens_for, LatestReleaseState, UpdateInfo,
 };
 pub use login::{
     auth_login_status, cancel_login, complete_claude_login, start_antigravity_login,

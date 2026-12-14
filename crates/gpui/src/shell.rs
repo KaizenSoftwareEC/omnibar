@@ -32,9 +32,10 @@ pub(crate) struct Shell {
     /// Latest known newer app version from the update checker; None when
     /// up to date (or never checked). Read by Settings + banner surfaces.
     pub(crate) app_update: Mutex<Option<UpdateInfo>>,
-    /// Version already notified this session (per-session dedupe; the
-    /// persisted dismissed version dedupes across restarts).
-    pub(crate) update_notified_version: Mutex<Option<String>>,
+    /// Published version found by the most recent successful check (for
+    /// the Settings "Latest version" row, even when up to date).
+    /// Notification dedupe itself is persisted in settings.
+    pub(crate) update_latest_known_version: Mutex<Option<String>>,
     pub(crate) update_checking: Mutex<bool>,
     /// True when the most recent check attempt failed (offline etc.), so
     /// surfaces can say "couldn't check" instead of "up to date".
@@ -75,7 +76,7 @@ impl Shell {
             last_snapshots: Mutex::new(Vec::new()),
             alerts: Mutex::new(AlertState::default()),
             app_update: Mutex::new(None),
-            update_notified_version: Mutex::new(None),
+            update_latest_known_version: Mutex::new(None),
             update_checking: Mutex::new(false),
             update_check_failed: Mutex::new(false),
             update_downloading: Mutex::new(false),
@@ -1388,11 +1389,22 @@ const UPDATE_CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
 pub(crate) fn update_check_due(settings: &AppSettings, now_unix: i64) -> bool {
     settings.update_checks_enabled
         && (settings.update_last_checked_at <= 0
+            || settings.update_last_checked_at > now_unix
             || now_unix - settings.update_last_checked_at >= UPDATE_CHECK_INTERVAL_SECS)
 }
 
 fn update_persist_dismissed(settings: &AppSettings, info: &UpdateInfo) -> bool {
     settings.update_dismissed_version.as_deref() == Some(info.version.as_str())
+}
+
+/// Whether discovering `info` should fire a notification: never for a
+/// dismissed version; automatic checks only once per version (persisted
+/// across restarts), while a manual (`force`) re-check may re-notify.
+pub(crate) fn should_notify_update(settings: &AppSettings, info: &UpdateInfo, force: bool) -> bool {
+    if update_persist_dismissed(settings, info) {
+        return false;
+    }
+    force || settings.update_notified_version.as_deref() != Some(info.version.as_str())
 }
 
 fn notify_settings_view(cx: &mut AsyncApp, shell: &Arc<Shell>) {
@@ -1433,7 +1445,9 @@ pub(crate) async fn check_for_update(
         let current = env!("CARGO_PKG_VERSION").to_string();
         let result = cx
             .background_executor()
-            .spawn(async move { tokio_runtime().block_on(service::fetch_latest_update(&current)) })
+            .spawn(async move {
+                tokio_runtime().block_on(service::fetch_latest_release_state(&current))
+            })
             .await;
         let _ = service::settings_update(
             &shell.service,
@@ -1443,40 +1457,43 @@ pub(crate) async fn check_for_update(
             },
         );
         match result {
-            Ok(Some(info)) => {
+            Ok(state) => {
                 if let Ok(mut failed) = shell.update_check_failed.lock() {
                     *failed = false;
                 }
-                let settings = current_settings(&shell.service);
-                let mut should_notify = !update_persist_dismissed(&settings, &info);
-                if should_notify {
-                    if let Ok(mut seen) = shell.update_notified_version.lock() {
-                        if seen.as_deref() == Some(info.version.as_str()) {
-                            should_notify = false;
-                        } else {
-                            *seen = Some(info.version.clone());
+                if let Ok(mut known) = shell.update_latest_known_version.lock() {
+                    *known = Some(state.version.clone());
+                }
+                match state.update {
+                    Some(info) => {
+                        let settings = current_settings(&shell.service);
+                        let notify_now = should_notify_update(&settings, &info, force);
+                        if notify_now {
+                            // Persist before dispatching so a restart
+                            // mid-notification cannot duplicate it.
+                            let _ = service::settings_update(
+                                &shell.service,
+                                SettingsPatch {
+                                    update_notified_version: Some(Some(info.version.clone())),
+                                    ..Default::default()
+                                },
+                            );
                         }
+                        if let Ok(mut slot) = shell.app_update.lock() {
+                            *slot = Some(info.clone());
+                        }
+                        if notify_now {
+                            crate::notify::dispatch_update_available(&info, &settings, cx, shell);
+                        }
+                        Ok(Some(info))
+                    }
+                    None => {
+                        if let Ok(mut slot) = shell.app_update.lock() {
+                            *slot = None;
+                        }
+                        Ok(None)
                     }
                 }
-                if let Ok(mut slot) = shell.app_update.lock() {
-                    *slot = Some(info.clone());
-                }
-                if should_notify {
-                    crate::notify::dispatch_update_available(&info, &settings, cx, shell);
-                }
-                Ok(Some(info))
-            }
-            Ok(None) => {
-                if let Ok(mut slot) = shell.app_update.lock() {
-                    *slot = None;
-                }
-                if let Ok(mut seen) = shell.update_notified_version.lock() {
-                    *seen = None;
-                }
-                if let Ok(mut failed) = shell.update_check_failed.lock() {
-                    *failed = false;
-                }
-                Ok(None)
             }
             Err(e) => {
                 if let Ok(mut failed) = shell.update_check_failed.lock() {
@@ -1630,8 +1647,11 @@ pub(crate) fn refresh_now(cx: &mut App, shell: &Arc<Shell>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{activity_recent_at, settings_initial_size, update_check_due};
+    use super::{
+        activity_recent_at, settings_initial_size, should_notify_update, update_check_due,
+    };
     use service::AppSettings;
+    use service::UpdateInfo;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -1662,6 +1682,41 @@ mod tests {
         s.update_checks_enabled = false;
         s.update_last_checked_at = 0;
         assert!(!update_check_due(&s, now));
+        // Future/hand-edited timestamp: due, not suppressed forever.
+        s.update_checks_enabled = true;
+        s.update_last_checked_at = now + 86_400;
+        assert!(update_check_due(&s, now));
+    }
+
+    fn update_info(version: &str) -> UpdateInfo {
+        UpdateInfo {
+            version: version.to_string(),
+            tag: format!("v{version}"),
+            html_url: String::new(),
+            asset_url: "https://example.invalid/OmniBar-Setup.exe".to_string(),
+            asset_name: "OmniBar-Setup.exe".to_string(),
+            asset_size: 1,
+            asset_sha256: None,
+        }
+    }
+
+    #[test]
+    fn should_notify_update_dedupes_persisted_and_respects_dismiss() {
+        let info = update_info("2.0.0");
+        let mut s = AppSettings::default();
+        // Never notified: automatic check notifies.
+        assert!(should_notify_update(&s, &info, false));
+        // Already notified (persisted): automatic check stays quiet…
+        s.update_notified_version = Some("2.0.0".to_string());
+        assert!(!should_notify_update(&s, &info, false));
+        // …but a manual re-check may notify again.
+        assert!(should_notify_update(&s, &info, true));
+        // A different version notifies either way.
+        assert!(should_notify_update(&s, &update_info("2.1.0"), false));
+        // Dismissed: never, even manually.
+        s.update_dismissed_version = Some("2.0.0".to_string());
+        assert!(!should_notify_update(&s, &info, true));
+        assert!(!should_notify_update(&s, &info, false));
     }
 
     #[test]
