@@ -22,8 +22,9 @@ PrivilegesRequired=lowest
 ; In-app updates download this installer while OmniBar is running:
 ; let Setup close the running app (Restart Manager) before replacing
 ; the exe, then the postinstall launch below starts the new version.
+; CloseApplications lets Setup terminate the running OmniBar-GPUI.exe before
+; replacing it during an upgrade.
 CloseApplications=yes
-RestartManager=yes
 OutputDir=..\target\package-installer
 OutputBaseFilename=OmniBar-Setup
 Compression=lzma
