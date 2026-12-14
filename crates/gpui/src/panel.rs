@@ -286,6 +286,10 @@ impl PanelView {
         minimal_detail: bool,
     ) -> Div {
         let provider = snap.provider;
+        let mono = SharedString::from(crate::themes::resolve_font_family(
+            &settings.mono_font,
+            true,
+        ));
         let window_threshold = |w: &core::QuotaWindow| {
             alert_cfg.threshold_for(
                 provider,
@@ -400,7 +404,11 @@ impl PanelView {
                             .justify_between()
                             .text_sm()
                             .child(label_row)
-                            .child(div().child(format!("{shown_pct:.0}%"))),
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .child(format!("{shown_pct:.0}%")),
+                            ),
                     )
                     .child(track),
             );
@@ -408,10 +416,20 @@ impl PanelView {
 
         if settings.show_balances && !compact {
             for balance in &snap.balances {
-                body = body.child(div().text_sm().text_color(rgb(t.text_dim)).child(format!(
-                    "{}: {} {}",
-                    balance.label, balance.amount, balance.currency
-                )));
+                body = body.child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .text_sm()
+                        .text_color(rgb(t.text_dim))
+                        .child(div().child(format!("{}:", balance.label)))
+                        .child(
+                            div()
+                                .font_family(mono.clone())
+                                .child(format!("{}", balance.amount)),
+                        )
+                        .child(div().child(balance.currency.clone())),
+                );
             }
         }
 
@@ -916,6 +934,10 @@ impl PanelView {
         let settings = current_settings(&self.shell.service);
         let t = crate::themes::theme_tokens(&settings.theme);
         let provider = snap.provider;
+        let mono = SharedString::from(crate::themes::resolve_font_family(
+            &settings.mono_font,
+            true,
+        ));
         // Borrow history under its lock for this render instead of
         // cloning the whole vec on every repaint (30 fps animated).
         let empty_samples: Vec<core::history::UsageSample> = Vec::new();
@@ -1141,13 +1163,17 @@ impl PanelView {
                         .flex_col()
                         .items_center()
                         .gap_1()
-                        .child(div().text_xs().text_color(rgb(t.text_dim)).child(
-                            if d.delta_percent > 0.0 {
-                                format!("+{}", d.delta_percent.round() as i64)
-                            } else {
-                                "0".to_string()
-                            },
-                        ))
+                        .child(
+                            div()
+                                .font_family(mono.clone())
+                                .text_xs()
+                                .text_color(rgb(t.text_dim))
+                                .child(if d.delta_percent > 0.0 {
+                                    format!("+{}", d.delta_percent.round() as i64)
+                                } else {
+                                    "0".to_string()
+                                }),
+                        )
                         .child(
                             div().h(px(56.0)).flex().items_end().child(
                                 div()
@@ -1895,18 +1921,40 @@ impl Render for PanelView {
     }
 }
 
-/// Whether the Settings window currently holds focus (counts as
-/// "interacting with OmniBar" for panel auto-dismiss).
-fn settings_window_active<C: gpui::AppContext>(cx: &mut C, shell: &Shell) -> bool {
-    let Some(any) = shell.settings.lock().ok().and_then(|g| *g) else {
-        return false;
+#[cfg(windows)]
+fn left_mouse_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000 != 0 }
+}
+
+#[cfg(not(windows))]
+fn left_mouse_down() -> bool {
+    false
+}
+
+/// Whether the window under the cursor belongs to this OmniBar process
+/// (panel, Settings or floating widget). Anything else is an outside
+/// click, including the desktop, another app or the taskbar.
+#[cfg(windows)]
+fn click_belongs_to_omnibar() -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowThreadProcessId, WindowFromPoint,
     };
-    let Some(handle) = any.downcast::<gpui_component::Root>() else {
+    let mut point = POINT { x: 0, y: 0 };
+    let _ = unsafe { GetCursorPos(&mut point) };
+    let hwnd = unsafe { WindowFromPoint(point) };
+    if hwnd.0.is_null() {
         return false;
-    };
-    handle
-        .update(cx, |_root, window, _cx| window.is_window_active())
-        .unwrap_or(false)
+    }
+    let mut owner_pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner_pid as *mut u32)) };
+    owner_pid == std::process::id()
+}
+
+#[cfg(not(windows))]
+fn click_belongs_to_omnibar() -> bool {
+    true
 }
 
 pub(crate) fn panel_entity(
@@ -1914,7 +1962,6 @@ pub(crate) fn panel_entity(
     cx: &mut App,
     shell: &Arc<Shell>,
 ) -> gpui::Entity<PanelView> {
-    let panel_handle = window.window_handle().downcast::<gpui_component::Root>();
     let lang = current_settings(&shell.service).language;
     let view = cx.new(|cx| PanelView {
         snapshots: shell
@@ -1953,47 +2000,30 @@ pub(crate) fn panel_entity(
         .detach();
         // Animation tick for painted scenes (aurora): no-op cost when the
         // active theme has no animated scene (checked per tick, cheap).
-        // Also drives popup auto-dismiss: the panel closes itself once
-        // focus has left OmniBar entirely (panel AND settings inactive),
-        // like a tray popup. Interacting with the panel or Settings
-        // (both OmniBar windows) keeps it open.
+        // Also drives click-outside auto-dismiss. There is no timer or
+        // focus-based dismissal: only a new left click outside OmniBar
+        // closes the popup.
         cx.spawn(async move |this, cx| {
-            let mut seen_active = false;
+            let mut mouse_was_down = left_mouse_down();
             // Cached scene check: the theme id is compared as a bare
             // string and the registry lookup only reruns when it changes,
             // instead of cloning all settings 30x/s to test `.scene`.
             let mut cached_theme: Option<String> = None;
             let mut has_scene = false;
-            let mut tick_count: u32 = 0;
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(33))
                     .await;
-                tick_count += 1;
                 let theme_id = service::current_theme_id(&anim_shell.service);
                 if cached_theme.as_deref() != Some(theme_id.as_str()) {
                     has_scene = themes::theme(&theme_id).scene.is_some();
                     cached_theme = Some(theme_id);
                 }
-                // Focus-loss auto-dismiss does not need 30 Hz: while the
-                // theme is static it runs every 8th tick (~264 ms). With
-                // an animated scene we repaint every tick anyway.
-                let mut should_close = false;
-                if has_scene || tick_count % 8 == 0 {
-                    if let Some(handle) = &panel_handle {
-                        if let Ok(active) =
-                            handle.update(cx, |_root, window, _cx| window.is_window_active())
-                        {
-                            if active {
-                                seen_active = true;
-                            } else if seen_active && !settings_window_active(cx, &anim_shell) {
-                                should_close = true;
-                            }
-                        }
-                    }
-                }
+                let mouse_down = left_mouse_down();
+                let should_close = mouse_down && !mouse_was_down && !click_belongs_to_omnibar();
+                mouse_was_down = mouse_down;
                 if should_close {
-                    tracing::debug!("panel auto-dismiss: focus left OmniBar");
+                    tracing::debug!("panel auto-dismiss: left click outside OmniBar");
                     let shell_close = anim_shell.clone();
                     let _ = this.update(cx, |_view, cx| {
                         crate::shell::toggle_panel(cx, &shell_close, None)

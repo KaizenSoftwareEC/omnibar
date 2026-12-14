@@ -146,7 +146,7 @@ fn donut_content_width(rows: &[(String, f64, bool)], s: &service::AppSettings) -
             + s.font_size * 0.5
             + name.chars().count() as f32 * s.font_size * 0.41
             + s.font_size * 0.5
-            + pct.chars().count() as f32 * s.font_size * 0.40;
+            + pct.chars().count() as f32 * s.font_size * 0.55;
         widest = widest.max(w);
     }
     widest
@@ -547,6 +547,7 @@ fn rings_segments(
     s: &service::AppSettings,
     t: &crate::themes::ThemeTokens,
 ) -> Div {
+    let mono = SharedString::from(crate::themes::resolve_font_family(&s.mono_font, true));
     let mut row = div().flex().gap_2();
     for snap in configured.iter().take(4) {
         let mut col = div()
@@ -585,6 +586,7 @@ fn rings_segments(
                             .justify_center()
                             .child(
                                 div()
+                                    .font_family(mono.clone())
                                     .text_xs()
                                     .text_color(rgb(t.text))
                                     .child(format!("{remaining:.0}%")),
@@ -610,6 +612,7 @@ fn minimal_segments(
     t: &crate::themes::ThemeTokens,
 ) -> Div {
     let width = minimal_column_width(configured, alert_cfg, s, locales, lang);
+    let mono = SharedString::from(crate::themes::resolve_font_family(&s.mono_font, true));
     // Hairline spans the full content column (root padding is outside).
     let track_w = width;
     let mut col = div()
@@ -649,6 +652,7 @@ fn minimal_segments(
                             )
                             .child(
                                 div()
+                                    .font_family(mono.clone())
                                     .text_base()
                                     .text_color(rgb(t.text))
                                     .child(format!("{remaining:.0}%")),
@@ -688,6 +692,7 @@ fn donut_segments(
     t: &crate::themes::ThemeTokens,
 ) -> Div {
     let size = donut_diameter(s.font_size);
+    let mono = SharedString::from(crate::themes::resolve_font_family(&s.mono_font, true));
     let rings = donut_rows(configured, alert_cfg, s);
     let overall = rings.iter().map(|r| r.1).fold(100.0f64, f64::min);
     let canvas_data: Vec<(f32, u32)> = rings
@@ -756,6 +761,7 @@ fn donut_segments(
                         .justify_center()
                         .child(
                             div()
+                                .font_family(mono.clone())
                                 .text_base()
                                 .text_color(rgb(t.text))
                                 .child(format!("{overall:.0}%")),
@@ -783,6 +789,7 @@ fn donut_segments(
                 )
                 .child(
                     div()
+                        .font_family(mono.clone())
                         .text_sm()
                         .text_color(rgb(t.text))
                         .child(format!("{remaining:.0}%")),

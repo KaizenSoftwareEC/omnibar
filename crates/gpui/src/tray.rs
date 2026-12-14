@@ -68,13 +68,99 @@ fn tooltip(shell: &Shell) -> String {
         .lock()
         .map(|m| m.values().cloned().collect())
         .unwrap_or_default();
-    let worst = configured_panel_snapshots(&cached)
-        .iter()
-        .filter_map(|s| s.worst_remaining_percent())
-        .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    match worst {
-        Some(pct) => format!("{title} — {pct:.0}%"),
-        None => title,
+    tooltip_text(&title, &configured_panel_snapshots(&cached))
+}
+
+/// Tray tooltip text: app title plus each configured account's worst
+/// remaining percent. Collapsing every account/window to one minimum
+/// let a single exhausted model-group bucket (e.g. Antigravity's
+/// Claude/GPT weekly at 0% remaining) pin the tooltip at 0% forever
+/// and hide the rest of the user's plans; per-account values keep the
+/// exhausted one visible without masking the others.
+fn tooltip_text(title: &str, snaps: &[core::ProviderSnapshot]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for snap in snaps {
+        if let Some(pct) = snap.worst_remaining_percent() {
+            let name = match &snap.account_label {
+                Some(label) => format!("{} ({label})", snap.provider.display_name()),
+                None => snap.provider.display_name().to_string(),
+            };
+            parts.push(format!("{name} {pct:.0}%"));
+        }
+    }
+    if parts.is_empty() {
+        return title.to_string();
+    }
+    // Windows tray tooltips cap at 128 chars: stop adding accounts
+    // once the next one would blow the budget.
+    let mut text = format!("{title} — ");
+    for part in &parts {
+        let extra = part.len() + if text.ends_with("— ") { 0 } else { 3 };
+        if text.len() + extra > 120 {
+            break;
+        }
+        if !text.ends_with("— ") {
+            text.push_str(" · ");
+        }
+        text.push_str(part);
+    }
+    if text == format!("{title} — ") {
+        title.to_string()
+    } else {
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
+
+    fn snap(provider: ProviderId, label: Option<&str>, used: &[f64]) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider,
+            account_id: "default".to_string(),
+            account_label: label.map(str::to_string),
+            auth_method: None,
+            plan: None,
+            windows: used
+                .iter()
+                .enumerate()
+                .map(|(i, u)| QuotaWindow {
+                    id: format!("w{i}"),
+                    label: format!("w{i}"),
+                    used_percent: *u,
+                    resets_at_unix: None,
+                    window_seconds: None,
+                })
+                .collect(),
+            balances: vec![],
+            status: SnapshotStatus::Ok,
+            fetched_at_unix: 0,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        }
+    }
+
+    #[test]
+    fn tooltip_lists_each_account_worst_instead_of_single_minimum() {
+        // Antigravity's exhausted Claude/GPT weekly bucket reports 0%
+        // remaining; Kimi still has 29% on its 5h window. The tooltip
+        // must show both, not collapse to a lone "0%".
+        let snaps = vec![
+            snap(ProviderId::Kimi, None, &[71.0, 28.0]),
+            snap(ProviderId::Antigravity, Some("Hitsu"), &[10.0, 100.0]),
+        ];
+        let text = tooltip_text("OmniBar", &snaps);
+        assert!(text.contains("Kimi 29%"), "{text}");
+        assert!(text.contains("Antigravity (Hitsu) 0%"), "{text}");
+    }
+
+    #[test]
+    fn tooltip_without_windows_is_title_only() {
+        let snaps = vec![snap(ProviderId::Claude, None, &[])];
+        assert_eq!(tooltip_text("OmniBar", &snaps), "OmniBar");
     }
 }
 
