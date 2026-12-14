@@ -206,6 +206,26 @@ fn wsl_utf16le_boundaries_and_dedupe() {
 }
 
 #[test]
+fn v2_auth_export_accepts_key_tag_and_skips_external() {
+    // Real OpenCode v2.5.1 `auth export` uses `type: "key"` (whereas the
+    // legacy v1 auth.json and migration used `type: "api"`).
+    let json = r#"[
+      {"id":"cred_1","integrationID":"kimi-code-plan-global","label":"Kimi For Coding (kimi.ai)","active":true,"value":{"type":"key","key":"sk-live-shape"}},
+      {"id":"cred_2","integrationID":"github-copilot","label":"Copilot","active":true,"value":{"type":"external","methodID":"github"}}
+    ]"#;
+    let creds = parse_auth_export(json).unwrap();
+    assert_eq!(creds.len(), 1);
+    assert_eq!(
+        creds[0].secret,
+        OpenCodeSecret::ApiKey("sk-live-shape".into())
+    );
+    assert_eq!(
+        upstream_for(&creds[0].integration_id, false),
+        Some(ProviderId::Kimi)
+    );
+}
+
+#[test]
 fn malformed_and_hostile_auth_payloads_fail_closed_without_leaking() {
     for bad in ["", "null", "{}", "[1]", r#"[{"name":"NoId"}]"#] {
         assert_eq!(

@@ -172,11 +172,12 @@ async fn run_command_with_timeout(
         }
         let mut child = cmd.spawn().map_err(|_| "spawn failed".to_string())?;
         let mut stdout = child.stdout.take().ok_or("missing stdout")?;
-        let reader = std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
             let mut buf = Vec::new();
             let mut limited = std::io::Read::take(&mut stdout, MAX_STDOUT_BYTES);
             let _ = std::io::Read::read_to_end(&mut limited, &mut buf);
-            buf
+            let _ = tx.send(buf);
         });
         let deadline = std::time::Instant::now() + timeout;
         let status = loop {
@@ -188,16 +189,19 @@ async fn run_command_with_timeout(
                         let _ = child.wait();
                         return Err("command timed out".to_string());
                     }
-                    std::thread::sleep(Duration::from_millis(40));
+                    std::thread::sleep(Duration::from_millis(25));
                 }
                 Err(_) => return Err("wait failed".to_string()),
             }
         };
-        let out = reader.join().unwrap_or_default();
         if !status.success() {
             return Err(format!("exit {}", status.code().unwrap_or(-1)));
         }
-        Ok(out)
+        // A wrapper or background helper may inherit stdout and outlive the
+        // direct child; bound the pipe drain so inherited handles never hang
+        // discovery or import on an unbounded `join()`.
+        rx.recv_timeout(Duration::from_secs(1))
+            .map_err(|_| "stdout drain timed out".to_string())
     })
     .await
     .map_err(|_| "join failed".to_string())?
@@ -323,16 +327,17 @@ impl OpencodeRunner {
         }
     }
 
-    async fn list_and_export(&self) -> Vec<NamedCredential> {
-        let Ok(raw) = self.run(&["auth", "list", "--format", "json"]).await else {
-            return Vec::new();
+    /// `None` means the OpenCode CLI is unavailable (so a legacy v1 file may
+    /// be read); `Some(rows)` means the v2 CLI answered and is authoritative
+    /// even when empty (never resurrect a stale v1 `auth.json`).
+    async fn list_and_export(&self) -> Option<Vec<NamedCredential>> {
+        let raw = match self.run(&["auth", "list", "--format", "json"]).await {
+            Ok(raw) => raw,
+            Err(err) if cli_unavailable(&err) => return None,
+            Err(_) => return Some(Vec::new()),
         };
-        let Ok(text) = std::str::from_utf8(&raw) else {
-            return Vec::new();
-        };
-        let Ok(metas) = parse_auth_list(text) else {
-            return Vec::new();
-        };
+        let text = std::str::from_utf8(&raw).ok()?;
+        let metas = parse_auth_list(text).ok()?;
         let mut ids: Vec<(String, String)> = Vec::new();
         for m in metas {
             if valid_integration_id(&m.integration_id)
@@ -354,8 +359,14 @@ impl OpencodeRunner {
                 }
             }
         }
-        out
+        Some(out)
     }
+}
+
+/// Exit 127 = command not found inside the distro; spawn failure = `wsl.exe`
+/// or the binary missing. Other non-zero exits mean the CLI ran and failed.
+fn cli_unavailable(err: &str) -> bool {
+    matches!(err, "exit 127" | "spawn failed")
 }
 
 async fn wsl_distros() -> Vec<String> {
@@ -388,13 +399,13 @@ async fn read_legacy_wsl(distro: &str) -> Vec<OpenCodeExportedCredential> {
 async fn discover_wsl_distro(distro: &str) -> Vec<OpenCodeDiscoveredAccount> {
     let env = OpenCodeEnvironment::Wsl(distro.to_string());
     for mode in WslMode::ALL {
-        let rows = OpencodeRunner::Wsl {
+        if let Some(rows) = (OpencodeRunner::Wsl {
             distro: distro.to_string(),
             mode,
-        }
+        })
         .list_and_export()
-        .await;
-        if !rows.is_empty() {
+        .await
+        {
             return discovered_from_named(&env, rows);
         }
     }
@@ -407,13 +418,10 @@ pub async fn discover_opencode() -> Vec<OpenCodeDiscoveredAccount> {
     let mut rows = Vec::new();
     let host_env = OpenCodeEnvironment::Windows;
     let host_rows = match host_opencode_bin() {
-        Some(bin) => {
-            let mut rows = OpencodeRunner::Host(bin).list_and_export().await;
-            if rows.is_empty() {
-                rows = legacy_named(read_legacy_host());
-            }
-            rows
-        }
+        Some(bin) => match OpencodeRunner::Host(bin).list_and_export().await {
+            Some(rows) => rows,
+            None => legacy_named(read_legacy_host()),
+        },
         None => legacy_named(read_legacy_host()),
     };
     rows.extend(discovered_from_named(&host_env, host_rows));
@@ -435,18 +443,18 @@ async fn export_for_request(req: &OpenCodeImportRequest) -> Vec<OpenCodeExported
     match env {
         OpenCodeEnvironment::Windows => {
             if let Some(bin) = host_opencode_bin() {
-                let out = OpencodeRunner::Host(bin)
+                // The v2 CLI is installed: its answer (or failure) is
+                // authoritative; never fall back to a stale v1 file.
+                return match OpencodeRunner::Host(bin)
                     .run(&["auth", "export", &req.integration_id])
-                    .await;
-                if let Ok(bytes) = out {
-                    if let Ok(text) = std::str::from_utf8(&bytes) {
-                        if let Ok(creds) = parse_auth_export(text) {
-                            if !creds.is_empty() {
-                                return creds;
-                            }
-                        }
-                    }
-                }
+                    .await
+                {
+                    Ok(bytes) => std::str::from_utf8(&bytes)
+                        .ok()
+                        .and_then(|text| parse_auth_export(text).ok())
+                        .unwrap_or_default(),
+                    Err(_) => Vec::new(),
+                };
             }
             read_legacy_host()
                 .into_iter()
@@ -461,14 +469,15 @@ async fn export_for_request(req: &OpenCodeImportRequest) -> Vec<OpenCodeExported
                 }
                 .run(&["auth", "export", &req.integration_id])
                 .await;
-                if let Ok(bytes) = out {
-                    if let Ok(text) = std::str::from_utf8(&bytes) {
-                        if let Ok(creds) = parse_auth_export(text) {
-                            if !creds.is_empty() {
-                                return creds;
-                            }
-                        }
+                match out {
+                    Ok(bytes) => {
+                        return std::str::from_utf8(&bytes)
+                            .ok()
+                            .and_then(|text| parse_auth_export(text).ok())
+                            .unwrap_or_default();
                     }
+                    Err(err) if cli_unavailable(&err) => continue,
+                    Err(_) => return Vec::new(),
                 }
             }
             read_legacy_wsl(&distro)
@@ -502,6 +511,36 @@ fn existing_local_account(
     })
 }
 
+/// Ensure the account registry row and its source metadata exist together
+/// before `normalized()` runs: `store_tokens_for` already registers new
+/// accounts service-side, and this explicit upsert guarantees a first-time
+/// import can never be pruned as an orphan even if that registration failed.
+fn upsert_local_account_registration(
+    settings: &mut crate::settings::AppSettings,
+    account_id: &str,
+    label: String,
+    source: LocalAccountSource,
+) {
+    let vault = ProviderId::OpenCode.vault_id();
+    match settings
+        .provider_accounts
+        .iter_mut()
+        .find(|a| a.provider == vault && a.id == account_id)
+    {
+        Some(meta) => meta.label = Some(label),
+        None => settings
+            .provider_accounts
+            .push(crate::settings::AccountMeta {
+                provider: vault.to_string(),
+                id: account_id.to_string(),
+                label: Some(label),
+                widget_hidden: false,
+            }),
+    }
+    let key = local_account_key(ProviderId::OpenCode, account_id);
+    settings.local_accounts.insert(key, source);
+}
+
 /// Import the selected OpenCode connections into the OS vault as `OpenCode`
 /// accounts, then refresh snapshots so the panel updates immediately.
 pub async fn import_opencode_accounts(
@@ -518,7 +557,8 @@ pub async fn import_opencode_accounts(
         let Some(cred) = creds.into_iter().find(|c| {
             c.connection_id == req.connection_id || c.integration_id == req.connection_id
         }) else {
-            continue;
+            failure = Some("OpenCode credential could not be read".to_string());
+            break;
         };
         let is_oauth = cred.secret.is_oauth();
         let Some(upstream) = upstream_for(&cred.integration_id, is_oauth) else {
@@ -562,16 +602,10 @@ pub async fn import_opencode_accounts(
         }
 
         let mut settings = current_settings(state);
-        for meta in settings
-            .provider_accounts
-            .iter_mut()
-            .filter(|a| a.provider == ProviderId::OpenCode.vault_id() && a.id == account_id)
-        {
-            meta.label = Some(label.clone());
-        }
-        let key = local_account_key(ProviderId::OpenCode, &account_id);
-        settings.local_accounts.insert(
-            key,
+        upsert_local_account_registration(
+            &mut settings,
+            &account_id,
+            label.clone(),
             LocalAccountSource {
                 connector: "opencode".to_string(),
                 environment: env.id(),
@@ -714,6 +748,72 @@ mod tests {
         path
     }
 
+    #[test]
+    fn real_v2_5_1_export_shape_maps_kimi_without_leaking_key() {
+        // Captured shape from OpenCode v2.5.1 (`type: "key"`, `cred_*` id).
+        let key72 = "k".repeat(72);
+        let export = format!(
+            r#"[{{"id":"cred_150c48664001xvXhvatb8A922A","integrationID":"kimi-code-plan-global","label":"Kimi For Coding (kimi.ai)","active":true,"value":{{"type":"key","key":"{key72}"}}}}]"#
+        );
+        let creds = parse_auth_export(&export).unwrap();
+        let rows = discovered_from_named(
+            &OpenCodeEnvironment::Windows,
+            creds
+                .into_iter()
+                .map(|cred| NamedCredential {
+                    integration_name: "Kimi For Coding (kimi.ai)".to_string(),
+                    cred,
+                })
+                .collect(),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].upstream.as_deref(), Some("kimi"));
+        assert_eq!(rows[0].connection_id, "cred_150c48664001xvXhvatb8A922A");
+        assert!(!format!("{rows:?}").contains(&key72));
+    }
+
+    #[test]
+    fn first_import_registration_survives_normalize() {
+        let mut s = crate::settings::AppSettings::default();
+        upsert_local_account_registration(
+            &mut s,
+            "acc-first123456789",
+            "Kimi · WSL · Ubuntu".to_string(),
+            LocalAccountSource {
+                connector: "opencode".into(),
+                environment: "wsl:Ubuntu".into(),
+                integration_id: "kimi-code-plan-global".into(),
+                connection_id: "cred_01".into(),
+                upstream: "kimi".into(),
+                auth_method: "key".into(),
+            },
+        );
+        let n = s.normalized();
+        assert_eq!(n.provider_accounts.len(), 1);
+        assert_eq!(n.provider_accounts[0].id, "acc-first123456789");
+        assert!(n.local_accounts.contains_key("opencode:acc-first123456789"));
+    }
+
+    #[cfg(unix)]
+    struct EnvGuard {
+        path: Option<std::ffi::OsString>,
+        home: Option<std::ffi::OsString>,
+    }
+
+    #[cfg(unix)]
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match self.path.take() {
+                Some(p) => std::env::set_var("PATH", p),
+                None => std::env::remove_var("PATH"),
+            }
+            match self.home.take() {
+                Some(h) => std::env::set_var("HOME", h),
+                None => std::env::remove_var("HOME"),
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn runner_executes_cli_export_and_drops_refresh_token() {
@@ -731,7 +831,9 @@ fi
             .enable_all()
             .build()
             .unwrap();
-        let creds = rt.block_on(OpencodeRunner::Host(script.clone()).list_and_export());
+        let creds = rt
+            .block_on(OpencodeRunner::Host(script.clone()).list_and_export())
+            .expect("v2 CLI available");
         let _ = std::fs::remove_dir_all(temp_dir_for("export"));
         assert_eq!(creds.len(), 1);
         assert_eq!(creds[0].integration_name, "Anthropic");
@@ -784,10 +886,12 @@ fi
         .unwrap();
         std::fs::set_permissions(&fake_wsl, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let old_path = std::env::var_os("PATH");
-        let old_home = std::env::var_os("HOME");
+        let _env_guard = EnvGuard {
+            path: std::env::var_os("PATH"),
+            home: std::env::var_os("HOME"),
+        };
         let mut paths = vec![fake_bin.clone()];
-        if let Some(p) = &old_path {
+        if let Some(p) = &_env_guard.path {
             paths.extend(std::env::split_paths(p));
         }
         std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
@@ -798,13 +902,7 @@ fi
             .build()
             .unwrap();
         let found = rt.block_on(discover_wsl_distro("Ubuntu"));
-
-        if let Some(p) = old_path {
-            std::env::set_var("PATH", p);
-        }
-        if let Some(h) = old_home {
-            std::env::set_var("HOME", h);
-        }
+        drop(_env_guard);
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(
             found.len(),
@@ -813,6 +911,29 @@ fi
         );
         assert_eq!(found[0].integration_name, "Kimi For Coding (kimi.ai)");
         assert_eq!(found[0].upstream.as_deref(), Some("kimi"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runner_does_not_hang_when_grandchild_inherits_stdout() {
+        let script = temp_script("grandchild", "#!/bin/sh\nsleep 5 &\nprintf '[]'\nexit 0\n");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let res = rt.block_on(run_command_with_timeout(
+            script,
+            vec!["auth".into(), "list".into()],
+            Duration::from_secs(4),
+        ));
+        let elapsed = started.elapsed();
+        let _ = std::fs::remove_dir_all(temp_dir_for("grandchild"));
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "stdout drain blocked on grandchild pipe for {elapsed:?}"
+        );
+        assert!(res.is_err());
     }
 
     #[cfg(unix)]

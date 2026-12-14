@@ -221,9 +221,9 @@ struct WireExport {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum WireSecretValue {
-    Api {
-        key: String,
-    },
+    // v2 `auth export` tags API keys as `"key"`; v1 / migration used `"api"`.
+    #[serde(rename = "key", alias = "api")]
+    Api { key: String },
     Oauth {
         access: String,
         expires: Option<i64>,
