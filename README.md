@@ -128,7 +128,7 @@ See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
   fractions).
 - **Scenes**: only Aurora is animated in GPUI so far; the other 19 animated
   themes paint their static sky gradient.
-- Release installers are signed with Azure Artifact Signing (SHA256) when the repository signing variables are configured; unsigned local builds may trigger SmartScreen.
+- GitHub/independent downloads use an unsigned Inno installer (SmartScreen may warn). Microsoft Store distribution uses MSIX, which the Store re-signs for free.
 
 ## Contributing
 
