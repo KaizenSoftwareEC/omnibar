@@ -14,7 +14,7 @@ use gpui::{
 };
 use service::{
     compute_snapshots, credential_expiries, current_settings, AppSettings, AppState, SettingsPatch,
-    UpdateInfo,
+    StoredUpdate, UpdateInfo,
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -71,12 +71,16 @@ pub(crate) struct Shell {
 
 impl Shell {
     pub(crate) fn new(service: Arc<AppState>) -> Self {
+        // Seed a persisted pending update so the banner/download action
+        // survives a restart inside the 24 h check throttle.
+        let pending = pending_update_info(&current_settings(&service), env!("CARGO_PKG_VERSION"));
+        let pending_version = pending.as_ref().map(|i| i.version.clone());
         Self {
             service,
             last_snapshots: Mutex::new(Vec::new()),
             alerts: Mutex::new(AlertState::default()),
-            app_update: Mutex::new(None),
-            update_latest_known_version: Mutex::new(None),
+            app_update: Mutex::new(pending),
+            update_latest_known_version: Mutex::new(pending_version),
             update_checking: Mutex::new(false),
             update_check_failed: Mutex::new(false),
             update_downloading: Mutex::new(false),
@@ -1360,6 +1364,7 @@ pub(crate) fn evaluate_and_dispatch_alerts(
 /// Minute tick: reset-soon and credential warnings must fire on time even
 /// when the refresh interval is far longer than 15 minutes.
 pub(crate) fn alert_tick(cx: &mut AsyncApp, shell: &Arc<Shell>) {
+    seed_pending_update(shell);
     // App-update check rides the minute tick (throttled to 24 h inside)
     // so it also runs when refresh is manual / nothing is configured.
     {
@@ -1405,6 +1410,49 @@ pub(crate) fn should_notify_update(settings: &AppSettings, info: &UpdateInfo, fo
         return false;
     }
     force || settings.update_notified_version.as_deref() != Some(info.version.as_str())
+}
+
+/// Convert the persisted pending update back into an `UpdateInfo`,
+/// only when it is still newer than the running app.
+pub(crate) fn pending_update_info(
+    settings: &AppSettings,
+    current_version: &str,
+) -> Option<UpdateInfo> {
+    let p = settings.update_pending.as_ref()?;
+    if !core::updates::is_newer_version(&p.version, current_version) {
+        return None;
+    }
+    Some(UpdateInfo {
+        version: p.version.clone(),
+        tag: p.tag.clone(),
+        html_url: p.html_url.clone(),
+        asset_url: p.asset_url.clone(),
+        asset_name: p.asset_name.clone(),
+        asset_size: p.asset_size,
+        asset_sha256: p.asset_sha256.clone(),
+    })
+}
+
+/// Seed in-memory update state from persisted settings when a check
+/// has not run yet this session (restart inside the throttle window).
+fn seed_pending_update(shell: &Arc<Shell>) {
+    let already = shell
+        .app_update
+        .lock()
+        .map(|g| g.is_some())
+        .unwrap_or(false);
+    if already {
+        return;
+    }
+    let settings = current_settings(&shell.service);
+    if let Some(info) = pending_update_info(&settings, env!("CARGO_PKG_VERSION")) {
+        if let Ok(mut slot) = shell.update_latest_known_version.lock() {
+            *slot = Some(info.version.clone());
+        }
+        if let Ok(mut slot) = shell.app_update.lock() {
+            *slot = Some(info);
+        }
+    }
 }
 
 fn notify_settings_view(cx: &mut AsyncApp, shell: &Arc<Shell>) {
@@ -1464,6 +1512,24 @@ pub(crate) async fn check_for_update(
                 if let Ok(mut known) = shell.update_latest_known_version.lock() {
                     *known = Some(state.version.clone());
                 }
+                // Persist (or clear) the pending update so it survives
+                // a restart inside the 24 h throttle window.
+                let stored = state.update.as_ref().map(|info| StoredUpdate {
+                    version: info.version.clone(),
+                    tag: info.tag.clone(),
+                    html_url: info.html_url.clone(),
+                    asset_url: info.asset_url.clone(),
+                    asset_name: info.asset_name.clone(),
+                    asset_size: info.asset_size,
+                    asset_sha256: info.asset_sha256.clone(),
+                });
+                let _ = service::settings_update(
+                    &shell.service,
+                    SettingsPatch {
+                        update_pending: Some(stored),
+                        ..Default::default()
+                    },
+                );
                 match state.update {
                     Some(info) => {
                         let settings = current_settings(&shell.service);
@@ -1648,7 +1714,8 @@ pub(crate) fn refresh_now(cx: &mut App, shell: &Arc<Shell>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        activity_recent_at, settings_initial_size, should_notify_update, update_check_due,
+        activity_recent_at, pending_update_info, settings_initial_size, should_notify_update,
+        update_check_due,
     };
     use service::AppSettings;
     use service::UpdateInfo;
@@ -1717,6 +1784,29 @@ mod tests {
         s.update_dismissed_version = Some("2.0.0".to_string());
         assert!(!should_notify_update(&s, &info, true));
         assert!(!should_notify_update(&s, &info, false));
+    }
+
+    #[test]
+    fn pending_update_info_only_when_newer_than_current() {
+        use service::StoredUpdate;
+        let mut s = AppSettings::default();
+        assert!(pending_update_info(&s, "1.0.0").is_none());
+        s.update_pending = Some(StoredUpdate {
+            version: "2.0.0".to_string(),
+            tag: "v2.0.0".to_string(),
+            html_url: "https://example.invalid/r".to_string(),
+            asset_url: "https://github.com/KaizenSoftwareEC/omnibar/releases/download/v2.0.0/OmniBar-Setup.exe".to_string(),
+            asset_name: "OmniBar-Setup.exe".to_string(),
+            asset_size: 42,
+            asset_sha256: Some("ab".to_string()),
+        });
+        let info = pending_update_info(&s, "1.0.0").expect("newer pending converts");
+        assert_eq!(info.version, "2.0.0");
+        assert_eq!(info.asset_size, 42);
+        assert_eq!(info.asset_sha256.as_deref(), Some("ab"));
+        // No longer newer than the running app: not offered again.
+        assert!(pending_update_info(&s, "2.0.0").is_none());
+        assert!(pending_update_info(&s, "3.0.0").is_none());
     }
 
     #[test]

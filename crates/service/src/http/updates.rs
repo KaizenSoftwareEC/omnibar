@@ -186,10 +186,12 @@ pub async fn download_update_installer(info: &UpdateInfo, dir: &Path) -> Result<
     let final_path = dir.join(format!("OmniBar-Setup-{}.exe", info.version));
     let part_path = dir.join(format!("OmniBar-Setup-{}.exe.part", info.version));
     let result = async {
-        // No total timeout: an installer download on a slow link must
-        // not be killed by the shared client's 15 s request cap.
+        // Bounded total timeout (not the shared client's 15 s cap): a
+        // stalled or endless response must fail — and clean up — rather
+        // than hang the download (and its shell guard) forever.
         let client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(30))
+            .timeout(std::time::Duration::from_secs(600))
             .user_agent(format!("OmniBar/{}", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|_| "download failed".to_string())?;
@@ -212,6 +214,11 @@ pub async fn download_update_installer(info: &UpdateInfo, dir: &Path) -> Result<
                 .await
                 .map_err(|_| "network error".to_string())?;
             let Some(chunk) = chunk else { break };
+            // Abort as soon as the stream exceeds the published size:
+            // never write (or hash) bytes past the expected installer.
+            if info.asset_size > 0 && written + chunk.len() as u64 > info.asset_size {
+                return Err("download size mismatch".to_string());
+            }
             hasher.update(&chunk);
             written += chunk.len() as u64;
             file.write_all(&chunk)

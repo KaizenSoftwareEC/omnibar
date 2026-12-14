@@ -1624,6 +1624,7 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         update_last_checked_at: Some(s.update_last_checked_at),
         update_dismissed_version: Some(s.update_dismissed_version.clone()),
         update_notified_version: Some(s.update_notified_version.clone()),
+        update_pending: Some(s.update_pending.clone()),
         alert_session_threshold_percent: Some(s.alert_session_threshold_percent),
         alert_weekly_threshold_percent: Some(s.alert_weekly_threshold_percent),
         provider_thresholds: Some(s.provider_thresholds.clone()),
