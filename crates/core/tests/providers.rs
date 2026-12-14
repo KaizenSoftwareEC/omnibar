@@ -93,10 +93,42 @@ fn kimi_usage_missing_used_defaults_to_zero() {
     let usage = snap
         .windows
         .iter()
-        .find(|w| w.id == "usage")
+        .find(|w| w.id == "5h")
         .expect("usage window");
     assert_eq!(usage.used_percent, 0.0);
     assert_eq!(usage.resets_at_unix, Some(1797194736));
+}
+
+#[test]
+fn kimi_limits_weekly_first_and_not_mislabeled_as_5h() {
+    // Root cause of the duplicate \"5 horas\" bars: limits[] windows
+    // were stored as limit-{i} with no window_seconds, so the panel
+    // fell back for both and the weekly one showed as 5h. The weekly
+    // window must carry 604800s / window.7d / id 7d and sort first.
+    let v = json!({
+        "limits": [
+            {"window": {"duration": 5, "timeUnit": "HOUR"}, "detail": {"limit": 100, "used": 10, "resetTime": NOW + 3600}},
+            {"window": {"duration": 7, "timeUnit": "DAY"}, "detail": {"limit": 1000, "used": 900, "resetTime": NOW + 6 * 86400}}
+        ],
+        "usage": {"limit": 100, "used": 10, "resetTime": NOW + 3600},
+        "totalQuota": {"limit": 1000, "used": 900, "resetTime": NOW + 6 * 86400}
+    });
+    let snap = parse_kimi_usage(&v, NOW).unwrap();
+    assert_eq!(
+        snap.windows.len(),
+        2,
+        "usage/totalQuota must dedupe against limits[]: {:?}",
+        snap.windows
+            .iter()
+            .map(|w| (&w.id, &w.label))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(snap.windows[0].id, "7d");
+    assert_eq!(snap.windows[0].label, "window.7d");
+    assert_eq!(snap.windows[0].window_seconds, Some(604800));
+    assert_eq!(snap.windows[1].id, "5h");
+    assert_eq!(snap.windows[1].label, "window.5h");
+    assert_eq!(snap.windows[1].window_seconds, Some(18000));
 }
 
 #[test]

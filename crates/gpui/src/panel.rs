@@ -1295,7 +1295,18 @@ fn short_kind_key(window: &core::QuotaWindow) -> Option<&'static str> {
     } else if id.contains("7d") || id.contains("week") || id.contains("secondary") {
         Some("window.7d")
     } else {
-        None
+        // Legacy/cached windows may carry neither seconds nor a
+        // classifiable id (Kimi's old `limit-{i}` with a raw "7 day"
+        // label) — classify by the label text before giving up, so a
+        // weekly window never renders as "5 horas".
+        let label = window.label.to_ascii_lowercase();
+        if label.contains("7 day") || label.contains("7d") || label.contains("week") {
+            Some("window.7d")
+        } else if label.contains("5 hour") || label.contains("5h") || label.contains("session") {
+            Some("window.5h")
+        } else {
+            None
+        }
     }
 }
 
@@ -2166,6 +2177,24 @@ mod pace_display_tests {
         };
         assert_eq!(short_kind_key(&by_id("session")), Some("window.5h"));
         assert_eq!(short_kind_key(&by_id("weekly_all")), Some("window.7d"));
+        // Legacy Kimi cache: opaque limit-{i} id + raw English label,
+        // no window_seconds — the weekly one must not fall through to
+        // the full label path and render as the 5h window (screenshot).
+        let legacy = |id: &str, label: &str| core::QuotaWindow {
+            id: id.into(),
+            label: label.into(),
+            used_percent: 0.0,
+            resets_at_unix: None,
+            window_seconds: None,
+        };
+        assert_eq!(
+            short_kind_key(&legacy("limit-1", "7 day")),
+            Some("window.7d")
+        );
+        assert_eq!(
+            short_kind_key(&legacy("limit-0", "5 hour")),
+            Some("window.5h")
+        );
         assert_eq!(
             short_kind_key(&by_id("Gemini Models:gemini-5h")),
             Some("window.5h")

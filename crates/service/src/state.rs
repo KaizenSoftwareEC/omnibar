@@ -364,7 +364,34 @@ impl AppState {
                 });
             }
             for snap in snaps.values_mut() {
-                snap.windows.sort_by(|a, b| a.id.cmp(&b.id));
+                // Stale/history rebuilds lose window_seconds, so rank by
+                // id+label text: weekly (7d) first, then 5h/session, within
+                // the same model group — the alphabetical id sort put "5h"
+                // above "7d", undoing the parser's weekly-first order.
+                fn rank(w: &core::QuotaWindow) -> (String, u8, String) {
+                    let group =
+                        w.id.split_once(':')
+                            .map(|(g, _)| g.trim().to_string())
+                            .unwrap_or_default();
+                    let text = format!("{} {}", w.id, w.label).to_ascii_lowercase();
+                    let kind = if text.contains("7d")
+                        || text.contains("week")
+                        || text.contains("7 day")
+                        || text.contains("secondary")
+                    {
+                        0
+                    } else if text.contains("5h")
+                        || text.contains("session")
+                        || text.contains("5 hour")
+                        || text.contains("primary")
+                    {
+                        1
+                    } else {
+                        2
+                    };
+                    (group, kind, w.id.clone())
+                }
+                snap.windows.sort_by(|a, b| rank(a).cmp(&rank(b)));
             }
             if let Ok(mut cache) = self.cache.lock() {
                 for (k, v) in snaps {
