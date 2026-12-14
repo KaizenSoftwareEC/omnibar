@@ -23,3 +23,4 @@ Branch: feat/app-updates (merge to main at close). Test runners: cargo test -p c
 - L2 (2026-12-13): Scope decision answered: "Descargar e instalar (Recommended)".
 - L3 (2026-12-13): Exploration handoff received (notify dispatch, settings 5-site pattern, sidebar Page registration, 15s/60s loops, version sources, no existing update check).
 - L4 (2026-12-13): T1 done: core updates module (parse/compare/is_newer). RED observed (5 new tests failed against stub), then GREEN: cargo test -p core all suites ok.
+- L5 (2026-12-13): T2 done: settings fields (auto-check/last-checked/dismissed) across struct/Default/Patch/merge/normalized + portable-import mapping; service http/updates fetch/parse/download-verify/launch. RED observed (3 failures vs stub), then GREEN: cargo test -p service 50 passed. Cargo.lock regenerated (stale 0.1.0 workspace entries -> 1.0.0 + sha2 edge).

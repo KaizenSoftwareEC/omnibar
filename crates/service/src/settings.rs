@@ -300,6 +300,18 @@ pub struct AppSettings {
     /// On-screen overlay alert on breach. Default on.
     #[serde(default = "default_true")]
     pub alerts_overlay_enabled: bool,
+    /// Automatically check the GitHub releases for a newer app version
+    /// (throttled to once per 24 h). Default on.
+    #[serde(default = "default_true")]
+    pub update_checks_enabled: bool,
+    /// Unix seconds of the last update check (0 = never). Runtime state,
+    /// not a portable preference.
+    #[serde(default)]
+    pub update_last_checked_at: i64,
+    /// Latest version the user dismissed (banner/notification); that
+    /// version is not re-notified. None = nothing dismissed.
+    #[serde(default)]
+    pub update_dismissed_version: Option<String>,
     /// Per-window-kind threshold overrides (remaining %); None = unset.
     #[serde(default)]
     pub alert_session_threshold_percent: Option<f64>,
@@ -415,6 +427,9 @@ impl Default for AppSettings {
             alerts_sound_enabled: false,
             alert_sound_name: None,
             alerts_overlay_enabled: true,
+            update_checks_enabled: true,
+            update_last_checked_at: 0,
+            update_dismissed_version: None,
             alert_session_threshold_percent: None,
             alert_weekly_threshold_percent: None,
             provider_thresholds: HashMap::new(),
@@ -625,6 +640,11 @@ impl AppSettings {
             v.custom_percent = clean_threshold(v.custom_percent);
             known.contains(&k.as_str())
         });
+        self.update_last_checked_at = self.update_last_checked_at.max(0);
+        self.update_dismissed_version = self.update_dismissed_version.take().and_then(|v| {
+            let v = v.trim().to_string();
+            (core::updates::parse_version(&v).is_some() && !v.is_empty()).then_some(v)
+        });
         self
     }
 
@@ -825,6 +845,9 @@ pub struct SettingsPatch {
     pub alerts_sound_enabled: Option<bool>,
     pub alert_sound_name: Option<Option<String>>,
     pub alerts_overlay_enabled: Option<bool>,
+    pub update_checks_enabled: Option<bool>,
+    pub update_last_checked_at: Option<i64>,
+    pub update_dismissed_version: Option<Option<String>>,
     pub alert_session_threshold_percent: Option<Option<f64>>,
     pub alert_weekly_threshold_percent: Option<Option<f64>>,
     pub provider_thresholds: Option<HashMap<String, ProviderAlertSetting>>,
@@ -969,6 +992,15 @@ pub fn settings_update(state: &AppState, patch: SettingsPatch) -> Result<AppSett
     }
     if let Some(v) = patch.alerts_overlay_enabled {
         updated.alerts_overlay_enabled = v;
+    }
+    if let Some(v) = patch.update_checks_enabled {
+        updated.update_checks_enabled = v;
+    }
+    if let Some(v) = patch.update_last_checked_at {
+        updated.update_last_checked_at = v;
+    }
+    if let Some(v) = patch.update_dismissed_version {
+        updated.update_dismissed_version = v;
     }
     if let Some(v) = patch.alert_session_threshold_percent {
         updated.alert_session_threshold_percent = v;

@@ -1306,6 +1306,8 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         alerts_toast_enabled: Some(s.alerts_toast_enabled),
         alerts_sound_enabled: Some(s.alerts_sound_enabled),
         alerts_overlay_enabled: Some(s.alerts_overlay_enabled),
+        update_checks_enabled: Some(s.update_checks_enabled),
+        update_dismissed_version: Some(s.update_dismissed_version.clone()),
         alert_session_threshold_percent: Some(s.alert_session_threshold_percent),
         alert_weekly_threshold_percent: Some(s.alert_weekly_threshold_percent),
         provider_thresholds: Some(s.provider_thresholds.clone()),

@@ -17,7 +17,10 @@ mod settings;
 mod state;
 
 pub use fonts::list_fonts;
-pub use http::{account_slot_available, store_tokens_for};
+pub use http::{
+    account_slot_available, download_update_installer, fetch_latest_update, launch_installer,
+    store_tokens_for, UpdateInfo,
+};
 pub use login::{
     auth_login_status, cancel_login, complete_claude_login, start_antigravity_login,
     start_claude_login, start_codex_login, start_kimi_login, KimiStartInfo,
