@@ -9,47 +9,49 @@ impl SettingsView {
         let settings = current_settings(&self.state);
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(div().text_base().child(self.t("app.language")))
             .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child({
-                        let mut b = Button::new("lang-en").label("English").compact();
-                        b = if self.lang == "en" {
-                            b.primary()
-                        } else {
-                            b.secondary()
-                        };
-                        b.on_click(cx.listener(|this, _event, _window, cx| {
-                            this.apply(
-                                SettingsPatch {
-                                    language: Some("en".to_string()),
-                                    ..Default::default()
-                                },
-                                cx,
-                            )
-                        }))
-                    })
-                    .child({
-                        let mut b = Button::new("lang-es").label("Español").compact();
-                        b = if self.lang == "es" {
-                            b.primary()
-                        } else {
-                            b.secondary()
-                        };
-                        b.on_click(cx.listener(|this, _event, _window, cx| {
-                            this.apply(
-                                SettingsPatch {
-                                    language: Some("es".to_string()),
-                                    ..Default::default()
-                                },
-                                cx,
-                            )
-                        }))
-                    }),
+                self.setting_row(
+                    self.t("app.language"),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child({
+                            let mut b = Button::new("lang-en").label("English").compact();
+                            b = if self.lang == "en" {
+                                b.primary()
+                            } else {
+                                b.secondary()
+                            };
+                            b.on_click(cx.listener(|this, _event, _window, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        language: Some("en".to_string()),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            }))
+                        })
+                        .child({
+                            let mut b = Button::new("lang-es").label("Español").compact();
+                            b = if self.lang == "es" {
+                                b.primary()
+                            } else {
+                                b.secondary()
+                            };
+                            b.on_click(cx.listener(|this, _event, _window, cx| {
+                                this.apply(
+                                    SettingsPatch {
+                                        language: Some("es".to_string()),
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            }))
+                        }),
+                ),
             )
-            .child(div().text_base().child(self.t("settings.surfaces")))
+            .child(self.section_label(self.t("settings.surfaces")))
             .child(
                 div()
                     .flex()
@@ -99,8 +101,7 @@ impl SettingsView {
         let settings = current_settings(&self.state);
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(div().text_base().child(self.t("settings.refreshInterval")))
-            .child({
+            .child(self.setting_row(self.t("settings.refreshInterval"), {
                 // Discrete cadence choices (ROADMAP §5); 0 = Manual.
                 let mut row = div().flex().flex_wrap().gap_2();
                 for value in service::REFRESH_INTERVAL_CHOICES {
@@ -130,7 +131,7 @@ impl SettingsView {
                     })));
                 }
                 row
-            })
+            }))
             .child(
                 div()
                     .flex()
@@ -201,128 +202,132 @@ impl SettingsView {
         let t = self.tokens();
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(div().text_base().child(self.t("settings.alertThreshold")))
             .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        Input::new(&self.threshold)
-                            .flex_1()
-                            .bg(rgb(self.tokens().bar_track)),
-                    )
-                    .child(
-                        Button::new("apply-threshold")
-                            .label(self.t("settings.apply"))
-                            .compact()
-                            .primary()
-                            .on_click(cx.listener(|this, _event, _window, cx| {
-                                let parsed =
-                                    this.threshold.read(cx).value().trim().parse::<f64>().ok();
-                                match parsed {
-                                    Some(percent) => this.apply(
-                                        SettingsPatch {
-                                            alert_threshold_percent: Some(percent),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    ),
-                                    None => {
+                self.setting_row(
+                    self.t("settings.alertThreshold"),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Input::new(&self.threshold)
+                                .w(px(140.0))
+                                .bg(rgb(self.tokens().bar_track)),
+                        )
+                        .child(
+                            Button::new("apply-threshold")
+                                .label(self.t("settings.apply"))
+                                .compact()
+                                .primary()
+                                .on_click(cx.listener(|this, _event, _window, cx| {
+                                    let parsed =
+                                        this.threshold.read(cx).value().trim().parse::<f64>().ok();
+                                    match parsed {
+                                        Some(percent) => this.apply(
+                                            SettingsPatch {
+                                                alert_threshold_percent: Some(percent),
+                                                ..Default::default()
+                                            },
+                                            cx,
+                                        ),
+                                        None => {
+                                            this.message = Some(this.t("settings.configFailed"));
+                                            cx.notify();
+                                        }
+                                    }
+                                })),
+                        ),
+                ),
+            )
+            .child(
+                self.setting_row(
+                    self.t("settings.alertSessionThreshold"),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Input::new(&self.session_threshold)
+                                .w(px(140.0))
+                                .bg(rgb(self.tokens().bar_track)),
+                        )
+                        .child(
+                            Button::new("apply-session-threshold")
+                                .label(self.t("settings.apply"))
+                                .compact()
+                                .primary()
+                                .on_click(cx.listener(|this, _event, _window, cx| {
+                                    let raw =
+                                        this.session_threshold.read(cx).value().trim().to_string();
+                                    if raw.is_empty() {
+                                        this.apply(
+                                            SettingsPatch {
+                                                alert_session_threshold_percent: Some(None),
+                                                ..Default::default()
+                                            },
+                                            cx,
+                                        );
+                                    } else if let Ok(percent) = raw.parse::<f64>() {
+                                        this.apply(
+                                            SettingsPatch {
+                                                alert_session_threshold_percent: Some(Some(
+                                                    percent,
+                                                )),
+                                                ..Default::default()
+                                            },
+                                            cx,
+                                        );
+                                    } else {
                                         this.message = Some(this.t("settings.configFailed"));
                                         cx.notify();
                                     }
-                                }
-                            })),
-                    ),
+                                })),
+                        ),
+                ),
             )
             .child(
-                div()
-                    .text_base()
-                    .child(self.t("settings.alertSessionThreshold")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        Input::new(&self.session_threshold)
-                            .flex_1()
-                            .bg(rgb(self.tokens().bar_track)),
-                    )
-                    .child(
-                        Button::new("apply-session-threshold")
-                            .label(self.t("settings.apply"))
-                            .compact()
-                            .primary()
-                            .on_click(cx.listener(|this, _event, _window, cx| {
-                                let raw =
-                                    this.session_threshold.read(cx).value().trim().to_string();
-                                if raw.is_empty() {
-                                    this.apply(
-                                        SettingsPatch {
-                                            alert_session_threshold_percent: Some(None),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    );
-                                } else if let Ok(percent) = raw.parse::<f64>() {
-                                    this.apply(
-                                        SettingsPatch {
-                                            alert_session_threshold_percent: Some(Some(percent)),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    );
-                                } else {
-                                    this.message = Some(this.t("settings.configFailed"));
-                                    cx.notify();
-                                }
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .text_base()
-                    .child(self.t("settings.alertWeeklyThreshold")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        Input::new(&self.weekly_threshold)
-                            .flex_1()
-                            .bg(rgb(self.tokens().bar_track)),
-                    )
-                    .child(
-                        Button::new("apply-weekly-threshold")
-                            .label(self.t("settings.apply"))
-                            .compact()
-                            .primary()
-                            .on_click(cx.listener(|this, _event, _window, cx| {
-                                let raw = this.weekly_threshold.read(cx).value().trim().to_string();
-                                if raw.is_empty() {
-                                    this.apply(
-                                        SettingsPatch {
-                                            alert_weekly_threshold_percent: Some(None),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    );
-                                } else if let Ok(percent) = raw.parse::<f64>() {
-                                    this.apply(
-                                        SettingsPatch {
-                                            alert_weekly_threshold_percent: Some(Some(percent)),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    );
-                                } else {
-                                    this.message = Some(this.t("settings.configFailed"));
-                                    cx.notify();
-                                }
-                            })),
-                    ),
+                self.setting_row(
+                    self.t("settings.alertWeeklyThreshold"),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Input::new(&self.weekly_threshold)
+                                .w(px(140.0))
+                                .bg(rgb(self.tokens().bar_track)),
+                        )
+                        .child(
+                            Button::new("apply-weekly-threshold")
+                                .label(self.t("settings.apply"))
+                                .compact()
+                                .primary()
+                                .on_click(cx.listener(|this, _event, _window, cx| {
+                                    let raw =
+                                        this.weekly_threshold.read(cx).value().trim().to_string();
+                                    if raw.is_empty() {
+                                        this.apply(
+                                            SettingsPatch {
+                                                alert_weekly_threshold_percent: Some(None),
+                                                ..Default::default()
+                                            },
+                                            cx,
+                                        );
+                                    } else if let Ok(percent) = raw.parse::<f64>() {
+                                        this.apply(
+                                            SettingsPatch {
+                                                alert_weekly_threshold_percent: Some(Some(percent)),
+                                                ..Default::default()
+                                            },
+                                            cx,
+                                        );
+                                    } else {
+                                        this.message = Some(this.t("settings.configFailed"));
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                ),
             )
             .child(
                 div()
@@ -330,7 +335,7 @@ impl SettingsView {
                     .text_color(rgb(t.text_dim))
                     .child(self.t("settings.alertThresholdHint")),
             )
-            .child(div().text_base().child(self.t("settings.notifications")))
+            .child(self.section_label(self.t("settings.notifications")))
             .child(
                 div()
                     .flex()
@@ -432,8 +437,10 @@ impl SettingsView {
                 })));
         }
         pane = pane
-            .child(div().text_base().child(self.t("settings.alertSoundChoice")))
-            .child(sound_row)
+            .child(self.setting_row(
+                self.t("settings.alertSoundChoice"),
+                div().flex_1().child(sound_row),
+            ))
             .child(
                 div()
                     .flex()
@@ -614,6 +621,10 @@ impl SettingsView {
 
     pub(super) fn general_updates_pane(&self, cx: &mut Context<Self>) -> Div {
         let settings = current_settings(&self.state);
+        let mono = SharedString::from(crate::themes::resolve_font_family(
+            &settings.mono_font,
+            true,
+        ));
         let t = self.tokens();
         let info = self.shell.app_update.lock().ok().and_then(|g| g.clone());
         let checking = self
@@ -689,7 +700,7 @@ impl SettingsView {
         }
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(div().text_base().child(self.t("settings.updatesSection")))
+            .child(self.section_label(self.t("settings.updatesSection")))
             .child(
                 div()
                     .flex()
@@ -701,7 +712,12 @@ impl SettingsView {
                             .text_sm()
                             .child(self.t("settings.updateCurrentVersion")),
                     )
-                    .child(div().text_sm().child(env!("CARGO_PKG_VERSION"))),
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_family(mono.clone())
+                            .child(env!("CARGO_PKG_VERSION")),
+                    ),
             )
             .child(
                 div()
@@ -714,7 +730,7 @@ impl SettingsView {
                             .text_sm()
                             .child(self.t("settings.updateLatestVersion")),
                     )
-                    .child(div().text_sm().child(match &info {
+                    .child(div().text_sm().font_family(mono).child(match &info {
                         Some(info) => info.version.clone(),
                         None => match &latest_known {
                             Some(v) => v.clone(),
@@ -775,9 +791,8 @@ impl SettingsView {
         let settings = current_settings(&self.state);
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(div().text_base().child(self.t("settings.panelDisplay")))
-            .child(div().text_base().child(self.t("settings.resetFormat")))
-            .child({
+            .child(self.section_label(self.t("settings.panelDisplay")))
+            .child(self.setting_row(self.t("settings.resetFormat"), {
                 let mut row = div().flex().flex_wrap().gap_2();
                 for (value, key) in [
                     ("countdown", "settings.resetCountdown"),
@@ -799,9 +814,8 @@ impl SettingsView {
                     })));
                 }
                 row
-            })
-            .child(div().text_base().child(self.t("settings.overviewLayout")))
-            .child({
+            }))
+            .child(self.setting_row(self.t("settings.overviewLayout"), {
                 let mut row = div().flex().flex_wrap().gap_2();
                 for (value, key) in [
                     ("detailed", "settings.layoutDetailed"),
@@ -823,13 +837,8 @@ impl SettingsView {
                     })));
                 }
                 row
-            })
-            .child(
-                div()
-                    .text_base()
-                    .child(self.t("settings.multiAccountLayout")),
-            )
-            .child({
+            }))
+            .child(self.setting_row(self.t("settings.multiAccountLayout"), {
                 let mut row = div().flex().flex_wrap().gap_2();
                 for (value, key) in [
                     ("segmented", "settings.layoutSegmented"),
@@ -852,9 +861,8 @@ impl SettingsView {
                     })));
                 }
                 row
-            })
-            .child(div().text_base().child(self.t("settings.maxProviders")))
-            .child({
+            }))
+            .child(self.setting_row(self.t("settings.maxProviders"), {
                 let mut row = div().flex().flex_wrap().gap_2();
                 for value in 1..=6u64 {
                     let active = settings.overview_max_providers == value;
@@ -873,7 +881,7 @@ impl SettingsView {
                     })));
                 }
                 row
-            })
+            }))
             .child(
                 div()
                     .flex()
@@ -990,7 +998,7 @@ impl SettingsView {
         let t = self.tokens();
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(div().text_base().child(self.t("settings.shortcuts")))
+            .child(self.section_label(self.t("settings.shortcuts")))
             .child(
                 div()
                     .text_sm()
@@ -1082,8 +1090,40 @@ impl SettingsView {
         pane
     }
     pub(super) fn general_widget_style_pane(&self, cx: &mut Context<Self>) -> Div {
+        let settings = current_settings(&self.state);
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
+            .child(self.section_label(self.t("settings.widgetLayout")))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(self.widget_layout_card(
+                        cx,
+                        "classic",
+                        "settings.widgetLayoutClassic",
+                        settings.widget_layout == "classic",
+                    ))
+                    .child(self.widget_layout_card(
+                        cx,
+                        "rings",
+                        "settings.widgetLayoutRings",
+                        settings.widget_layout == "rings",
+                    ))
+                    .child(self.widget_layout_card(
+                        cx,
+                        "minimal",
+                        "settings.widgetLayoutMinimal",
+                        settings.widget_layout == "minimal",
+                    ))
+                    .child(self.widget_layout_card(
+                        cx,
+                        "donut",
+                        "settings.widgetLayoutDonut",
+                        settings.widget_layout == "donut",
+                    )),
+            )
             .child(self.percent_slider_row(cx, "settings.widgetBgOpacity", &self.widget_bg_slider))
             .child(self.percent_slider_row(
                 cx,
@@ -1111,13 +1151,23 @@ impl SettingsView {
         state: &gpui::Entity<SliderState>,
     ) -> Div {
         let value = state.read(cx).value().end().round() as i32;
+        let mono = SharedString::from(crate::themes::resolve_font_family(
+            &current_settings(&self.state).mono_font,
+            true,
+        ));
         div()
             .flex()
             .items_center()
             .gap_3()
             .child(div().flex_1().text_sm().child(self.t(label_key)))
             .child(div().w(px(180.0)).child(Slider::new(state)))
-            .child(div().w(px(44.0)).text_sm().child(format!("{value}%")))
+            .child(
+                div()
+                    .w(px(44.0))
+                    .text_sm()
+                    .font_family(mono)
+                    .child(format!("{value}%")),
+            )
     }
 
     /// One segment of the widget layer selector (Normal / Always on
@@ -1153,29 +1203,246 @@ impl SettingsView {
 
     /// One segment of the widget layout selector (Classic / Rings /
     /// Minimal / Donut): primary when it matches the current layout.
-    fn widget_layout_button(
+    /// Widget layout preview card (same frame as the theme cards):
+    /// a miniature of the bar style plus its caption; click applies.
+    fn widget_layout_card(
         &self,
         cx: &mut Context<Self>,
-        id: &'static str,
-        label_key: &str,
-        active: bool,
         value: &'static str,
-    ) -> Button {
-        let mut button = Button::new(id).label(self.t(label_key)).compact();
-        button = if active {
-            button.primary()
-        } else {
-            button.secondary()
+        label_key: &'static str,
+        active: bool,
+    ) -> Stateful<Div> {
+        let t = self.tokens();
+        let edge = t.surface_edge;
+        let mono = SharedString::from(crate::themes::resolve_font_family(
+            &current_settings(&self.state).mono_font,
+            true,
+        ));
+        let mini_bar = |fill_w: f32, color: u32| {
+            div()
+                .w(px(30.0))
+                .h(px(4.0))
+                .rounded_full()
+                .bg(rgb(t.surface_edge))
+                .child(div().h_full().w(px(fill_w)).rounded_full().bg(rgb(color)))
         };
-        button.on_click(cx.listener(move |this, _event, _window, cx| {
-            this.apply(
-                SettingsPatch {
-                    widget_layout: Some(value.to_string()),
-                    ..Default::default()
-                },
-                cx,
+        let preview: Div = match value {
+            "rings" => {
+                let mut row = div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .justify_center()
+                    .h_full();
+                for (c, pct) in [(t.accent, "62%"), (t.warn, "38%"), (t.ok, "84%")] {
+                    row = row.child(
+                        div()
+                            .w(px(34.0))
+                            .h(px(34.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(c))
+                            .bg(rgb(t.bar_track))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_xs()
+                                    .text_color(rgb(t.text))
+                                    .child(pct),
+                            ),
+                    );
+                }
+                row
+            }
+            "minimal" => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .justify_center()
+                .h_full()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xs().text_color(rgb(t.text_dim)).child("Claude"))
+                        .child(
+                            div()
+                                .font_family(mono.clone())
+                                .text_base()
+                                .text_color(rgb(t.text))
+                                .child("62%"),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(2.0))
+                        .rounded_full()
+                        .bg(rgb(t.surface_edge))
+                        .child(div().h_full().w(px(90.0)).rounded_full().bg(rgb(t.accent))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xs().text_color(rgb(t.text_dim)).child("Codex"))
+                        .child(
+                            div()
+                                .font_family(mono.clone())
+                                .text_base()
+                                .text_color(rgb(t.text))
+                                .child("38%"),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(2.0))
+                        .rounded_full()
+                        .bg(rgb(t.surface_edge))
+                        .child(div().h_full().w(px(55.0)).rounded_full().bg(rgb(t.warn))),
+                ),
+            "donut" => div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .h_full()
+                .child(
+                    div()
+                        .w(px(44.0))
+                        .h(px(44.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(t.accent))
+                        .bg(rgb(t.surface))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(t.warn))
+                                .bg(rgb(t.bar_track))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .font_family(mono.clone())
+                                        .text_xs()
+                                        .text_color(rgb(t.text))
+                                        .child("38%"),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(div().w(px(5.0)).h(px(5.0)).rounded_full().bg(rgb(t.accent)))
+                        .child(div().w(px(5.0)).h(px(5.0)).rounded_full().bg(rgb(t.warn)))
+                        .child(div().w(px(5.0)).h(px(5.0)).rounded_full().bg(rgb(t.ok))),
+                ),
+            _ => {
+                let mut row = div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .justify_center()
+                    .h_full();
+                for (c, w1, w2) in [
+                    (t.accent, 28.0, 20.0),
+                    (t.warn, 18.0, 12.0),
+                    (t.ok, 24.0, 16.0),
+                ] {
+                    row = row.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_1()
+                            .child(div().w(px(10.0)).h(px(10.0)).rounded_full().bg(rgb(c)))
+                            .child(mini_bar(w1, c))
+                            .child(mini_bar(w2, c)),
+                    );
+                }
+                row
+            }
+        };
+        div()
+            .id(SharedString::from(format!("widget-layout-{value}")))
+            .w(px(150.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .bg(rgb(t.surface))
+            .border_1()
+            .border_color(rgb(if active { t.accent } else { edge }))
+            .rounded_lg()
+            .cursor_pointer()
+            .hover(move |s| s.border_color(rgb(t.accent)))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.apply(
+                    SettingsPatch {
+                        widget_layout: Some(value.to_string()),
+                        ..Default::default()
+                    },
+                    cx,
+                )
+            }))
+            .child(
+                div()
+                    .relative()
+                    .h(px(86.0))
+                    .rounded_md()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(rgb(edge))
+                    .bg(rgb(t.bar_track))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .flex_col()
+                            .p_2()
+                            .child(preview),
+                    ),
             )
-        }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(if active { t.text } else { t.text_dim }))
+                            .child(self.t(label_key)),
+                    )
+                    .child(if active {
+                        crate::panel::material_icon(
+                            crate::panel::MaterialIcon::Check,
+                            14.0,
+                            t.accent,
+                        )
+                        .into_any_element()
+                    } else {
+                        div().w(px(14.0)).h(px(14.0)).into_any_element()
+                    }),
+            )
     }
 
     pub(super) fn general_widget_function_pane(&self, cx: &mut Context<Self>) -> Div {
@@ -1246,70 +1513,37 @@ impl SettingsView {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().text_sm().child(self.t("settings.widgetLayer")))
-                    .child(self.widget_layer_button(
-                        cx,
-                        "widget-layer-normal",
-                        "settings.widgetLayerNormal",
-                        settings.widget_layer() == service::WidgetLayer::Normal,
-                        false,
-                        false,
-                    ))
-                    .child(self.widget_layer_button(
-                        cx,
-                        "widget-layer-on-top",
-                        "settings.widgetLayerOnTop",
-                        settings.widget_layer() == service::WidgetLayer::AlwaysOnTop,
-                        true,
-                        false,
-                    ))
-                    .child(self.widget_layer_button(
-                        cx,
-                        "widget-layer-desktop",
-                        "settings.widgetLayerDesktop",
-                        settings.widget_layer() == service::WidgetLayer::DesktopOnly,
-                        false,
-                        true,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().text_sm().child(self.t("settings.widgetLayout")))
-                    .child(self.widget_layout_button(
-                        cx,
-                        "widget-layout-classic",
-                        "settings.widgetLayoutClassic",
-                        settings.widget_layout == "classic",
-                        "classic",
-                    ))
-                    .child(self.widget_layout_button(
-                        cx,
-                        "widget-layout-rings",
-                        "settings.widgetLayoutRings",
-                        settings.widget_layout == "rings",
-                        "rings",
-                    ))
-                    .child(self.widget_layout_button(
-                        cx,
-                        "widget-layout-minimal",
-                        "settings.widgetLayoutMinimal",
-                        settings.widget_layout == "minimal",
-                        "minimal",
-                    ))
-                    .child(self.widget_layout_button(
-                        cx,
-                        "widget-layout-donut",
-                        "settings.widgetLayoutDonut",
-                        settings.widget_layout == "donut",
-                        "donut",
-                    )),
+                self.setting_row(
+                    self.t("settings.widgetLayer"),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(self.widget_layer_button(
+                            cx,
+                            "widget-layer-normal",
+                            "settings.widgetLayerNormal",
+                            settings.widget_layer() == service::WidgetLayer::Normal,
+                            false,
+                            false,
+                        ))
+                        .child(self.widget_layer_button(
+                            cx,
+                            "widget-layer-on-top",
+                            "settings.widgetLayerOnTop",
+                            settings.widget_layer() == service::WidgetLayer::AlwaysOnTop,
+                            true,
+                            false,
+                        ))
+                        .child(self.widget_layer_button(
+                            cx,
+                            "widget-layer-desktop",
+                            "settings.widgetLayerDesktop",
+                            settings.widget_layer() == service::WidgetLayer::DesktopOnly,
+                            false,
+                            true,
+                        )),
+                ),
             )
             .child(
                 div()
@@ -1385,7 +1619,7 @@ impl SettingsView {
         let t = self.tokens();
         let mut pane = div().flex().flex_col().gap_3();
         pane = pane
-            .child(div().text_base().child(self.t("settings.diagnostics")))
+            .child(self.section_label(self.t("settings.diagnostics")))
             .child(
                 div()
                     .text_sm()
