@@ -39,7 +39,11 @@ pub fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
     let b = parse_version(b)?;
     let len = a.len().max(b.len());
     for i in 0..len {
-        let ord = a.get(i).copied().unwrap_or(0).cmp(&b.get(i).copied().unwrap_or(0));
+        let ord = a
+            .get(i)
+            .copied()
+            .unwrap_or(0)
+            .cmp(&b.get(i).copied().unwrap_or(0));
         if ord != Ordering::Equal {
             return Some(ord);
         }

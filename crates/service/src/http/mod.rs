@@ -325,9 +325,7 @@ pub(crate) use antigravity::{
     antigravity_client_credentials, antigravity_code_payload_env, antigravity_refresh_payload_env,
 };
 pub(crate) use kimi::{kimi_api_base, kimi_auth_base};
-pub use updates::{
-    download_update_installer, fetch_latest_update, launch_installer, UpdateInfo,
-};
+pub use updates::{download_update_installer, fetch_latest_update, launch_installer, UpdateInfo};
 
 /// Exchange a refresh token for a fresh TokenSet (Claude/Kimi/Codex endpoints).
 /// Providers that do not return a new refresh token keep the previous one.

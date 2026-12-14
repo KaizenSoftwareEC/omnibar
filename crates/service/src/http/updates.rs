@@ -167,7 +167,9 @@ pub async fn download_update_installer(info: &UpdateInfo, dir: &Path) -> Result<
                 .await
                 .map_err(|_| "download failed".to_string())?;
         }
-        file.flush().await.map_err(|_| "download failed".to_string())?;
+        file.flush()
+            .await
+            .map_err(|_| "download failed".to_string())?;
         let computed: String = hasher
             .finalize()
             .iter()
