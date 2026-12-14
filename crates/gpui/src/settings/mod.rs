@@ -131,6 +131,7 @@ impl Category {
                 Page::GeneralAlerts,
                 Page::GeneralKeys,
                 Page::GeneralData,
+                Page::GeneralUpdates,
             ],
         }
     }
@@ -148,6 +149,7 @@ enum Page {
     GeneralAlerts,
     GeneralKeys,
     GeneralData,
+    GeneralUpdates,
     WidgetStyle,
     WidgetFunction,
 }
@@ -164,7 +166,8 @@ impl Page {
             | Page::GeneralRefresh
             | Page::GeneralAlerts
             | Page::GeneralKeys
-            | Page::GeneralData => Category::General,
+            | Page::GeneralData
+            | Page::GeneralUpdates => Category::General,
         }
     }
     fn label_key(self) -> &'static str {
@@ -178,6 +181,7 @@ impl Page {
             Page::GeneralAlerts => "settings.navAlerts",
             Page::GeneralKeys => "settings.shortcuts",
             Page::GeneralData => "settings.navData",
+            Page::GeneralUpdates => "settings.navUpdates",
             Page::WidgetStyle => "settings.navWidgetStyle",
             Page::WidgetFunction => "settings.navWidgetFunction",
         }
@@ -193,6 +197,7 @@ impl Page {
             Page::GeneralAlerts => "settings.descAlerts",
             Page::GeneralKeys => "settings.descKeys",
             Page::GeneralData => "settings.descData",
+            Page::GeneralUpdates => "settings.descUpdates",
             Page::WidgetStyle => "settings.descWidgetStyle",
             Page::WidgetFunction => "settings.descWidgetFunction",
         }
@@ -1326,6 +1331,12 @@ impl SettingsView {
                 ..Default::default()
             },
             Page::GeneralData => SettingsPatch::default(),
+            Page::GeneralUpdates => SettingsPatch {
+                update_checks_enabled: Some(d.update_checks_enabled),
+                update_last_checked_at: Some(d.update_last_checked_at),
+                update_dismissed_version: Some(d.update_dismissed_version),
+                ..Default::default()
+            },
             Page::WidgetStyle => SettingsPatch {
                 widget_bg_opacity: Some(d.widget_bg_opacity),
                 widget_border_opacity: Some(d.widget_border_opacity),
@@ -1604,6 +1615,11 @@ impl Render for SettingsView {
                 .text_color(rgb(t.text_dim))
                 .child(self.t(self.page.description_key())),
         );
+        if self.page != Page::GeneralUpdates {
+            if let Some(banner) = self.update_banner(cx) {
+                content = content.child(banner);
+            }
+        }
         content = content.child(match self.page {
             Page::ProvidersAccounts => self.providers_pane(cx),
             Page::AppearanceThemes => self.appearance_pane(cx, false),
@@ -1614,6 +1630,7 @@ impl Render for SettingsView {
             Page::GeneralAlerts => self.general_alerts_pane(cx),
             Page::GeneralKeys => self.general_keys_pane(cx),
             Page::GeneralData => self.general_data_pane(cx),
+            Page::GeneralUpdates => self.general_updates_pane(cx),
             Page::WidgetStyle => self.general_widget_style_pane(cx),
             Page::WidgetFunction => self.general_widget_function_pane(cx),
         });

@@ -197,6 +197,7 @@
     "descAlerts": "Alert thresholds and how alerts appear (pop-ups, sound, on-screen).",
     "descKeys": "Panel shortcuts and your own global shortcuts.",
     "descData": "Support logs and settings you can export or import.",
+    "descUpdates": "Check for a newer app version and update from here.",
     "descWidgetStyle": "Widget background, border, icon and bar translucency.",
     "descWidgetFunction": "Which limits are shown in the widget and panel, and how its window behaves.",
     "navAccounts": "Accounts",
@@ -204,6 +205,7 @@
     "navRefresh": "Refresh",
     "navAlerts": "Alerts",
     "navData": "Data",
+    "navUpdates": "Updates",
     "widgetShowWeekly": "Weekly limit",
     "widgetShowSession": "5-hour limit",
     "widgetShowOther": "Other limits",
@@ -225,7 +227,30 @@
     "methodKimi": "Sign in with a confirmation code — nothing to install. You can also paste your Kimi key.",
     "surfaces": "Surfaces & startup",
     "widgetOnStartup": "Show the bar when the app opens",
-    "panelOnStartup": "Show the panel when the app opens"
+    "panelOnStartup": "Show the panel when the app opens",
+    "updatesSection": "App updates",
+    "updateCurrentVersion": "Current version",
+    "updateLatestVersion": "Latest version",
+    "updateNoneChecked": "Not checked yet",
+    "updateUpToDate": "This version is up to date.",
+    "updateAvailable": "Version {{version}} is available.",
+    "updateCheckNow": "Check now",
+    "updateChecking": "Checking…",
+    "updateDownloadInstall": "Download and install",
+    "updateDownloading": "Downloading update…",
+    "updateAutoCheck": "Check automatically (once a day)",
+    "updateLastChecked": "Last checked",
+    "updateNever": "Never",
+    "updateLastCheckedJustNow": "Just now",
+    "updateLastCheckedMinutes": "{{count}} min ago",
+    "updateLastCheckedHours": "{{count}} h ago",
+    "updateLastCheckedDays": "{{count}} days ago",
+    "updateDismiss": "Dismiss",
+    "updateBanner": "Version {{version}} is available. Open Updates to install it.",
+    "updateInstallStarted": "The installer is open. OmniBar will close while it updates.",
+    "updateDownloadFailed": "The download didn't finish. Check your connection and try again.",
+    "updateVerifyFailed": "The download didn't match the published file, so nothing was installed.",
+    "updateCheckFailed": "Couldn't check for updates right now."
   },
   "detail": {
     "loginClaude": "Tap Sign in in Settings to enter with Claude — nothing else to install. You can also paste your access key.",
@@ -260,6 +285,10 @@
     "paceTitle": "{{provider}} may run out — pace warning",
     "paceBody": "At the current pace, {{window}} runs out in {{when}}, before it resets.",
     "overlayDismiss": "Tap to dismiss"
+  },
+  "updates": {
+    "notifyTitle": "Update available",
+    "notifyBody": "Version {{version}} of OmniBar is ready to install."
   },
   "panel": {
     "resetIn": "resets in {{when}}",
