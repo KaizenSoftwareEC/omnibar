@@ -16,6 +16,11 @@ use gpui::{
 use service::{compute_snapshots, current_settings, AppState};
 use std::sync::Arc;
 
+/// Maximum account segments rendered (and measured) in the widget bar;
+/// matches the panel's `overview_max_providers` upper bound so a fifth
+/// provider (e.g. local OpenCode) is never silently dropped.
+const MAX_WIDGET_ACCOUNTS: usize = 6;
+
 pub struct WidgetView {
     shell: Arc<Shell>,
     pub lang: String,
@@ -100,7 +105,7 @@ fn minimal_column_width(
     lang: &str,
 ) -> f32 {
     let mut widest = 0.0f32;
-    for snap in configured.iter().take(4) {
+    for snap in configured.iter().take(MAX_WIDGET_ACCOUNTS) {
         widest = widest.max(account_heading(snap).chars().count() as f32 * s.font_size * 0.40);
         for (label, remaining, _below) in window_entries(snap, alert_cfg, s) {
             let pct = format!("{remaining:.0}%");
@@ -126,7 +131,7 @@ fn donut_rows(
 ) -> Vec<(String, f64, bool)> {
     configured
         .iter()
-        .take(4)
+        .take(MAX_WIDGET_ACCOUNTS)
         .map(|snap| {
             let entries = window_entries(snap, alert_cfg, s);
             let tightest = entries.iter().map(|e| e.1).fold(100.0f64, f64::min);
@@ -167,14 +172,14 @@ pub(crate) fn widget_size(snaps: &[ProviderSnapshot], s: &service::AppSettings) 
         1.618
     };
     let pad = widget_pad(f);
-    let shown = snaps.len().min(4);
+    let shown = snaps.len().min(MAX_WIDGET_ACCOUNTS);
     if shown == 0 {
         return (120.0, (f * lh * 0.875 + pad * 2.0).round());
     }
     let alert_cfg = s.alert_config();
     let entries: Vec<Vec<(String, f64, bool)>> = snaps
         .iter()
-        .take(4)
+        .take(MAX_WIDGET_ACCOUNTS)
         .map(|snap| window_entries(snap, &alert_cfg, s))
         .collect();
     let (content_w, content_h) = match s.widget_layout.as_str() {
@@ -441,7 +446,7 @@ fn classic_segments(
     t: &crate::themes::ThemeTokens,
 ) -> Div {
     let mut segments = div().flex().gap_2();
-    for snap in configured.iter().take(4) {
+    for snap in configured.iter().take(MAX_WIDGET_ACCOUNTS) {
         // Stack one mini-bar per window (Gemini above Claude on
         // Antigravity) instead of only the tightest window.
         let mut bars = div().flex().flex_col().gap_1();
@@ -549,7 +554,7 @@ fn rings_segments(
 ) -> Div {
     let mono = SharedString::from(crate::themes::resolve_font_family(&s.mono_font, true));
     let mut row = div().flex().gap_2();
-    for snap in configured.iter().take(4) {
+    for snap in configured.iter().take(MAX_WIDGET_ACCOUNTS) {
         let mut col = div()
             .w(px(64.0))
             .flex()
@@ -620,7 +625,7 @@ fn minimal_segments(
         .flex_col()
         .w(px(width))
         .gap(px(s.font_size * 0.75));
-    for snap in configured.iter().take(4) {
+    for snap in configured.iter().take(MAX_WIDGET_ACCOUNTS) {
         let mut block = div().flex().flex_col().gap(px(s.font_size * 0.25)).child(
             div()
                 .text_sm()
@@ -847,6 +852,19 @@ mod tests {
         snap.provider = provider;
         snap.account_label = label.map(|l| l.to_string());
         snap
+    }
+
+    #[test]
+    fn widget_size_covers_fifth_provider() {
+        let five = vec![
+            account(ProviderId::Antigravity, None, vec![("a", 10.0)]),
+            account(ProviderId::Claude, None, vec![("a", 20.0)]),
+            account(ProviderId::Codex, None, vec![("a", 30.0)]),
+            account(ProviderId::Kimi, None, vec![("a", 40.0)]),
+            account(ProviderId::OpenCode, None, vec![("a", 50.0)]),
+        ];
+        // Classic: 5 × 52px segments + 4 × 7px gaps + 2 × 10.5px padding.
+        assert_eq!(widget_size(&five, &settings_for("classic")), (309.0, 45.0));
     }
 
     #[test]

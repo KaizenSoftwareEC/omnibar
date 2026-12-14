@@ -397,66 +397,89 @@ impl SettingsView {
             .flex_col()
             .gap_2()
             .child(div().text_sm().child(self.t("settings.selectProvider")));
-        let mut row = div().flex().flex_wrap().gap_2();
-        for provider in ProviderId::all_ordered() {
-            let active = self.selected == Some(provider);
-            let mut pick_btn =
-                Button::new(SharedString::from(format!("pick-{}", provider.vault_id())))
-                    .accessibility_label(provider.display_name().to_string())
-                    .compact()
-                    .child(crate::panel::provider_icon(provider))
-                    .child(div().child(provider.display_name().to_string()));
-            pick_btn = if active {
-                pick_btn.primary()
-            } else {
-                pick_btn.secondary()
+        for kind in [ProviderKind::Remote, ProviderKind::Local] {
+            let kind_key = match kind {
+                ProviderKind::Remote => "settings.kindRemote",
+                ProviderKind::Local => "settings.kindLocal",
             };
-            let ids_for_gen = existing_account_ids(
-                &configured,
-                provider,
-                &current_settings(&self.state).provider_accounts,
-            );
-            // Any existing account (configured snapshot OR registry
-            // entry) means the picker must mint a fresh account id,
-            // never reuse the legacy "default" slot.
-            let already = !ids_for_gen.is_empty();
-            row = row.child(
-                pick_btn.on_click(cx.listener(move |this, _event, window, cx| {
-                    this.selected = Some(provider);
-                    // Land keyboard focus in the secret field so the
-                    // expanded form is ready to type into.
-                    let secret_handle = this.secret.read(cx).focus_handle(cx);
-                    window.focus(&secret_handle, cx);
-                    this.login_account = if already {
-                        Some(super::generate_account_id(&ids_for_gen))
-                    } else {
-                        None
-                    };
-                    cx.notify();
-                })),
-            );
+            let mut row = div().flex().flex_wrap().gap_2();
+            for provider in ProviderId::all_ordered()
+                .into_iter()
+                .filter(|p| p.kind() == kind)
+            {
+                let active = self.selected == Some(provider);
+                let mut pick_btn =
+                    Button::new(SharedString::from(format!("pick-{}", provider.vault_id())))
+                        .accessibility_label(provider.display_name().to_string())
+                        .compact()
+                        .child(crate::panel::provider_icon(provider))
+                        .child(div().child(provider.display_name().to_string()));
+                pick_btn = if active {
+                    pick_btn.primary()
+                } else {
+                    pick_btn.secondary()
+                };
+                let ids_for_gen = existing_account_ids(
+                    &configured,
+                    provider,
+                    &current_settings(&self.state).provider_accounts,
+                );
+                // Any existing account (configured snapshot OR registry
+                // entry) means the picker must mint a fresh account id,
+                // never reuse the legacy "default" slot.
+                let already = !ids_for_gen.is_empty();
+                row = row.child(
+                    pick_btn.on_click(cx.listener(move |this, _event, window, cx| {
+                        this.selected = Some(provider);
+                        this.message = None;
+                        if provider.kind() == ProviderKind::Remote {
+                            // Land keyboard focus in the secret field so the
+                            // expanded form is ready to type into.
+                            let secret_handle = this.secret.read(cx).focus_handle(cx);
+                            window.focus(&secret_handle, cx);
+                        } else {
+                            this.opencode_rows = None;
+                        }
+                        this.login_account = if already {
+                            Some(super::generate_account_id(&ids_for_gen))
+                        } else {
+                            None
+                        };
+                        cx.notify();
+                    })),
+                );
+            }
+            picker = picker
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.t(kind_key)),
+                )
+                .child(row);
         }
-        picker = picker.child(row);
         root = root.child(picker);
         if let Some(provider) = self.selected {
             let method_key = format!("settings.method{}", provider.display_name());
-            let mut form = div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(crate::panel::provider_icon(provider))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(t.text_dim))
-                                .child(self.t(&method_key)),
-                        ),
-                )
+            let mut form = div().flex().flex_col().gap_2().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::panel::provider_icon(provider))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.text_dim))
+                            .child(self.t(&method_key)),
+                    ),
+            );
+            if provider.kind() == ProviderKind::Local {
+                form = form.child(self.opencode_import_panel(cx));
+                root = root.child(form);
+                return root;
+            }
+            form = form
                 .child(
                     div()
                         .flex()
@@ -587,6 +610,118 @@ impl SettingsView {
             root = root.child(form);
         }
         root
+    }
+
+    /// Local OpenCode panel: explicit Detect button + sanitized preview
+    /// with per-connection Import/Renew actions (never shows secrets).
+    fn opencode_import_panel(&self, cx: &mut Context<Self>) -> Div {
+        let t = self.tokens();
+        let detect_label = if self.opencode_scanning {
+            self.t("settings.openCodeScanning")
+        } else if self.opencode_importing {
+            self.t("settings.openCodeImporting")
+        } else {
+            self.t("settings.openCodeDetect")
+        };
+        let mut panel = div().flex().flex_col().gap_2().child(
+            div().flex().gap_2().child(
+                Button::new("opencode-detect")
+                    .label(detect_label)
+                    .compact()
+                    .primary()
+                    .on_click(cx.listener(|this, _event, _window, cx| this.detect_opencode(cx))),
+            ),
+        );
+        let Some(rows) = &self.opencode_rows else {
+            return panel;
+        };
+        if rows.is_empty() {
+            return panel.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.text_dim))
+                    .child(self.t("settings.openCodeEmpty")),
+            );
+        }
+        let local_sources = current_settings(&self.state).local_accounts;
+        let mut supported = Vec::new();
+        for (idx, row) in rows.iter().enumerate() {
+            let already = local_sources.values().any(|src| {
+                src.environment == row.environment
+                    && src.integration_id == row.integration_id
+                    && src.connection_id == row.connection_id
+            });
+            let badge = match row.auth_method.as_str() {
+                "oauth" => self.t("settings.authBadgeOauth"),
+                _ => self.t("settings.authBadgeKey"),
+            };
+            let mut line = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .p(px(8.0))
+                .rounded(px(6.0))
+                .bg(rgb(t.bar_track))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_sm().child(format!(
+                            "{} · {}",
+                            row.integration_name, row.environment_label
+                        )))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.text_dim))
+                                .child(format!("{} · {}", row.label, badge)),
+                        ),
+                );
+            if row.upstream.is_some() {
+                let req = service::OpenCodeImportRequest {
+                    environment: row.environment.clone(),
+                    integration_id: row.integration_id.clone(),
+                    connection_id: row.connection_id.clone(),
+                };
+                supported.push(req.clone());
+                let action_key = if already {
+                    "settings.openCodeRenew"
+                } else {
+                    "settings.openCodeImport"
+                };
+                line = line.child(
+                    Button::new(SharedString::from(format!("opencode-import-{idx}")))
+                        .label(self.t(action_key))
+                        .compact()
+                        .secondary()
+                        .on_click(cx.listener(move |this, _event, _window, cx| {
+                            this.import_opencode(vec![req.clone()], cx);
+                        })),
+                );
+            } else {
+                line = line.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.t("settings.openCodeUnsupported")),
+                );
+            }
+            panel = panel.child(line);
+        }
+        if supported.len() > 1 {
+            panel = panel.child(
+                Button::new("opencode-import-all")
+                    .label(self.t("settings.openCodeImportAll"))
+                    .compact()
+                    .primary()
+                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                        this.import_opencode(supported.clone(), cx);
+                    })),
+            );
+        }
+        panel
     }
 
     /// Per-account configuration modal body: rename, widget-bar

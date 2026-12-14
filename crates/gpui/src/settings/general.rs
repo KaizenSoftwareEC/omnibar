@@ -1850,7 +1850,7 @@ fn patch_from_imported(s: &AppSettings) -> SettingsPatch {
         hotkey_cycle_combo: Some(s.hotkey_cycle_combo.clone()),
         kimi_international: Some(s.kimi_international),
         provider_accounts: Some(s.provider_accounts.clone()),
-        local_accounts: None,
+        local_accounts: Some(s.local_accounts.clone()),
         alert_threshold_percent: Some(s.alert_threshold_percent),
         alerts_toast_enabled: Some(s.alerts_toast_enabled),
         alerts_sound_enabled: Some(s.alerts_sound_enabled),

@@ -1,7 +1,8 @@
 # OmniBar — Agent Guide
 
 Windows tray app (GPUI + Rust, single native binary, no WebView) showing AI
-provider quota/balance for Antigravity, Claude, Codex, and Kimi. Read
+provider quota/balance for Antigravity, Claude, Codex, Kimi (Remote) and
+OpenCode (Local: on-demand Windows/WSL import). Read
 [CONTRIBUTING.md](CONTRIBUTING.md) for ground rules before writing code;
 this file is the map.
 
@@ -35,11 +36,14 @@ gradient for now.
 ## Invariants (do not break)
 
 - **Secrets never leave the service**: no UI surface reads stored
-  credentials back; login/paste flows are write-only for secrets. No
-  logging of tokens/responses (see SECURITY.md, AI_POLICY.md).
-- **Alphabetical provider order** (Antigravity, Claude, Codex, Kimi) via
-  `configured_panel_snapshots` in core; only *configured* providers appear
-  in panel/widget/provider rows (`auth_required` is filtered there).
+  credentials back; login/paste/local-import flows are write-only for
+  secrets. Local connectors run only on an explicit Detect/Import click;
+  imported OAuth credentials never store shared refresh tokens. No logging
+  of tokens/responses (see SECURITY.md, AI_POLICY.md).
+- **Alphabetical provider order** (Antigravity, Claude, Codex, Kimi,
+  OpenCode) via `configured_panel_snapshots` in core; only *configured*
+  providers appear in panel/widget/provider rows (`auth_required` is
+  filtered there).
 - **UI copy only via locale keys** in `crates/gpui/locales/en.json`
   + `es.json`; add to both in the same change or
   `node scripts/check-locales.mjs` fails. No hardcoded strings in views/tray.
@@ -63,8 +67,9 @@ gradient for now.
 - Themes: `crates/gpui/assets/themes.json` (generated from the Gentle
   Shell catalog: token blocks + scene/sky metadata) + `themes.rs`;
   scenes in `src/scene.rs` (Aurora ported; rest static-sky fallback).
-- Icons: tray icon `assets/icon.png`; provider marks `assets/*.png`
-  (rasterized from the standard SVGs, sources in NOTICE.md).
+- Icons: tray icon `assets/icon.png`; provider marks
+  `assets/providers/*.svg` (vendored SVGs rendered via resvg, sources in
+  NOTICE.md).
 - Packaging: `scripts/build-windows.ps1` (portable zip),
   `packaging/omnibar.iss` (Inno Setup installer, per-user).
 - Feature logbook: `odd/tasks/omnibar.md` (specs S#, tasks T#, log L#).

@@ -16,10 +16,12 @@ artwork vendored from standard icon libraries:
 | Codex       | Official product glyph via LobeHub Icons (gradient, tile removed)        | `#7A9DFF`   |
 | Kimi        | Official logomark via LobeHub Icons (transparent K + blue droplet)       | `#1783FF`   |
 | Antigravity | Official color app icon via LobeHub Icons (masked Google gradient)       | `#3186FF`   |
+| OpenCode    | Official `Mark` glyph (`packages/ui/src/components/logo.tsx`, MIT)       | `currentColor` |
 
-Simple Icons artwork is CC0-1.0. theSVG collection artwork is distributed
-under MIT by that project; the underlying trademarks remain property of
-Anthropic, OpenAI, Moonshot AI and Google respectively.
+Simple Icons artwork is CC0-1.0. theSVG collection and OpenCode artwork are
+distributed under MIT by their respective projects; the underlying
+trademarks remain property of Anthropic, OpenAI, Moonshot AI, Google and
+Anomaly Innovations respectively.
 
 ## UI icons
 

@@ -20,6 +20,18 @@ responses. Include reproduction steps with synthetic/redacted data only.
 - OmniBar does not call Anthropic's token endpoint with Claude Code refresh
   tokens (refresh rotation can invalidate the official client's session);
   Claude support is token-import based until its own login flow is verified.
+- Local connectors (`ProviderKind::Local`, starting with OpenCode) run only
+  on an explicit Detect/Import click in Settings — never on background
+  refresh, so importing never wakes the WSL VM periodically. Discovery
+  invokes `opencode auth list --format json` (metadata only) and
+  `opencode auth export <id>` inside `service` with a 12 s kill timeout, a
+  1 s stdout-drain bound, a 4 MiB output cap and no console window; child
+  output is never logged. The UI sends identifiers only and `service`
+  re-reads the selected credential itself before writing it to the OS
+  vault. Imported OAuth credentials keep only the access token and expiry
+  (never the shared refresh token), so OmniBar cannot rotate a token out
+  from under OpenCode; expired OAuth imports are renewed by an explicit
+  re-import. Legacy v1 `auth.json` is read only when the v2 CLI is absent.
 
 ## Supported versions
 
