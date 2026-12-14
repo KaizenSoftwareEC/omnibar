@@ -8,6 +8,32 @@ Thanks for helping. Keep changes small, themeable, and secret-safe.
   parity script). Windows for the full GPUI shell.
 - No other setup: `cargo run --manifest-path crates/gpui/Cargo.toml` on Windows.
 
+## Recommended harness: Gentle AI
+
+Development on this repo is expected to go through
+[Gentle AI](https://github.com/Gentleman-Programming/gentle-ai), the
+harness that configures the agent you already use (Claude Code, OpenCode,
+Codex, Pi, …) instead of hand-wiring it:
+
+- Install Gentle AI and run its setup for your agent, so development
+  follows Organic Driven Development (ODD): feature specs (`S#`) and a
+  task logbook under `odd/tasks/`, test-first changes, and reviewable
+  Conventional-Commit work units on a feature branch.
+- Persistent memory (Engram) and the curated skill registry
+  (`.atl/skill-registry.md`) are part of the setup — check prior
+  decisions there before re-litigating architecture.
+- For codebase exploration, init CodeGraph (`gentle-ai codegraph init`)
+  and prefer symbol/call-path queries over broad grepping; each worktree
+  needs its own index.
+- Optional receipt-driven review (`gentle-ai review assess`) gives a
+  bounded native review pass on high-risk changes (delivery, security,
+  stored data) before merge.
+
+Plain `cargo` development without the harness still works — the checks
+below are the contract either way. PRs are auto-reviewed by CodeRabbit
+(`.coderabbit.yaml`); keep the checks green and address its findings
+like any other reviewer.
+
 ## Checks (must pass before a PR)
 
 ```powershell

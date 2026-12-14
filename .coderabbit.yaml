@@ -1,0 +1,23 @@
+# CodeRabbit review config — OmniBar (see CONTRIBUTING.md for ground rules)
+language: "en-US"
+reviews:
+  path_filters:
+    - "!docs/downloads/**"
+    - "!**/*.png"
+    - "!**/*.ico"
+    - "!Cargo.lock"
+  auto_review:
+    drafts: false
+    base_branches:
+      - main
+  path_instructions:
+    - path: "crates/core/**"
+      instructions: "Parsers must stay pure serde_json::Value -> ProviderSnapshot functions with fixture tests (endpoints drift). Never log, print, or return secrets. Provider order is alphabetical via configured_panel_snapshots; only configured providers appear."
+    - path: "crates/service/**"
+      instructions: "All secrets (OS Credential Manager via keyring), network requests, settings and history live here. The UI must never read stored credentials back; login/paste flows are write-only for secrets. Errors handed to the UI must be sanitized — no tokens, raw bodies, or Authorization headers."
+    - path: "crates/gpui/locales/**"
+      instructions: "Every key added to en.json must be added to es.json in the same change (node scripts/check-locales.mjs enforces exact parity). UI copy only via locale keys — flag any hardcoded user-facing string in views/tray code."
+    - path: "crates/gpui/src/**"
+      instructions: "Views consume ThemeTokens from the registry (themes.rs); flag raw hex colors outside preview swatches. Frameless panel/widget invariants: transparent window, themed 8px radius/border contour."
+    - path: "packaging/**"
+      instructions: "Installer/delivery changes are high risk. Version bumps must touch both the root Cargo.toml version and MyAppVersion in packaging/omnibar.iss. Flag silent-install flag changes and anything that breaks per-user (lowest privilege) installs."
