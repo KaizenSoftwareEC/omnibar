@@ -1,5 +1,10 @@
 # Microsoft Store submission checklist — OmniBar v1.0.0
 
+> **Historical (v1.0.0 submission, REJECTED under policy 10.2.9 — unsigned EXE).**
+> Steps 1–8 below describe that original submission; do NOT resubmit the
+> v1.0.0 package URL. Resubmissions follow the signed-build rules in
+> "Known certification risks" and "After approval" below.
+
 Prepared package (same installer as the GitHub release and winget):
 
 - **File**: `OmniBar-Setup.exe` (v1.0.0, Inno Setup, per-user install, silent switches `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`, registered uninstaller)
@@ -25,10 +30,10 @@ Prepared package (same installer as the GitHub release and winget):
 ## Known certification risks
 
 - **Functional tests without credentials**: mitigated by the notes above; empty states are fully navigable (Settings, panel, widget).
-- **Unsigned EXE**: accepted for Store EXE submissions (Store signs the packaged app); SmartScreen does not apply inside the Store channel.
+- **Unsigned EXE (v1.0.0 REJECTED, policy 10.2.9)**: the v1.0.0 submission was rejected because `OmniBar-Setup.exe` was unsigned — Store EXE submissions are NOT exempt. Resubmissions must use a signed build (Azure Artifact Signing, SHA256, payload + installer + uninstaller; see `docs/releases.md` Signing). Verify before submitting: `signtool verify /pa OmniBar-Setup.exe` must pass, and the Pages copy at the new `docs/downloads/v<version>/` URL must be byte-identical to the signed release asset. Keep the rejected v1.0.0 Pages file untouched; submit the new version under its own URL.
 - **Network behavior**: outbound HTTPS only to the four provider endpoints listed in the privacy policy, plus the unauthenticated GitHub update check (`api.github.com` + release download host, user-installable only, sends only the app version); no analytics/telemetry (stated in the policy and true in code).
 
 ## After approval
 
 - Announce the Store link in the GitHub release notes and README.
-- Future versions: bump `version` in the root `Cargo.toml` + `MyAppVersion` in `packaging/omnibar.iss`, rebuild, cut the new GitHub release, update the winget manifest hash, copy the new installer to `docs/downloads/v<version>/OmniBar-Setup.exe` (the app's update checker downloads from GitHub Releases and verifies the published digest; the Store submission uses the Pages copy), and create a new Store submission with the new package.
+- Future versions: bump `version` in the root `Cargo.toml` + `MyAppVersion` in `packaging/omnibar.iss`, rebuild **signed** (CI release publishes the signed `OmniBar-Setup.exe`; local equivalent is `.\scripts\build-windows.ps1 -Sign`), cut the new GitHub release, update the winget manifest hash, copy the new signed installer to `docs/downloads/v<version>/OmniBar-Setup.exe` (the app's update checker downloads from GitHub Releases and verifies the published digest; the Store submission uses the Pages copy), and create a new Store submission with the new package. Never submit an unsigned build: confirm the Artifact Signing variables are set on the release run and `signtool verify /pa` passes on the exact Pages bytes.
