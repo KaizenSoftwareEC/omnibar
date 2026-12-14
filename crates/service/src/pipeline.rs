@@ -350,18 +350,28 @@ pub(crate) async fn resolve_snapshot(
     let stamp = |mut snap: ProviderSnapshot| -> ProviderSnapshot {
         snap.account_id = account_id.to_string();
         snap.account_label = account_label.clone();
-        snap.auth_method = Some(
-            if stored
-                .refresh_token
-                .as_deref()
-                .is_some_and(|r| !r.is_empty())
-            {
-                "oauth"
-            } else {
-                "key"
-            }
-            .to_string(),
-        );
+        // Local imports intentionally drop the shared refresh token, so the
+        // recorded source method is the truthful badge ("oauth" vs "key").
+        let recorded_method = if provider.kind() == core::ProviderKind::Local {
+            let settings = crate::settings::current_settings(state);
+            settings
+                .local_accounts
+                .get(&crate::settings::local_account_key(provider, account_id))
+                .map(|s| s.auth_method.clone())
+                .filter(|m| matches!(m.as_str(), "oauth" | "key"))
+        } else {
+            None
+        };
+        let inferred = if stored
+            .refresh_token
+            .as_deref()
+            .is_some_and(|r| !r.is_empty())
+        {
+            "oauth"
+        } else {
+            "key"
+        };
+        snap.auth_method = Some(recorded_method.unwrap_or_else(|| inferred.to_string()));
         snap
     };
     match fetch_live(
@@ -561,5 +571,79 @@ mod tests {
             assert!(allows_in_place_refresh(p));
         }
         assert_eq!(login_hint(ProviderId::OpenCode), "detail.loginOpenCode");
+    }
+
+    #[test]
+    fn opencode_upstream_routing_region_and_vault_roundtrip() {
+        use crate::settings::{local_account_key, AccountMeta, AppSettings, LocalAccountSource};
+        let mk = |acc: &str, integ: &str, upstream: &str, intl: bool| {
+            let st = crate::state::AppState::new();
+            let mut s = AppSettings::default();
+            s.kimi_international = intl;
+            s.provider_accounts.push(AccountMeta {
+                provider: "opencode".into(),
+                id: acc.into(),
+                label: None,
+                widget_hidden: false,
+            });
+            s.local_accounts.insert(
+                local_account_key(ProviderId::OpenCode, acc),
+                LocalAccountSource {
+                    connector: "opencode".into(),
+                    environment: "wsl:Ubuntu".into(),
+                    integration_id: integ.into(),
+                    connection_id: "c1".into(),
+                    upstream: upstream.into(),
+                    auth_method: "oauth".into(),
+                },
+            );
+            *st.settings.lock().unwrap() = s.normalized();
+            st
+        };
+        let st = mk("acc-g", "kimi-code-plan-global", "kimi", false);
+        assert_eq!(
+            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-g", false),
+            (ProviderId::Kimi, true)
+        );
+        let st = mk("acc-c", "kimi-code-plan", "kimi", true);
+        assert_eq!(
+            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-c", true),
+            (ProviderId::Kimi, false)
+        );
+        let st = mk("acc-gen", "kimi", "kimi", true);
+        assert_eq!(
+            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-gen", true),
+            (ProviderId::Kimi, true)
+        );
+        assert_eq!(
+            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-gen", false),
+            (ProviderId::Kimi, false)
+        );
+        let st = mk("acc-cl", "anthropic", "claude", false);
+        assert_eq!(
+            upstream_fetch_target(&st, ProviderId::OpenCode, "acc-cl", true),
+            (ProviderId::Claude, true)
+        );
+        let st = crate::state::AppState::new();
+        assert_eq!(
+            upstream_fetch_target(&st, ProviderId::OpenCode, "missing", false),
+            (ProviderId::OpenCode, false)
+        );
+        assert_eq!(
+            upstream_fetch_target(&st, ProviderId::Kimi, "default", true),
+            (ProviderId::Kimi, true)
+        );
+
+        let secret = core::connectors::opencode::OpenCodeSecret::OAuth {
+            access: "at-xyz".into(),
+            expires_ms: Some(1_761_735_358_000),
+        };
+        let ts = secret.into_token_set();
+        let (entry, refresh_entry) = crate::http::token_storage_parts(&ts);
+        assert!(refresh_entry.is_none());
+        let parsed = core::auth::parse_stored_secret(&entry);
+        assert_eq!(parsed.refresh_token, None);
+        assert_eq!(parsed.expires_at_unix, Some(1_761_735_358));
+        assert!(!allows_in_place_refresh(ProviderId::OpenCode));
     }
 }

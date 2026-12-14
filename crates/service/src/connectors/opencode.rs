@@ -16,11 +16,9 @@ use crate::settings::{
     MAX_ACCOUNTS_PER_PROVIDER, MAX_ACCOUNT_LABEL_CHARS,
 };
 use crate::state::{has_stored_credential, AppState};
-#[cfg(windows)]
-use core::connectors::opencode::parse_wsl_distro_list;
 use core::connectors::opencode::{
-    parse_auth_export, parse_auth_list, parse_legacy_auth_json, upstream_for, OpenCodeEnvironment,
-    OpenCodeExportedCredential,
+    parse_auth_export, parse_auth_list, parse_legacy_auth_json, parse_wsl_distro_list,
+    upstream_for, OpenCodeEnvironment, OpenCodeExportedCredential,
 };
 use core::ProviderId;
 use serde::{Deserialize, Serialize};
@@ -63,6 +61,7 @@ pub struct OpenCodeImportRequest {
 
 fn valid_integration_id(id: &str) -> bool {
     !id.is_empty()
+        && !id.starts_with('-')
         && id.chars().count() <= MAX_INTEGRATION_ID_CHARS
         && id
             .chars()
@@ -106,14 +105,20 @@ fn dedupe_discovered(rows: Vec<OpenCodeDiscoveredAccount>) -> Vec<OpenCodeDiscov
         .collect()
 }
 
-fn discovered_from_export(
+/// One exported credential paired with its integration display name.
+#[derive(Debug, Clone)]
+struct NamedCredential {
+    integration_name: String,
+    cred: OpenCodeExportedCredential,
+}
+
+fn discovered_from_named(
     env: &OpenCodeEnvironment,
-    integration_name: &str,
-    creds: Vec<OpenCodeExportedCredential>,
+    rows: Vec<NamedCredential>,
 ) -> Vec<OpenCodeDiscoveredAccount> {
-    creds
-        .into_iter()
-        .map(|c| {
+    rows.into_iter()
+        .map(|row| {
+            let c = row.cred;
             let is_oauth = c.secret.is_oauth();
             let upstream =
                 upstream_for(&c.integration_id, is_oauth).map(|p| p.vault_id().to_string());
@@ -121,13 +126,23 @@ fn discovered_from_export(
                 environment: env.id(),
                 environment_label: env.display_label(),
                 integration_id: c.integration_id,
-                integration_name: integration_name.to_string(),
+                integration_name: row.integration_name,
                 connection_id: c.connection_id,
                 label: c.label,
                 auth_method: if is_oauth { "oauth" } else { "key" }.to_string(),
                 upstream,
                 active: c.active,
             }
+        })
+        .collect()
+}
+
+fn legacy_named(creds: Vec<OpenCodeExportedCredential>) -> Vec<NamedCredential> {
+    creds
+        .into_iter()
+        .map(|cred| NamedCredential {
+            integration_name: cred.integration_id.clone(),
+            cred,
         })
         .collect()
 }
@@ -248,11 +263,26 @@ fn read_legacy_host() -> Vec<OpenCodeExportedCredential> {
         .unwrap_or_default()
 }
 
+/// Invocation strategy inside a WSL distro. The official OpenCode installer
+/// adds `~/.opencode/bin` to `~/.bashrc` only, which non-interactive `sh`
+/// and `wsl.exe` default PATHs do not read — hence the explicit `HomeBin`
+/// fallback before `LoginShell`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WslMode {
+    Direct,
+    HomeBin,
+    LoginShell,
+}
+
+impl WslMode {
+    const ALL: [Self; 3] = [Self::Direct, Self::HomeBin, Self::LoginShell];
+}
+
 /// How to invoke OpenCode inside one target environment.
 #[derive(Debug, Clone)]
 enum OpencodeRunner {
     Host(PathBuf),
-    Wsl { distro: String, login_shell: bool },
+    Wsl { distro: String, mode: WslMode },
 }
 
 impl OpencodeRunner {
@@ -261,26 +291,39 @@ impl OpencodeRunner {
             Self::Host(bin) => {
                 run_command(bin.clone(), args.iter().map(|s| (*s).to_string()).collect()).await
             }
-            Self::Wsl {
-                distro,
-                login_shell,
-            } => {
+            Self::Wsl { distro, mode } => {
                 let mut argv = vec!["-d".to_string(), distro.clone(), "--".to_string()];
-                if *login_shell {
-                    // Fixed script; arguments arrive as positional params so
-                    // neither distro nor integration ids touch shell syntax.
-                    let script = format!("exec opencode {}", shell_join_fixed(args));
-                    argv.extend(["sh".to_string(), "-lc".to_string(), script]);
-                } else {
-                    argv.push("opencode".to_string());
-                    argv.extend(args.iter().map(|s| (*s).to_string()));
+                match mode {
+                    WslMode::Direct => {
+                        argv.push("opencode".to_string());
+                        argv.extend(args.iter().map(|s| (*s).to_string()));
+                    }
+                    WslMode::HomeBin | WslMode::LoginShell => {
+                        // Fixed script; arguments arrive as positional params
+                        // (`"$@"`) so no id is ever interpolated into shell text.
+                        let script = match mode {
+                            WslMode::HomeBin => "exec \"$HOME/.opencode/bin/opencode\" \"$@\"",
+                            _ => "exec opencode \"$@\"",
+                        };
+                        argv.extend([
+                            "sh".to_string(),
+                            if *mode == WslMode::LoginShell {
+                                "-lc".to_string()
+                            } else {
+                                "-c".to_string()
+                            },
+                            script.to_string(),
+                            "sh".to_string(),
+                        ]);
+                        argv.extend(args.iter().map(|s| (*s).to_string()));
+                    }
                 }
                 run_command(PathBuf::from("wsl.exe"), argv).await
             }
         }
     }
 
-    async fn list_and_export(&self) -> Vec<OpenCodeExportedCredential> {
+    async fn list_and_export(&self) -> Vec<NamedCredential> {
         let Ok(raw) = self.run(&["auth", "list", "--format", "json"]).await else {
             return Vec::new();
         };
@@ -290,18 +333,23 @@ impl OpencodeRunner {
         let Ok(metas) = parse_auth_list(text) else {
             return Vec::new();
         };
-        let mut ids: Vec<String> = Vec::new();
+        let mut ids: Vec<(String, String)> = Vec::new();
         for m in metas {
-            if valid_integration_id(&m.integration_id) && !ids.contains(&m.integration_id) {
-                ids.push(m.integration_id);
+            if valid_integration_id(&m.integration_id)
+                && !ids.iter().any(|(id, _)| id == &m.integration_id)
+            {
+                ids.push((m.integration_id, m.name));
             }
         }
         let mut out = Vec::new();
-        for id in ids {
+        for (id, name) in ids {
             if let Ok(bytes) = self.run(&["auth", "export", &id]).await {
                 if let Ok(text) = std::str::from_utf8(&bytes) {
-                    if let Ok(mut creds) = parse_auth_export(text) {
-                        out.append(&mut creds);
+                    if let Ok(creds) = parse_auth_export(text) {
+                        out.extend(creds.into_iter().map(|cred| NamedCredential {
+                            integration_name: name.clone(),
+                            cred,
+                        }));
                     }
                 }
             }
@@ -310,50 +358,47 @@ impl OpencodeRunner {
     }
 }
 
-fn shell_join_fixed(args: &[&str]) -> String {
-    // Only called with literal flags and validated `[A-Za-z0-9._-]` ids.
-    args.iter()
-        .map(|a| {
-            if a.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-            {
-                (*a).to_string()
-            } else {
-                "''".to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-async fn discover_environment(
-    env: &OpenCodeEnvironment,
-    runner: &OpencodeRunner,
-) -> Vec<OpenCodeDiscoveredAccount> {
-    let creds = runner.list_and_export().await;
-    if !creds.is_empty() {
-        return discovered_from_export(env, "OpenCode", creds);
-    }
-    Vec::new()
-}
-
-#[cfg(windows)]
-fn wsl_distros() -> Vec<String> {
-    let mut cmd = Command::new("wsl.exe");
-    cmd.args(["-l", "-q"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    match cmd.output() {
-        Ok(out) if out.status.success() => parse_wsl_distro_list(&out.stdout),
-        _ => Vec::new(),
+async fn wsl_distros() -> Vec<String> {
+    match run_command(
+        PathBuf::from("wsl.exe"),
+        vec!["-l".to_string(), "-q".to_string()],
+    )
+    .await
+    {
+        Ok(bytes) => parse_wsl_distro_list(&bytes),
+        Err(_) => Vec::new(),
     }
 }
 
-#[cfg(not(windows))]
-fn wsl_distros() -> Vec<String> {
-    Vec::new()
+async fn read_legacy_wsl(distro: &str) -> Vec<OpenCodeExportedCredential> {
+    let mut argv = vec!["-d".to_string(), distro.to_string(), "--".to_string()];
+    argv.extend([
+        "sh".to_string(),
+        "-c".to_string(),
+        "cat \"${XDG_DATA_HOME:-$HOME/.local/share}/opencode/auth.json\"".to_string(),
+    ]);
+    match run_command(PathBuf::from("wsl.exe"), argv).await {
+        Ok(bytes) => std::str::from_utf8(&bytes)
+            .map(parse_legacy_auth_json)
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+async fn discover_wsl_distro(distro: &str) -> Vec<OpenCodeDiscoveredAccount> {
+    let env = OpenCodeEnvironment::Wsl(distro.to_string());
+    for mode in WslMode::ALL {
+        let rows = OpencodeRunner::Wsl {
+            distro: distro.to_string(),
+            mode,
+        }
+        .list_and_export()
+        .await;
+        if !rows.is_empty() {
+            return discovered_from_named(&env, rows);
+        }
+    }
+    discovered_from_named(&env, legacy_named(read_legacy_wsl(distro).await))
 }
 
 /// Scan the host (Windows) and every WSL distro for OpenCode credentials.
@@ -361,39 +406,20 @@ fn wsl_distros() -> Vec<String> {
 pub async fn discover_opencode() -> Vec<OpenCodeDiscoveredAccount> {
     let mut rows = Vec::new();
     let host_env = OpenCodeEnvironment::Windows;
-    let host_creds = match host_opencode_bin() {
+    let host_rows = match host_opencode_bin() {
         Some(bin) => {
-            let mut creds = OpencodeRunner::Host(bin).list_and_export().await;
-            if creds.is_empty() {
-                creds = read_legacy_host();
+            let mut rows = OpencodeRunner::Host(bin).list_and_export().await;
+            if rows.is_empty() {
+                rows = legacy_named(read_legacy_host());
             }
-            creds
+            rows
         }
-        None => read_legacy_host(),
+        None => legacy_named(read_legacy_host()),
     };
-    rows.extend(discovered_from_export(&host_env, "OpenCode", host_creds));
+    rows.extend(discovered_from_named(&host_env, host_rows));
 
-    for distro in wsl_distros() {
-        let env = OpenCodeEnvironment::Wsl(distro.clone());
-        let mut found = discover_environment(
-            &env,
-            &OpencodeRunner::Wsl {
-                distro: distro.clone(),
-                login_shell: false,
-            },
-        )
-        .await;
-        if found.is_empty() {
-            found = discover_environment(
-                &env,
-                &OpencodeRunner::Wsl {
-                    distro: distro.clone(),
-                    login_shell: true,
-                },
-            )
-            .await;
-        }
-        rows.extend(found);
+    for distro in wsl_distros().await {
+        rows.extend(discover_wsl_distro(&distro).await);
     }
     dedupe_discovered(rows)
 }
@@ -428,30 +454,52 @@ async fn export_for_request(req: &OpenCodeImportRequest) -> Vec<OpenCodeExported
                 .collect()
         }
         OpenCodeEnvironment::Wsl(distro) => {
-            #[cfg(windows)]
-            {
-                for login_shell in [false, true] {
-                    let out = OpencodeRunner::Wsl {
-                        distro: distro.clone(),
-                        login_shell,
-                    }
-                    .run(&["auth", "export", &req.integration_id])
-                    .await;
-                    if let Ok(bytes) = out {
-                        if let Ok(text) = std::str::from_utf8(&bytes) {
-                            if let Ok(creds) = parse_auth_export(text) {
-                                if !creds.is_empty() {
-                                    return creds;
-                                }
+            for mode in WslMode::ALL {
+                let out = OpencodeRunner::Wsl {
+                    distro: distro.clone(),
+                    mode,
+                }
+                .run(&["auth", "export", &req.integration_id])
+                .await;
+                if let Ok(bytes) = out {
+                    if let Ok(text) = std::str::from_utf8(&bytes) {
+                        if let Ok(creds) = parse_auth_export(text) {
+                            if !creds.is_empty() {
+                                return creds;
                             }
                         }
                     }
                 }
             }
-            let _ = distro;
-            Vec::new()
+            read_legacy_wsl(&distro)
+                .await
+                .into_iter()
+                .filter(|c| c.integration_id == req.integration_id)
+                .collect()
         }
     }
+}
+
+/// Find an already-imported account for the same OpenCode connection so an
+/// explicit re-import renews its credential instead of minting a duplicate.
+fn existing_local_account(
+    settings: &crate::settings::AppSettings,
+    env: &OpenCodeEnvironment,
+    integration_id: &str,
+    connection_id: &str,
+) -> Option<String> {
+    let env_id = env.id();
+    settings.local_accounts.iter().find_map(|(key, src)| {
+        if src.connector == "opencode"
+            && src.environment == env_id
+            && src.integration_id == integration_id
+            && src.connection_id == connection_id
+        {
+            key.strip_prefix("opencode:").map(str::to_string)
+        } else {
+            None
+        }
+    })
 }
 
 /// Import the selected OpenCode connections into the OS vault as `OpenCode`
@@ -461,6 +509,7 @@ pub async fn import_opencode_accounts(
     requests: Vec<OpenCodeImportRequest>,
 ) -> Result<usize, String> {
     let mut imported = 0usize;
+    let mut failure: Option<String> = None;
     for req in requests.into_iter().take(MAX_ACCOUNTS_PER_PROVIDER) {
         let Some(env) = OpenCodeEnvironment::from_id(&req.environment) else {
             continue;
@@ -475,22 +524,42 @@ pub async fn import_opencode_accounts(
         let Some(upstream) = upstream_for(&cred.integration_id, is_oauth) else {
             continue;
         };
-        if !account_slot_available(state, ProviderId::OpenCode, "acc-new") {
-            return Err("account limit reached for provider".to_string());
-        }
-        let existing: HashSet<String> = current_settings(state)
-            .provider_accounts
-            .iter()
-            .filter(|a| a.provider == ProviderId::OpenCode.vault_id())
-            .map(|a| a.id.clone())
-            .collect();
-        let account_id = new_local_account_id(&existing);
-        if has_stored_credential(state, ProviderId::OpenCode, &account_id) {
-            continue;
-        }
+        let auth_method = if is_oauth { "oauth" } else { "key" }.to_string();
         let label = format_account_label(&cred.label, &env);
+        let prior = current_settings(state);
+        let existing_account =
+            existing_local_account(&prior, &env, &cred.integration_id, &cred.connection_id);
+        let account_id = match existing_account {
+            Some(id) => {
+                if !account_slot_available(state, ProviderId::OpenCode, &id) {
+                    failure = Some("account limit reached for provider".to_string());
+                    break;
+                }
+                id
+            }
+            None => {
+                if !account_slot_available(state, ProviderId::OpenCode, "acc-new") {
+                    failure = Some("account limit reached for provider".to_string());
+                    break;
+                }
+                let existing: HashSet<String> = prior
+                    .provider_accounts
+                    .iter()
+                    .filter(|a| a.provider == ProviderId::OpenCode.vault_id())
+                    .map(|a| a.id.clone())
+                    .collect();
+                let id = new_local_account_id(&existing);
+                if has_stored_credential(state, ProviderId::OpenCode, &id) {
+                    continue;
+                }
+                id
+            }
+        };
         let tokens = cred.secret.into_token_set();
-        store_tokens_for(state, ProviderId::OpenCode, &account_id, &tokens)?;
+        if let Err(err) = store_tokens_for(state, ProviderId::OpenCode, &account_id, &tokens) {
+            failure = Some(err);
+            break;
+        }
 
         let mut settings = current_settings(state);
         for meta in settings
@@ -509,22 +578,31 @@ pub async fn import_opencode_accounts(
                 integration_id: cred.integration_id.clone(),
                 connection_id: cred.connection_id.clone(),
                 upstream: upstream.vault_id().to_string(),
+                auth_method,
             },
         );
-        settings_update(
+        if let Err(err) = settings_update(
             state,
             SettingsPatch {
                 provider_accounts: Some(settings.provider_accounts),
                 local_accounts: Some(settings.local_accounts),
                 ..Default::default()
             },
-        )?;
+        ) {
+            failure = Some(err);
+            break;
+        }
         imported += 1;
     }
+    // Refresh even on a partial batch (e.g. cap hit after earlier imports)
+    // so newly persisted accounts never stay invisible until the next tick.
     if imported > 0 {
         let _ = compute_snapshots_fresh(state).await;
     }
-    Ok(imported)
+    match failure {
+        Some(err) => Err(err),
+        None => Ok(imported),
+    }
 }
 
 #[cfg(test)]
@@ -562,7 +640,7 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        let rows = discovered_from_export(&env, "OpenCode", creds);
+        let rows = discovered_from_named(&env, legacy_named(creds));
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].upstream.as_deref(), Some("kimi"));
         assert_eq!(rows[1].upstream, None);
@@ -576,6 +654,45 @@ mod tests {
         assert!(!valid_integration_id("openai; rm -rf /"));
         assert!(!valid_integration_id("$(whoami)"));
         assert!(!valid_integration_id(""));
+        assert!(!valid_integration_id("--help"));
+        assert!(!valid_integration_id("-x"));
+    }
+
+    #[test]
+    fn reimport_finds_existing_local_account_for_renewal() {
+        use crate::settings::{AccountMeta, AppSettings, LocalAccountSource};
+        let mut s = AppSettings::default();
+        s.provider_accounts.push(AccountMeta {
+            provider: "opencode".into(),
+            id: "acc-existing".into(),
+            label: None,
+            widget_hidden: false,
+        });
+        s.local_accounts.insert(
+            "opencode:acc-existing".into(),
+            LocalAccountSource {
+                connector: "opencode".into(),
+                environment: "wsl:Ubuntu".into(),
+                integration_id: "anthropic".into(),
+                connection_id: "cred_1".into(),
+                upstream: "claude".into(),
+                auth_method: "oauth".into(),
+            },
+        );
+        let s = s.normalized();
+        let env = OpenCodeEnvironment::Wsl("Ubuntu".into());
+        assert_eq!(
+            existing_local_account(&s, &env, "anthropic", "cred_1").as_deref(),
+            Some("acc-existing")
+        );
+        assert_eq!(
+            existing_local_account(&s, &env, "anthropic", "cred_2"),
+            None
+        );
+        assert_eq!(
+            existing_local_account(&s, &OpenCodeEnvironment::Windows, "anthropic", "cred_1"),
+            None
+        );
     }
 
     #[cfg(unix)]
@@ -617,8 +734,85 @@ fi
         let creds = rt.block_on(OpencodeRunner::Host(script.clone()).list_and_export());
         let _ = std::fs::remove_dir_all(temp_dir_for("export"));
         assert_eq!(creds.len(), 1);
-        assert_eq!(creds[0].connection_id, "c1");
+        assert_eq!(creds[0].integration_name, "Anthropic");
+        assert_eq!(creds[0].cred.connection_id, "c1");
         assert!(!format!("{creds:?}").contains("rt-must-not-survive"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wsl_runner_finds_opencode_installed_only_in_home_bin() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::Mutex;
+        static ENV_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = ENV_LOCK.lock().unwrap();
+
+        let root =
+            std::env::temp_dir().join(format!("omnibar-wsl-home-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let fake_home = root.join("home");
+        let fake_bin = root.join("bin");
+        std::fs::create_dir_all(fake_home.join(".opencode/bin")).unwrap();
+        std::fs::create_dir_all(&fake_bin).unwrap();
+        std::fs::write(
+            fake_home.join(".bashrc"),
+            "export PATH=\"$HOME/.opencode/bin:$PATH\"\n",
+        )
+        .unwrap();
+
+        let real_opencode = fake_home.join(".opencode/bin/opencode");
+        std::fs::write(
+            &real_opencode,
+            r#"#!/bin/sh
+if [ "$1" = "auth" ] && [ "$2" = "list" ]; then
+  printf '%s' '[{"id":"kimi-code-plan-global","name":"Kimi For Coding (kimi.ai)","connections":[{"type":"credential","id":"c1","label":"Kimi","method":"key"}]}]'
+elif [ "$1" = "auth" ] && [ "$2" = "export" ]; then
+  printf '%s' '[{"id":"c1","integrationID":"kimi-code-plan-global","label":"Kimi","active":true,"value":{"type":"api","key":"sk-test"}}]'
+fi
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&real_opencode, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Fake wsl.exe: runs the command after `--` with a default PATH that
+        // excludes ~/.opencode/bin (as Windows wsl.exe does for non-login shells).
+        let fake_wsl = fake_bin.join("wsl.exe");
+        std::fs::write(
+            &fake_wsl,
+            "#!/bin/sh\nwhile [ $# -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done\nshift\nPATH=/usr/bin:/bin exec \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_wsl, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let old_path = std::env::var_os("PATH");
+        let old_home = std::env::var_os("HOME");
+        let mut paths = vec![fake_bin.clone()];
+        if let Some(p) = &old_path {
+            paths.extend(std::env::split_paths(p));
+        }
+        std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+        std::env::set_var("HOME", &fake_home);
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let found = rt.block_on(discover_wsl_distro("Ubuntu"));
+
+        if let Some(p) = old_path {
+            std::env::set_var("PATH", p);
+        }
+        if let Some(h) = old_home {
+            std::env::set_var("HOME", h);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            found.len(),
+            1,
+            "WSL discovery missed ~/.opencode/bin/opencode (S4 fallback)"
+        );
+        assert_eq!(found[0].integration_name, "Kimi For Coding (kimi.ai)");
+        assert_eq!(found[0].upstream.as_deref(), Some("kimi"));
     }
 
     #[cfg(unix)]

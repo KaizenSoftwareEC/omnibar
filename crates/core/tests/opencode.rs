@@ -186,3 +186,81 @@ fn legacy_v1_auth_json_parses_supported_entries_and_skips_rest() {
     assert_eq!(creds[1].secret, OpenCodeSecret::ApiKey("sk-openai".into()));
     assert!(parse_legacy_auth_json("{bad").is_empty());
 }
+
+#[test]
+fn wsl_utf16le_boundaries_and_dedupe() {
+    assert!(parse_wsl_distro_list(&[]).is_empty());
+    assert!(parse_wsl_distro_list(&[0xFF, 0xFE]).is_empty());
+    assert!(parse_wsl_distro_list(&[0xFF]).is_empty());
+    let raw = utf16le_bytes(
+        "Ubuntu\r\nubuntu\r\nDocker-Desktop\r\nDOCKER-DESKTOP-DATA\r\ndocker-desktop-2\r\nUbuntu-日本語\r\n",
+        true,
+    );
+    assert_eq!(
+        parse_wsl_distro_list(&raw),
+        vec!["Ubuntu", "ubuntu", "docker-desktop-2", "Ubuntu-日本語"]
+    );
+    let mut nul_padded = utf16le_bytes("  Debian \0\r\n\0\r\n", false);
+    nul_padded.push(0x41);
+    assert_eq!(parse_wsl_distro_list(&nul_padded), vec!["Debian"]);
+}
+
+#[test]
+fn malformed_and_hostile_auth_payloads_fail_closed_without_leaking() {
+    for bad in ["", "null", "{}", "[1]", r#"[{"name":"NoId"}]"#] {
+        assert_eq!(
+            parse_auth_list(bad).unwrap_err(),
+            "invalid opencode auth list"
+        );
+    }
+    for bad in [
+        "",
+        "null",
+        "{}",
+        "[1]",
+        r#"[{"id":"c1","integrationID":"anthropic"}]"#,
+    ] {
+        assert_eq!(
+            parse_auth_export(bad).unwrap_err(),
+            "invalid opencode auth export"
+        );
+    }
+
+    // A malformed sibling row must not hide valid rows.
+    let mixed = r#"[
+        {"id":"c1","integrationID":"anthropic","label":"Work","active":true,"value":{"type":"api","key":"sk-ok"}},
+        {"id":"c2","integrationID":"anthropic"}
+    ]"#;
+    assert_eq!(parse_auth_export(mixed).unwrap().len(), 1);
+
+    let list = r#"[
+        {"id":"anthropic","connections":[
+            {"type":"credential","id":"c1","label":"","method":"oauth","access":"leak-me"},
+            {"type":"env","id":"c2","label":"Env","method":"key"},
+            {"type":"wellknown","id":"c3","label":"WK","method":"key"}
+        ]}
+    ]"#;
+    let rows = parse_auth_list(list).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "anthropic");
+    assert_eq!(rows[0].label, "anthropic");
+    assert!(!format!("{rows:?}").contains("leak-me"));
+
+    let export = r#"[
+        {"id":"c1","integrationID":"anthropic","label":"Work","active":true,"value":{"type":"oauth","access":"at-1","refresh":"rt-1","expires":1761735358999}},
+        {"id":"c2","integrationID":"anthropic","label":"Zero","active":true,"value":{"type":"oauth","access":"at-2","refresh":"rt-2","expires":0}},
+        {"id":"c3","integrationID":"anthropic","label":"Blank","active":true,"value":{"type":"api","key":"   "}}
+    ]"#;
+    let creds = parse_auth_export(export).unwrap();
+    assert_eq!(creds.len(), 2);
+    let t0 = creds[0].secret.clone().into_token_set();
+    assert_eq!(t0.expires_at_unix, Some(1_761_735_358));
+    let ser = serde_json::to_string(&t0).unwrap();
+    assert!(!ser.contains("rt-1") && !ser.contains("refresh"));
+    assert_eq!(
+        creds[1].secret.clone().into_token_set().expires_at_unix,
+        None
+    );
+    assert_eq!(upstream_for("google", false), None);
+    assert_eq!(upstream_for("github-copilot", true), None);
+}

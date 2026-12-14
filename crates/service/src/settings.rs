@@ -221,6 +221,9 @@ pub struct LocalAccountSource {
     pub connection_id: String,
     /// Vault id of the remote provider whose quota API is queried.
     pub upstream: String,
+    /// How the source authenticates ("oauth" or "key"; empty in older files).
+    #[serde(default)]
+    pub auth_method: String,
 }
 
 /// Settings key for a local account's source metadata.
@@ -695,6 +698,7 @@ impl AppSettings {
                     || src.integration_id.trim().is_empty()
                     || src.integration_id.chars().count() > 128
                     || src.connection_id.chars().count() > 128
+                    || !matches!(src.auth_method.as_str(), "" | "key" | "oauth")
                 {
                     return false;
                 }
@@ -1194,6 +1198,7 @@ mod tests {
             integration_id: "kimi-code-plan-global".into(),
             connection_id: "cred_01".into(),
             upstream: "kimi".into(),
+            auth_method: "key".into(),
         };
         s.local_accounts.insert(
             local_account_key(ProviderId::OpenCode, "acc-0123456789abcdef"),
@@ -1231,6 +1236,67 @@ mod tests {
             n.local_accounts.get("opencode:acc-0123456789abcdef"),
             Some(&valid)
         );
+    }
+
+    #[test]
+    fn local_accounts_legacy_parity_rejected_patch_and_removal_prune() {
+        let legacy: AppSettings =
+            serde_json::from_str(r#"{"language":"es","theme":"nord"}"#).unwrap();
+        let legacy = legacy.normalized();
+        assert!(legacy.local_accounts.is_empty());
+        assert!(!serde_json::to_string(&legacy)
+            .unwrap()
+            .contains("local_accounts"));
+
+        let state = crate::state::AppState::new();
+        let mut s = AppSettings::default();
+        s.provider_accounts.push(AccountMeta {
+            provider: "opencode".into(),
+            id: "acc-1".into(),
+            label: Some("Kimi · WSL".into()),
+            widget_hidden: false,
+        });
+        s.local_accounts.insert(
+            "opencode:acc-1".into(),
+            LocalAccountSource {
+                connector: "opencode".into(),
+                environment: "wsl:Ubuntu".into(),
+                integration_id: "kimi-code-plan-global".into(),
+                connection_id: "cred_1".into(),
+                upstream: "kimi".into(),
+                auth_method: "key".into(),
+            },
+        );
+        *state.settings.lock().unwrap() = s.normalized();
+
+        let before = serde_json::to_string(&current_settings(&state)).unwrap();
+        assert_eq!(
+            settings_update(
+                &state,
+                SettingsPatch {
+                    language: Some("fr".into()),
+                    ..Default::default()
+                }
+            )
+            .unwrap_err(),
+            "unsupported language: fr"
+        );
+        assert_eq!(
+            serde_json::to_string(&current_settings(&state)).unwrap(),
+            before
+        );
+
+        let mut remaining = current_settings(&state).provider_accounts;
+        remaining.retain(|a| a.id != "acc-1");
+        let updated = settings_update(
+            &state,
+            SettingsPatch {
+                provider_accounts: Some(remaining),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(updated.local_accounts.is_empty());
     }
 
     #[test]

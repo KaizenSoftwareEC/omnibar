@@ -111,10 +111,31 @@ struct WireListedConnection {
     method: String,
 }
 
+/// Decode a JSON array row-by-row: non-array / all-malformed payloads fail
+/// closed, while a single malformed row never hides valid siblings.
+fn parse_rows_tolerant<T: serde::de::DeserializeOwned>(
+    json: &str,
+    err_msg: &str,
+) -> Result<Vec<T>, String> {
+    let raw: Vec<serde_json::Value> =
+        serde_json::from_str(json).map_err(|_| err_msg.to_string())?;
+    let mut parsed = Vec::new();
+    let mut failures = 0usize;
+    for value in raw {
+        match serde_json::from_value::<T>(value) {
+            Ok(row) => parsed.push(row),
+            Err(_) => failures += 1,
+        }
+    }
+    if failures > 0 && parsed.is_empty() {
+        return Err(err_msg.to_string());
+    }
+    Ok(parsed)
+}
+
 /// Parse `opencode auth list --format json` (metadata only, never secrets).
 pub fn parse_auth_list(json: &str) -> Result<Vec<OpenCodeIntegrationMeta>, String> {
-    let rows: Vec<WireListedIntegration> =
-        serde_json::from_str(json).map_err(|_| "invalid opencode auth list".to_string())?;
+    let rows: Vec<WireListedIntegration> = parse_rows_tolerant(json, "invalid opencode auth list")?;
     let mut out = Vec::new();
     for row in rows {
         for conn in row.connections {
@@ -229,8 +250,7 @@ impl WireSecretValue {
 /// Parse `opencode auth export <integrationID>` output. Unknown entry types
 /// (e.g. `wellknown`) are skipped without failing the whole export.
 pub fn parse_auth_export(json: &str) -> Result<Vec<OpenCodeExportedCredential>, String> {
-    let rows: Vec<WireExport> =
-        serde_json::from_str(json).map_err(|_| "invalid opencode auth export".to_string())?;
+    let rows: Vec<WireExport> = parse_rows_tolerant(json, "invalid opencode auth export")?;
     Ok(rows
         .into_iter()
         .filter_map(|row| {
