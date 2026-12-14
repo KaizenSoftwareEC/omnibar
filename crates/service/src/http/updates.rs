@@ -69,6 +69,7 @@ pub async fn fetch_latest_release_state(
 
 /// Parse a GitHub latest-release JSON body into an update for
 /// `current_version`; pure so it is unit-testable without network.
+#[allow(dead_code)] // kept as the test-facing convenience wrapper
 pub fn parse_latest_release(
     body: &Value,
     current_version: &str,

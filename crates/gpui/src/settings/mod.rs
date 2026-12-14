@@ -1335,6 +1335,7 @@ impl SettingsView {
                 update_checks_enabled: Some(d.update_checks_enabled),
                 update_last_checked_at: Some(d.update_last_checked_at),
                 update_dismissed_version: Some(d.update_dismissed_version),
+                update_notified_version: Some(d.update_notified_version),
                 ..Default::default()
             },
             Page::WidgetStyle => SettingsPatch {
