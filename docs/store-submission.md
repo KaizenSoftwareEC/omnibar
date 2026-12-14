@@ -26,9 +26,9 @@ Prepared package (same installer as the GitHub release and winget):
 
 - **Functional tests without credentials**: mitigated by the notes above; empty states are fully navigable (Settings, panel, widget).
 - **Unsigned EXE**: accepted for Store EXE submissions (Store signs the packaged app); SmartScreen does not apply inside the Store channel.
-- **Network behavior**: outbound HTTPS only to the four provider endpoints listed in the privacy policy; no analytics/telemetry (stated in the policy and true in code).
+- **Network behavior**: outbound HTTPS only to the four provider endpoints listed in the privacy policy, plus the unauthenticated GitHub update check (`api.github.com` + release download host, user-installable only, sends only the app version); no analytics/telemetry (stated in the policy and true in code).
 
 ## After approval
 
 - Announce the Store link in the GitHub release notes and README.
-- Future versions: bump `version` in the root `Cargo.toml` + `MyAppVersion` in `packaging/omnibar.iss`, rebuild, replace the GitHub release asset (or cut v1.0.1), update the winget manifest hash, and create a new Store submission with the new package.
+- Future versions: bump `version` in the root `Cargo.toml` + `MyAppVersion` in `packaging/omnibar.iss`, rebuild, cut the new GitHub release, update the winget manifest hash, copy the new installer to `docs/downloads/v<version>/OmniBar-Setup.exe` (the app's update checker downloads from GitHub Releases and verifies the published digest; the Store submission uses the Pages copy), and create a new Store submission with the new package.
