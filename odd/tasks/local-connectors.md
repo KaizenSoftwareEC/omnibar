@@ -34,6 +34,7 @@ Objective: add a `Local` provider kind alongside today's `Remote` providers and 
 
 ## Log
 
+- L8 (closure + RDD disposition, 2026-12-14): user chose "Abandonar atascada y cerrar sin RDD". Executed `gentle-ai review abandon` with explicit maintainer authorization (`actor=hitsu`, `reason=operator_disposition`, `captured_lens_results=00-review-risk`, `findings_present=false`): status `committed`, quarantined at `.git/gentle-ai/review-transactions/quarantine/review-a9a34ad201891319-1155601348` (nothing deleted). Slice 2 (`1356d50..00ce39f`, assessed `high` via `SECURITY.md`) closed without native RDD per user decision; global RDD switch remains on. Feature implementation complete on `feature/local-connectors`; pending user-side live Windows visual smoke of the Add → Local → OpenCode modal and widget (gpui unit tests also require Windows/CI). Push/PR not requested (`ask-on-risk`).
 - L1 (user, verbatim): "Puedemos crear algun conector para que local se conecte con los proveedores de windows y wsl ?? ejemplo quiero que detecte opencode"
 - L2 (user decision, 2026-12-14): chose "Importar al hacer clic (Recomendado)" over background auto-sync (avoids waking the WSL VM periodically and keeps credential import explicit).
 - L3 (user, verbatim, 2026-12-14): "Ponmelo como otro proveedor que existan 2 tipos ejemplo lo que tenemos hoy sseria remoto y otro que sea local que es el que vamos a hacer y proveedor agregame opencode"
