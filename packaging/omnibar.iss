@@ -4,7 +4,7 @@
 ; Output: target\package-installer\OmniBar-Setup.exe (per-user install).
 
 #define MyAppName "OmniBar"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppExeName "OmniBar-GPUI.exe"
 
 [Setup]

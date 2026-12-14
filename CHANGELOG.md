@@ -9,6 +9,15 @@ Development history before this changelog existed lives in
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-13
+
+### Fixed
+
+- Kimi weekly window missing from the panel: `limits[]` carries only the
+  5h window and the weekly window arrives as `usage` with a reset ~6d20h
+  out; its kind is now inferred from the reset horizon (>6h and ≤8d out
+  is weekly) instead of assuming 5h and deduplicating it away.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
