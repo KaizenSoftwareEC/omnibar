@@ -9,6 +9,24 @@ Development history before this changelog existed lives in
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-14
+
+### Added
+
+- Redesigned Settings appearance: live Reading Desk for interface, panel
+  and widget, preview cards for every theme group and widget layout, and
+  consistent label-left/control-right rows across Settings.
+- Numeric readouts now use the selected mono font across the panel,
+  floating widget and Settings.
+
+### Fixed
+
+- Tray tooltip now lists each configured account's worst remaining
+  percentage instead of collapsing all providers to one minimum.
+- Panel now stays open while interacting with OmniBar and closes only on
+  a real left click outside OmniBar, eliminating self-dismissal and
+  missed outside clicks.
+
 ## [1.1.1] - 2026-12-13
 
 ### Fixed
