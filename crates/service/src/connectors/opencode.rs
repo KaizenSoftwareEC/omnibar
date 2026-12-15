@@ -24,7 +24,6 @@ use core::connectors::opencode::{
     build_local_snapshot, opencode_model_shares, parse_failed_free_sessions,
     parse_free_limit_from_messages, parse_usage_limits, parse_usage_stats, parse_wsl_db_probe_json,
     parse_wsl_distro_list, wsl_db_probe_py, OpenCodeEnvironment, OpenCodeFreeLimit, OpenCodeLimits,
-    OpenCodeModelShare,
 };
 use core::{ProviderId, ProviderSnapshot};
 use serde::Serialize;
@@ -365,7 +364,7 @@ fn wsl_db_probe_argv(distro: &str, linux_db_path: &str) -> Result<Vec<String>, S
         "--".to_string(),
         "/usr/bin/python3".to_string(),
         "-c".to_string(),
-        format!("\"import binascii;exec(binascii.unhexlify('{hex}'))\""),
+        format!("import binascii;exec(binascii.unhexlify('{hex}'))"),
         linux_db_path.to_string(),
         day_start_ms.to_string(),
         week_start_ms.to_string(),

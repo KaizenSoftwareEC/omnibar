@@ -385,8 +385,8 @@ pub fn wsl_db_probe_py() -> &'static str {
              db_path, day_start, week_start = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])\n\
              conn = sqlite3.connect('file:' + db_path + '?mode=ro', uri=True, timeout=1.5)\n\
              conn.execute('PRAGMA query_only = ON')\n\
-             FREE_SQL = r'''{FREE_PROMPTS_SQL}'''\n\
-             LIMIT_SQL = r'''{LATEST_FREE_LIMIT_SQL}'''\n\
+             FREE_SQL = r\"\"\"{FREE_PROMPTS_SQL}\"\"\"\n\
+             LIMIT_SQL = r\"\"\"{LATEST_FREE_LIMIT_SQL}\"\"\"\n\
              pt = conn.execute(FREE_SQL, (day_start,)).fetchone()[0]\n\
              pw = conn.execute(FREE_SQL, (week_start,)).fetchone()[0]\n\
              row = conn.execute(LIMIT_SQL, (week_start,)).fetchone()\n\

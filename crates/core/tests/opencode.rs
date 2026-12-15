@@ -380,3 +380,13 @@ fn wsl_db_probe_json_parses_counts_and_optional_429() {
     );
     assert!(parse_wsl_db_probe_json("PY_OK 1").is_err());
 }
+
+#[test]
+fn wsl_db_probe_script_has_no_triple_quote_collisions() {
+    let script = core::connectors::opencode::wsl_db_probe_py();
+    // FREE_PROMPTS_SQL ends in 'opencode'; wrapping in r'''...''' would
+    // produce '''' and a Python SyntaxError.
+    assert!(!script.contains("''''"));
+    assert!(script.contains("FREE_SQL = r\"\"\""));
+    assert!(script.contains("LIMIT_SQL = r\"\"\""));
+}
