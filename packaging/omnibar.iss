@@ -7,7 +7,7 @@
 ; scripts/package-msix.ps1; the Store re-signs MSIX packages for free.
 
 #define MyAppName "OmniBar"
-#define MyAppVersion "1.1.3"
+#define MyAppVersion "1.2.0"
 #define MyAppExeName "OmniBar-GPUI.exe"
 
 [Setup]
