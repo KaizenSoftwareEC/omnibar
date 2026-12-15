@@ -1,5 +1,5 @@
 use core::connectors::opencode::{
-    build_local_snapshot, fallback_free_reset_unix, opencode_model_shares,
+    build_local_snapshot, build_token_aggregates, fallback_free_reset_unix, opencode_model_shares,
     parse_failed_free_sessions, parse_free_limit_from_messages, parse_usage_limits,
     parse_usage_stats, parse_wsl_db_probe_json, parse_wsl_distro_list, OpenCodeEnvironment,
     OpenCodeFreeLimit, OpenCodeLocalData,
@@ -379,6 +379,79 @@ fn wsl_db_probe_json_parses_counts_and_optional_429() {
         Some(1_797_295_600)
     );
     assert!(parse_wsl_db_probe_json("PY_OK 1").is_err());
+}
+
+#[test]
+fn token_aggregates_build_zero_filled_24h_and_7d_grids() {
+    let day_start = 1_797_292_800i64; // 2026-12-15T00:00:00Z
+    let now = day_start + 12 * 3_600 + 34 * 60 + 56;
+    let hour_start = now - now.rem_euclid(3_600);
+    let rows = vec![
+        // (hour_ms, model_id, is_free, tokens, cost) — already filtered to opencode
+        (
+            hour_start * 1000,
+            "muse-ember-1.1-free".into(),
+            true,
+            1000,
+            0.0,
+        ),
+        (
+            (hour_start - 3600) * 1000,
+            "gpt-6.3-astra".into(),
+            false,
+            9999,
+            1.5,
+        ),
+        (
+            (day_start - 86_400) * 1000,
+            "flint-v1.1-free".into(),
+            true,
+            5000,
+            0.25,
+        ),
+    ];
+    let agg = build_token_aggregates(&rows, now, 0);
+    assert_eq!(agg.hourly_24h.len(), 24);
+    assert_eq!(agg.hourly_24h[23].bucket_start_unix, hour_start);
+    assert_eq!(agg.hourly_24h[23].tokens, 1000);
+    assert_eq!(agg.hourly_24h[22].tokens, 9999);
+    assert_eq!(agg.hourly_24h.iter().map(|p| p.tokens).sum::<u64>(), 10999);
+
+    assert_eq!(agg.daily_7d.len(), 7);
+    assert_eq!(agg.daily_7d[6].bucket_start_unix, day_start);
+    assert_eq!(agg.daily_7d[6].tokens, 10999);
+    assert_eq!(agg.daily_7d[5].tokens, 5000);
+    assert_eq!(agg.daily_7d.iter().map(|p| p.tokens).sum::<u64>(), 15999);
+
+    assert_eq!(agg.today.free_tokens, 1000);
+    assert_eq!(agg.today.lane_tokens, 10999);
+    assert_eq!(agg.week.free_tokens, 6000);
+    assert_eq!(agg.week.lane_tokens, 15999);
+    assert!((agg.week.lane_cost - 1.75).abs() < 1e-9);
+}
+
+#[test]
+fn local_day_start_and_token_buckets_follow_windows_utc_offset() {
+    use core::history::local_day_start_unix;
+    // 2026-12-15T00:30:00Z is 2026-12-14T19:30:00-05:00 (still Dec 14 in UTC-5).
+    let now = 1_797_294_600i64;
+    let utc5 = -5 * 3_600;
+    assert_eq!(local_day_start_unix(now, 0), 1_797_292_800); // Dec 15 00:00 UTC
+    assert_eq!(local_day_start_unix(now, utc5), 1_797_224_400); // Dec 14 05:00 UTC = Dec 14 00:00 UTC-5
+
+    // A request at 2026-12-15T00:15:00Z (19:15 local Dec 14) belongs to
+    // local Dec 14, not Dec 15.
+    let rows = vec![(
+        1_797_293_700_000i64,
+        "muse-ember-1.1-free".into(),
+        true,
+        700,
+        0.0,
+    )];
+    let agg = build_token_aggregates(&rows, now, utc5);
+    assert_eq!(agg.daily_7d[6].bucket_start_unix, 1_797_224_400);
+    assert_eq!(agg.daily_7d[6].tokens, 700);
+    assert_eq!(agg.today.free_tokens, 700);
 }
 
 #[test]

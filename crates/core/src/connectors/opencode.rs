@@ -372,6 +372,211 @@ WHERE m.type IN ('assistant', 'idle')
 ORDER BY m.time_created DESC
 LIMIT 1";
 
+/// One bucket of observed OpenCode-lane token consumption.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenCodeUsagePoint {
+    pub bucket_start_unix: i64,
+    pub tokens: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OpenCodePeriodTokens {
+    pub free_tokens: u64,
+    pub lane_tokens: u64,
+    pub lane_cost: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeUsageSeries {
+    pub hourly_24h: Vec<OpenCodeUsagePoint>,
+    pub daily_7d: Vec<OpenCodeUsagePoint>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeTokenAggregates {
+    pub today: OpenCodePeriodTokens,
+    pub week: OpenCodePeriodTokens,
+    pub hourly_24h: Vec<OpenCodeUsagePoint>,
+    pub daily_7d: Vec<OpenCodeUsagePoint>,
+    pub model_shares: Vec<OpenCodeModelShare>,
+}
+
+impl OpenCodeTokenAggregates {
+    pub fn series(&self) -> OpenCodeUsageSeries {
+        OpenCodeUsageSeries {
+            hourly_24h: self.hourly_24h.clone(),
+            daily_7d: self.daily_7d.clone(),
+        }
+    }
+
+    /// Build `OpenCodeUsageStats` for snapshot construction. For the week
+    /// period, per-model rows are preserved so `free_lane()` and
+    /// `opencode_lane()` keep working unchanged.
+    pub fn period_stats(&self, week: bool) -> OpenCodeUsageStats {
+        let p = if week { &self.week } else { &self.today };
+        let models = if week {
+            self.model_shares
+                .iter()
+                .map(|s| OpenCodeModelUsage {
+                    provider_id: "opencode".to_string(),
+                    model_id: s.model_id.clone(),
+                    variant: None,
+                    steps: 0,
+                    total_tokens: s.total_tokens,
+                    cost_usd: s.cost_usd,
+                })
+                .collect()
+        } else {
+            // Today only needs aggregate tokens; represent free vs paid split
+            // with two synthetic opencode entries when they differ.
+            let mut v = Vec::new();
+            if p.free_tokens > 0 {
+                v.push(OpenCodeModelUsage {
+                    provider_id: "opencode".to_string(),
+                    model_id: "opencode-free".to_string(),
+                    variant: None,
+                    steps: 0,
+                    total_tokens: p.free_tokens,
+                    cost_usd: 0.0,
+                });
+            }
+            if p.lane_tokens > p.free_tokens {
+                v.push(OpenCodeModelUsage {
+                    provider_id: "opencode".to_string(),
+                    model_id: "opencode-paid".to_string(),
+                    variant: None,
+                    steps: 0,
+                    total_tokens: p.lane_tokens - p.free_tokens,
+                    cost_usd: p.lane_cost,
+                });
+            }
+            v
+        };
+        OpenCodeUsageStats {
+            sessions: 0,
+            prompts: 0,
+            input_tokens: p.lane_tokens,
+            output_tokens: 0,
+            reasoning_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            cost_usd: p.lane_cost,
+            models,
+        }
+    }
+}
+
+/// Read-only grouped aggregation over `session_message` assistant rows for
+/// `providerID == "opencode"` (`?1` = min `time_created` ms). Returns compact
+/// `(hour_ms, day_ms, model_id, is_free, tokens, cost)` rows.
+pub const BUCKETED_STATS_SQL: &str = "\
+SELECT
+  (m.time_created / 3600000) * 3600000,
+  CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.model.id') END,
+  CASE WHEN json_extract(m.data, '$.model.id') LIKE '%-free'
+         OR json_extract(m.data, '$.model.id') = 'big-pickle'
+         OR COALESCE(json_extract(m.data, '$.cost'), 0) = 0
+       THEN 1 ELSE 0 END,
+  SUM(COALESCE(json_extract(m.data, '$.tokens.input'), 0)
+    + COALESCE(json_extract(m.data, '$.tokens.output'), 0)
+    + COALESCE(json_extract(m.data, '$.tokens.reasoning'), 0)
+    + COALESCE(json_extract(m.data, '$.tokens.cache.read'), 0)
+    + COALESCE(json_extract(m.data, '$.tokens.cache.write'), 0)),
+  SUM(COALESCE(json_extract(m.data, '$.cost'), 0.0))
+FROM session_message m
+WHERE m.type = 'assistant'
+  AND m.time_created >= ?1
+  AND CASE WHEN json_valid(m.data) THEN 1 ELSE 0 END = 1
+  AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.model.providerID') END = 'opencode'
+  AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.tokens') END IS NOT NULL
+GROUP BY 1, 2, 3";
+
+/// Build zero-filled 24h (hourly) and 7d (local Windows midnight) grids plus
+/// today/week token & cost totals from `BUCKETED_STATS_SQL` rows.
+pub fn build_token_aggregates(
+    rows: &[(i64, String, bool, u64, f64)],
+    now_unix: i64,
+    utc_offset_secs: i32,
+) -> OpenCodeTokenAggregates {
+    let hour_start = now_unix - now_unix.rem_euclid(3_600);
+    let day_start = crate::history::local_day_start_unix(now_unix, utc_offset_secs);
+    let mut hourly_24h: Vec<OpenCodeUsagePoint> = (0..24)
+        .map(|i| OpenCodeUsagePoint {
+            bucket_start_unix: hour_start - (23 - i) * 3_600,
+            tokens: 0,
+        })
+        .collect();
+    let mut daily_7d: Vec<OpenCodeUsagePoint> = (0..7)
+        .map(|i| OpenCodeUsagePoint {
+            bucket_start_unix: day_start - (6 - i) * 86_400,
+            tokens: 0,
+        })
+        .collect();
+    let mut today = OpenCodePeriodTokens::default();
+    let mut week = OpenCodePeriodTokens::default();
+    let mut by_model: std::collections::BTreeMap<String, (u64, f64)> =
+        std::collections::BTreeMap::new();
+    let today_start_ms = day_start * 1000;
+
+    for (hour_ms, model, is_free, tokens, cost) in rows {
+        let entry = by_model.entry(model.clone()).or_insert((0, 0.0));
+        entry.0 = entry.0.saturating_add(*tokens);
+        entry.1 += *cost;
+        week.lane_tokens = week.lane_tokens.saturating_add(*tokens);
+        week.lane_cost += *cost;
+        if *is_free {
+            week.free_tokens = week.free_tokens.saturating_add(*tokens);
+        }
+        if *hour_ms >= today_start_ms {
+            today.lane_tokens = today.lane_tokens.saturating_add(*tokens);
+            today.lane_cost += *cost;
+            if *is_free {
+                today.free_tokens = today.free_tokens.saturating_add(*tokens);
+            }
+        }
+        let hour_unix = hour_ms / 1000;
+        if let Some(slot) = hourly_24h
+            .iter_mut()
+            .find(|p| p.bucket_start_unix == hour_unix)
+        {
+            slot.tokens = slot.tokens.saturating_add(*tokens);
+        }
+        let row_day_start = crate::history::local_day_start_unix(hour_unix, utc_offset_secs);
+        if let Some(slot) = daily_7d
+            .iter_mut()
+            .find(|p| p.bucket_start_unix == row_day_start)
+        {
+            slot.tokens = slot.tokens.saturating_add(*tokens);
+        }
+    }
+    let total_lane = week.lane_tokens;
+    let mut model_shares: Vec<OpenCodeModelShare> = by_model
+        .into_iter()
+        .map(|(model_id, (total_tokens, cost_usd))| OpenCodeModelShare {
+            model_id,
+            total_tokens,
+            cost_usd,
+            share_percent: if total_lane > 0 {
+                (total_tokens as f64 / total_lane as f64) * 100.0
+            } else {
+                0.0
+            },
+        })
+        .collect();
+    model_shares.sort_by(|a, b| {
+        b.total_tokens
+            .cmp(&a.total_tokens)
+            .then_with(|| a.model_id.cmp(&b.model_id))
+    });
+    OpenCodeTokenAggregates {
+        today,
+        week,
+        hourly_24h,
+        daily_7d,
+        model_shares,
+    }
+}
+
 /// Fixed read-only Python probe executed inside a WSL distro when SQLite
 /// over `\\wsl.localhost` (9P) cannot open OpenCode's WAL database from
 /// Windows. Reuses the exact same SQL constants; `sys.argv` carries only
@@ -394,6 +599,69 @@ pub fn wsl_db_probe_py() -> &'static str {
              'error_created_ms': row[0] if row else None, \
              'retry_after_ms': row[1] if row else None}}))\n"
         )
+    })
+}
+
+/// Single-round-trip read-only probe returning prompts, latest 429 and all
+/// bucketed OpenCode token rows (for 24h/7d charts, model shares and totals).
+pub fn wsl_snapshot_probe_py() -> &'static str {
+    static SCRIPT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SCRIPT.get_or_init(|| {
+        format!(
+            "import sqlite3, sys, json\n\
+             db_path, day_start, week_start = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])\n\
+             conn = sqlite3.connect('file:' + db_path + '?mode=ro', uri=True, timeout=1.5)\n\
+             conn.execute('PRAGMA query_only = ON')\n\
+             FREE_SQL = r\"\"\"{FREE_PROMPTS_SQL}\"\"\"\n\
+             LIMIT_SQL = r\"\"\"{LATEST_FREE_LIMIT_SQL}\"\"\"\n\
+             BUCKET_SQL = r\"\"\"{BUCKETED_STATS_SQL}\"\"\"\n\
+             pt = conn.execute(FREE_SQL, (day_start,)).fetchone()[0]\n\
+             pw = conn.execute(FREE_SQL, (week_start,)).fetchone()[0]\n\
+             row = conn.execute(LIMIT_SQL, (week_start,)).fetchone()\n\
+             buckets = conn.execute(BUCKET_SQL, (week_start,)).fetchall()\n\
+             print(json.dumps({{'prompts_today': max(0, pt), 'prompts_week': max(0, pw), \
+             'error_created_ms': row[0] if row else None, \
+             'retry_after_ms': row[1] if row else None, 'buckets': buckets}}))\n"
+        )
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WslSnapshotProbe {
+    pub aggregates: OpenCodeTokenAggregates,
+    pub prompts_today: u64,
+    pub prompts_week: u64,
+    pub free_limit: Option<OpenCodeFreeLimit>,
+}
+
+#[derive(Deserialize)]
+struct WireSnapshotProbe {
+    prompts_today: i64,
+    prompts_week: i64,
+    error_created_ms: Option<i64>,
+    retry_after_ms: Option<i64>,
+    buckets: Vec<(i64, String, i64, u64, f64)>,
+}
+
+pub fn parse_wsl_snapshot_probe_json(
+    json: &str,
+    now_unix: i64,
+    utc_offset_secs: i32,
+) -> Result<WslSnapshotProbe, String> {
+    let wire: WireSnapshotProbe =
+        serde_json::from_str(json.trim()).map_err(|_| "invalid wsl snapshot probe".to_string())?;
+    let rows: Vec<(i64, String, bool, u64, f64)> = wire
+        .buckets
+        .into_iter()
+        .map(|(h, m, free, tok, cost)| (h, m, free != 0, tok, cost))
+        .collect();
+    Ok(WslSnapshotProbe {
+        aggregates: build_token_aggregates(&rows, now_unix, utc_offset_secs),
+        prompts_today: wire.prompts_today.max(0) as u64,
+        prompts_week: wire.prompts_week.max(0) as u64,
+        free_limit: wire
+            .error_created_ms
+            .map(|created| free_limit_from_db_row(created, wire.retry_after_ms)),
     })
 }
 

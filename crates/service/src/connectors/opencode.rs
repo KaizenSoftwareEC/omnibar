@@ -12,7 +12,8 @@
 //! - Subprocess stdout is never logged.
 
 use super::opencode_db::{
-    host_opencode_db, read_opencode_db, wsl_opencode_db_unc, OpenCodeDbStats,
+    host_opencode_db, read_opencode_db, read_opencode_snapshot_db, wsl_opencode_db_unc,
+    OpenCodeDbStats,
 };
 use crate::pipeline::{accept_snapshot, now_unix, snapshot_from_error, FetchError};
 use crate::settings::{
@@ -23,7 +24,9 @@ use crate::state::AppState;
 use core::connectors::opencode::{
     build_local_snapshot, opencode_model_shares, parse_failed_free_sessions,
     parse_free_limit_from_messages, parse_usage_limits, parse_usage_stats, parse_wsl_db_probe_json,
-    parse_wsl_distro_list, wsl_db_probe_py, OpenCodeEnvironment, OpenCodeFreeLimit, OpenCodeLimits,
+    parse_wsl_distro_list, parse_wsl_snapshot_probe_json, wsl_db_probe_py, wsl_snapshot_probe_py,
+    OpenCodeEnvironment, OpenCodeFreeLimit, OpenCodeLimits, OpenCodeLocalData, OpenCodeModelShare,
+    OpenCodeUsageSeries, WslSnapshotProbe,
 };
 use core::{ProviderId, ProviderSnapshot};
 use serde::Serialize;
@@ -158,7 +161,16 @@ enum WslMode {
 }
 
 impl WslMode {
-    const ALL: [Self; 3] = [Self::Direct, Self::HomeBin, Self::LoginShell];
+    /// `HomeBin` first: OpenCode's official installer puts the binary in
+    /// `~/.opencode/bin` (not on the non-interactive WSL PATH), so probing
+    /// `Direct` first wastes two failing subprocess spawns every refresh.
+    const ALL: [Self; 3] = [Self::HomeBin, Self::Direct, Self::LoginShell];
+}
+
+struct LocalReadResult {
+    data: OpenCodeLocalData,
+    series: Option<OpenCodeUsageSeries>,
+    model_shares: Option<Vec<OpenCodeModelShare>>,
 }
 
 /// How to invoke OpenCode inside one target environment.
@@ -240,7 +252,46 @@ impl OpencodeRunner {
         &self,
         db_path: Option<PathBuf>,
         db_linux_path: Option<&str>,
-    ) -> Option<core::connectors::opencode::OpenCodeLocalData> {
+    ) -> Option<LocalReadResult> {
+        // Fast path: one read-only DB pass (local file on host, or ONE
+        // in-distro Python probe on WSL) instead of 4–12 CLI subprocesses.
+        let now_ms = now_unix().saturating_mul(1000);
+        let fast_probe: Option<WslSnapshotProbe> = match self {
+            Self::Host(_) => match db_path.clone() {
+                Some(path) => {
+                    tokio::task::spawn_blocking(move || read_opencode_snapshot_db(&path, now_ms))
+                        .await
+                        .ok()
+                        .flatten()
+                }
+                None => None,
+            },
+            Self::Wsl { distro, .. } => match db_linux_path {
+                Some(p) => read_wsl_snapshot_probe(distro, p).await,
+                None => None,
+            },
+        };
+        if let Some(probe) = fast_probe {
+            let limits = self.read_limits().await;
+            let free_limit = match probe.free_limit {
+                Some(l) => Some(l),
+                None => self.read_free_limit(now_ms).await,
+            };
+            return Some(LocalReadResult {
+                data: OpenCodeLocalData {
+                    limits,
+                    today: probe.aggregates.period_stats(false),
+                    week: probe.aggregates.period_stats(true),
+                    free_limit,
+                    free_prompts_today: Some(probe.prompts_today),
+                    free_prompts_week: Some(probe.prompts_week),
+                },
+                series: Some(probe.aggregates.series()),
+                model_shares: Some(probe.aggregates.model_shares),
+            });
+        }
+
+        // Fallback when the DB / python3 probe is unavailable.
         let today = self.run(&["stats", "--json", "--days", "1"]).await;
         let week = self.run(&["stats", "--json", "--days", "7"]).await;
         let (Ok(today_raw), Ok(week_raw)) = (today, week) else {
@@ -268,13 +319,17 @@ impl OpencodeRunner {
             Some(limit) => Some(limit),
             None => self.read_free_limit(now_unix().saturating_mul(1000)).await,
         };
-        Some(core::connectors::opencode::OpenCodeLocalData {
-            limits,
-            today,
-            week,
-            free_limit,
-            free_prompts_today: db.map(|d| d.prompts_today),
-            free_prompts_week: db.map(|d| d.prompts_week),
+        Some(LocalReadResult {
+            data: OpenCodeLocalData {
+                limits,
+                today,
+                week,
+                free_limit,
+                free_prompts_today: db.map(|d| d.prompts_today),
+                free_prompts_week: db.map(|d| d.prompts_week),
+            },
+            series: None,
+            model_shares: None,
         })
     }
 
@@ -355,7 +410,7 @@ fn wsl_db_probe_argv(distro: &str, linux_db_path: &str) -> Result<Vec<String>, S
         return Err("unsafe wsl argument".to_string());
     }
     let now_ms = now_unix().saturating_mul(1000);
-    let day_start_ms = now_ms - now_ms.rem_euclid(86_400_000);
+    let day_start_ms = crate::local_day_start_ms(now_ms / 1000);
     let week_start_ms = now_ms.saturating_sub(7 * 86_400_000);
     let hex = hex_encode(wsl_db_probe_py().as_bytes());
     Ok(vec![
@@ -369,6 +424,41 @@ fn wsl_db_probe_argv(distro: &str, linux_db_path: &str) -> Result<Vec<String>, S
         day_start_ms.to_string(),
         week_start_ms.to_string(),
     ])
+}
+
+async fn read_wsl_snapshot_probe(distro: &str, linux_db_path: &str) -> Option<WslSnapshotProbe> {
+    if !wsl_safe_arg(distro) || !wsl_safe_arg(linux_db_path) {
+        return None;
+    }
+    let now_ms = now_unix().saturating_mul(1000);
+    let day_start_ms = crate::local_day_start_ms(now_ms / 1000);
+    let week_start_ms = now_ms.saturating_sub(7 * 86_400_000);
+    let hex = hex_encode(wsl_snapshot_probe_py().as_bytes());
+    let argv = vec![
+        "-d".to_string(),
+        distro.to_string(),
+        "--".to_string(),
+        "/usr/bin/python3".to_string(),
+        "-c".to_string(),
+        format!("import binascii;exec(binascii.unhexlify('{hex}'))"),
+        linux_db_path.to_string(),
+        day_start_ms.to_string(),
+        week_start_ms.to_string(),
+    ];
+    let bytes = run_command(PathBuf::from("wsl.exe"), argv).await.ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let mut probe = parse_wsl_snapshot_probe_json(
+        text,
+        now_ms / 1000,
+        crate::local_utc_offset_secs(now_ms / 1000),
+    )
+    .ok()?;
+    if let Some(limit) = probe.free_limit {
+        if limit.resets_at_unix.saturating_mul(1000) <= now_ms {
+            probe.free_limit = None;
+        }
+    }
+    Some(probe)
 }
 
 async fn read_wsl_db_stats(distro: &str, linux_db_path: &str) -> Option<OpenCodeDbStats> {
@@ -451,7 +541,7 @@ pub async fn discover_opencode_environments(state: &AppState) -> Vec<OpenCodeEnv
                 environment: OpenCodeEnvironment::Windows.id(),
                 environment_label: OpenCodeEnvironment::Windows.display_label(),
                 running: true,
-                console_signed_in: data.limits.is_some(),
+                console_signed_in: data.data.limits.is_some(),
                 already_added: added.contains("windows"),
             });
         }
@@ -610,11 +700,19 @@ pub async fn fetch_local_snapshot(
         }
     };
     match data {
-        Some(data) => {
+        Some(result) => {
             if let Ok(mut cache) = state.opencode_model_cache.lock() {
-                cache.insert(account_id.to_string(), opencode_model_shares(&data.week));
+                let shares = result
+                    .model_shares
+                    .unwrap_or_else(|| opencode_model_shares(&result.data.week));
+                cache.insert(account_id.to_string(), shares);
             }
-            let snap = build_local_snapshot(account_id, account_label, &data, now_unix());
+            if let Some(series) = result.series {
+                if let Ok(mut cache) = state.opencode_series_cache.lock() {
+                    cache.insert(account_id.to_string(), series);
+                }
+            }
+            let snap = build_local_snapshot(account_id, account_label, &result.data, now_unix());
             accept_snapshot(state, snap)
         }
         None => snapshot_from_error(
@@ -718,11 +816,11 @@ fi
             .block_on(OpencodeRunner::Host(script).read_local_data(None, None))
             .expect("local stats readable");
         let _ = std::fs::remove_dir_all(temp_dir_for("local-reader"));
-        assert_eq!(data.today.sessions, 3);
-        assert_eq!(data.today.total_tokens(), 4200);
-        assert!(data.limits.is_none());
+        assert_eq!(data.data.today.sessions, 3);
+        assert_eq!(data.data.today.total_tokens(), 4200);
+        assert!(data.data.limits.is_none());
         assert_eq!(
-            data.free_limit.map(|l| l.resets_at_unix),
+            data.data.free_limit.map(|l| l.resets_at_unix),
             Some(1_797_034_224)
         );
     }

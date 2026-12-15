@@ -88,6 +88,13 @@ pub struct DayDelta {
     pub delta_percent: f64,
 }
 
+/// Start (unix seconds) of the local calendar day containing `now_unix`
+/// for a fixed UTC offset in seconds (e.g. -18_000 for Windows UTC-5).
+pub fn local_day_start_unix(now_unix: i64, utc_offset_secs: i32) -> i64 {
+    let off = i64::from(utc_offset_secs);
+    (now_unix + off).div_euclid(86_400) * 86_400 - off
+}
+
 /// Usage change (percentage points) for the last 7 UTC days for one window.
 /// Baseline of a day = last sample before that day (or its first sample).
 /// Window resets make later deltas clamp at >= 0 instead of going negative.
@@ -98,7 +105,20 @@ pub fn daily_deltas(
     window_id: &str,
     now_unix: i64,
 ) -> Vec<DayDelta> {
-    let today_start = now_unix.div_euclid(86_400) * 86_400;
+    daily_deltas_in_tz(samples, provider, account_id, window_id, now_unix, 0)
+}
+
+/// Same as [`daily_deltas`] but bucketed at local midnight for the host's
+/// Windows timezone offset (`utc_offset_secs`).
+pub fn daily_deltas_in_tz(
+    samples: &[UsageSample],
+    provider: ProviderId,
+    account_id: &str,
+    window_id: &str,
+    now_unix: i64,
+    utc_offset_secs: i32,
+) -> Vec<DayDelta> {
+    let today_start = local_day_start_unix(now_unix, utc_offset_secs);
     let mut series: Vec<&UsageSample> = samples
         .iter()
         .filter(|s| {

@@ -65,7 +65,11 @@
     "notEnough": "We're still gathering information — the chart appears after a few minutes of use.",
     "modelBreakdown": "Tokens by model (7 days)",
     "modelBreakdownHint": "Share of local usage, not quota.",
-    "modelBreakdownEmpty": "No OpenCode usage in the last 7 days."
+    "modelBreakdownEmpty": "No OpenCode usage in the last 7 days.",
+    "tokenTrend24h": "Token usage (24 h)",
+    "tokenTrendHint": "OpenCode-lane tokens per hour · peak {{max}}",
+    "dailyTokens": "Tokens per day (7 days)",
+    "dailyTokensHint": "Daily OpenCode-lane usage (local time)"
   },
   "auth": {
     "login": "Login",

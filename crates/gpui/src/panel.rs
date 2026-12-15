@@ -1285,6 +1285,138 @@ impl PanelView {
             pane = pane.child(trend);
         }
 
+        // Observed OpenCode token charts (24h hourly trend + 7d daily bars),
+        // rendered from the read-only local series cache.
+        if windowless_opencode && !settings.minimal_mode {
+            if let Some(series) =
+                service::opencode_usage_series(&self.shell.service, &snap.account_id)
+            {
+                let section_card = |title: String| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_3()
+                        .bg(rgb(t.surface))
+                        .border_1()
+                        .border_color(rgb(t.surface_edge))
+                        .rounded_md()
+                        .shadow(card_shadow())
+                        .child(div().text_base().child(title))
+                };
+
+                // 1) 24h hourly token trend (auto-scaled, same canvas frame).
+                let h_tokens: Vec<(i64, f64)> = series
+                    .hourly_24h
+                    .iter()
+                    .map(|p| (p.bucket_start_unix, p.tokens as f64))
+                    .collect();
+                let h_max = series
+                    .hourly_24h
+                    .iter()
+                    .map(|p| p.tokens)
+                    .max()
+                    .unwrap_or(0);
+                let mut trend_card =
+                    section_card(self.locales.t(&self.lang, "stats.tokenTrend24h"));
+                if h_max > 0 {
+                    let ceiling = crate::charts::nice_token_ceiling(h_max);
+                    trend_card = trend_card
+                        .child(div().h(px(120.0)).child(crate::charts::token_trend_chart(
+                            h_tokens, ceiling, t.accent,
+                        )))
+                        .child(div().text_xs().text_color(rgb(t.text_dim)).child(
+                            self.locales.t_repl(
+                                &self.lang,
+                                "stats.tokenTrendHint",
+                                &[("max", &format_balance_amount(ceiling, "tokens"))],
+                            ),
+                        ));
+                } else {
+                    trend_card = trend_card.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.text_dim))
+                            .child(self.locales.t(&self.lang, "stats.modelBreakdownEmpty")),
+                    );
+                }
+                pane = pane.child(trend_card);
+
+                // 2) 7d daily token bars (local Windows midnight, same bar
+                // layout and weekday labels as the quota daily chart).
+                let d_max = series.daily_7d.iter().map(|p| p.tokens).max().unwrap_or(0);
+                let mut daily_card = section_card(self.locales.t(&self.lang, "stats.dailyTokens"));
+                let mut bars = div().flex().gap_2().justify_between();
+                for (i, d) in series.daily_7d.iter().enumerate() {
+                    let is_today = i + 1 == series.daily_7d.len();
+                    let bar_h = if d_max > 0 {
+                        (d.tokens as f64 / d_max as f64 * 56.0).max(2.0) as f32
+                    } else {
+                        2.0
+                    };
+                    bars = bars.child(
+                        div()
+                            .w(px(36.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_xs()
+                                    .text_color(rgb(t.text_dim))
+                                    .child(if d.tokens > 0 {
+                                        format_balance_amount(d.tokens as f64, "tokens")
+                                    } else {
+                                        "0".to_string()
+                                    }),
+                            )
+                            .child(
+                                div().h(px(56.0)).flex().items_end().child(
+                                    div()
+                                        .w(px(18.0))
+                                        .h(px(bar_h))
+                                        .rounded(px(2.0))
+                                        .bg(rgb(if is_today { t.accent } else { t.text_dim })),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .child(
+                                        div().text_xs().text_color(rgb(t.text_dim)).child(
+                                            weekday_parts(&crate::charts::weekday_label(
+                                                d.bucket_start_unix,
+                                                &self.lang,
+                                            ))
+                                            .0,
+                                        ),
+                                    )
+                                    .child(
+                                        div().text_xs().text_color(rgb(t.text_dim)).child(
+                                            weekday_parts(&crate::charts::weekday_label(
+                                                d.bucket_start_unix,
+                                                &self.lang,
+                                            ))
+                                            .1,
+                                        ),
+                                    ),
+                            ),
+                    );
+                }
+                daily_card = daily_card.child(bars).child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.locales.t(&self.lang, "stats.dailyTokensHint")),
+                );
+                pane = pane.child(daily_card);
+            }
+        }
+
         // 7-day per-model token breakdown for windowless local OpenCode
         // accounts (replaces the 24h quota trend, which has no quota samples
         // on the free lane). Shares describe observed consumption, not quota.
@@ -1366,8 +1498,14 @@ impl PanelView {
             .filter(|w| kind_visible(&settings, w))
             .max_by_key(|w| w.window_seconds.unwrap_or(0))
         {
-            let deltas =
-                core::history::daily_deltas(samples, provider, &snap.account_id, &primary.id, now);
+            let deltas = core::history::daily_deltas_in_tz(
+                samples,
+                provider,
+                &snap.account_id,
+                &primary.id,
+                now,
+                service::local_utc_offset_secs(now),
+            );
             let max_delta = deltas
                 .iter()
                 .map(|d| d.delta_percent)

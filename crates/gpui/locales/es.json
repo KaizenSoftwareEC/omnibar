@@ -65,7 +65,11 @@
     "notEnough": "Aún estamos juntando información: la gráfica aparece sola tras algunos minutos de uso.",
     "modelBreakdown": "Tokens por modelo (7 días)",
     "modelBreakdownHint": "Participación del consumo local, no cuota.",
-    "modelBreakdownEmpty": "Sin consumo de OpenCode en los últimos 7 días."
+    "modelBreakdownEmpty": "Sin consumo de OpenCode en los últimos 7 días.",
+    "tokenTrend24h": "Consumo de tokens (24 h)",
+    "tokenTrendHint": "Tokens del carril de OpenCode por hora · máx {{max}}",
+    "dailyTokens": "Tokens por día (7 días)",
+    "dailyTokensHint": "Consumo diario del carril de OpenCode (hora local)"
   },
   "auth": {
     "login": "Iniciar sesión",

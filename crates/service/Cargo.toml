@@ -18,4 +18,9 @@ sha2 = "0.11"
 tracing = "0.1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101", features = ["Win32_Graphics_DirectWrite"] }
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Time",
+] }

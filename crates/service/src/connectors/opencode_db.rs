@@ -8,7 +8,8 @@
 //!   content, titles and credentials never leave the database.
 
 use core::connectors::opencode::{
-    free_limit_from_db_row, OpenCodeFreeLimit, FREE_PROMPTS_SQL, LATEST_FREE_LIMIT_SQL,
+    build_token_aggregates, free_limit_from_db_row, OpenCodeFreeLimit, WslSnapshotProbe,
+    BUCKETED_STATS_SQL, FREE_PROMPTS_SQL, LATEST_FREE_LIMIT_SQL,
 };
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
@@ -33,7 +34,7 @@ pub fn read_opencode_db(db_path: &Path, now_ms: i64) -> Option<OpenCodeDbStats> 
         conn.pragma_update(None, "query_only", true)?;
         conn.busy_timeout(Duration::from_millis(1500))?;
 
-        let day_start_ms = now_ms - now_ms.rem_euclid(86_400_000);
+        let day_start_ms = crate::local_day_start_ms(now_ms / 1000);
         let week_start_ms = now_ms.saturating_sub(7 * 86_400_000);
 
         let prompts_today = conn
@@ -51,6 +52,62 @@ pub fn read_opencode_db(db_path: &Path, now_ms: i64) -> Option<OpenCodeDbStats> 
             .filter(|l| l.resets_at_unix.saturating_mul(1000) > now_ms);
 
         Ok(OpenCodeDbStats {
+            prompts_today,
+            prompts_week,
+            free_limit,
+        })
+    };
+    run().ok()
+}
+
+/// Single-connection read-only snapshot: prompts, latest 429 and bucketed
+/// OpenCode token rows for 24h/7d charts, model shares and period totals.
+pub fn read_opencode_snapshot_db(db_path: &Path, now_ms: i64) -> Option<WslSnapshotProbe> {
+    let run = || -> rusqlite::Result<WslSnapshotProbe> {
+        let conn = Connection::open_with_flags(
+            db_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.pragma_update(None, "query_only", true)?;
+        conn.busy_timeout(Duration::from_millis(1500))?;
+
+        let day_start_ms = crate::local_day_start_ms(now_ms / 1000);
+        let week_start_ms = now_ms.saturating_sub(7 * 86_400_000);
+
+        let prompts_today = conn
+            .query_row(FREE_PROMPTS_SQL, [day_start_ms], |r| r.get::<_, i64>(0))?
+            .max(0) as u64;
+        let prompts_week = conn
+            .query_row(FREE_PROMPTS_SQL, [week_start_ms], |r| r.get::<_, i64>(0))?
+            .max(0) as u64;
+        let free_limit = conn
+            .query_row(LATEST_FREE_LIMIT_SQL, [week_start_ms], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+            })
+            .map(|(created_ms, retry_ms)| free_limit_from_db_row(created_ms, retry_ms))
+            .ok()
+            .filter(|l| l.resets_at_unix.saturating_mul(1000) > now_ms);
+
+        let mut stmt = conn.prepare(BUCKETED_STATS_SQL)?;
+        let rows: Vec<(i64, String, bool, u64, f64)> = stmt
+            .query_map([week_start_ms], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    r.get::<_, i64>(2)? != 0,
+                    r.get::<_, i64>(3)?.max(0) as u64,
+                    r.get::<_, f64>(4)?,
+                ))
+            })?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        Ok(WslSnapshotProbe {
+            aggregates: build_token_aggregates(
+                &rows,
+                now_ms / 1000,
+                crate::local_utc_offset_secs(now_ms / 1000),
+            ),
             prompts_today,
             prompts_week,
             free_limit,

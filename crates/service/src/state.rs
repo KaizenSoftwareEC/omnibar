@@ -80,6 +80,9 @@ pub struct AppState {
     /// (in-memory only; already parsed during `fetch_local_snapshot`).
     pub opencode_model_cache:
         Mutex<HashMap<String, Vec<core::connectors::opencode::OpenCodeModelShare>>>,
+    /// Latest 24h hourly + 7d daily OpenCode token buckets per account_id.
+    pub opencode_series_cache:
+        Mutex<HashMap<String, core::connectors::opencode::OpenCodeUsageSeries>>,
 }
 
 #[derive(Debug, Clone)]
@@ -260,6 +263,7 @@ impl AppState {
             expiry_cache: Mutex::new(None),
             plan_cache: Mutex::new(HashMap::new()),
             opencode_model_cache: Mutex::new(HashMap::new()),
+            opencode_series_cache: Mutex::new(HashMap::new()),
         }
     }
 
