@@ -53,6 +53,23 @@ pub(crate) fn tokio_runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// Log rotation threshold: an append-only log larger than this at startup
+/// is renamed aside (previous backup replaced) before the new one opens.
+const LOG_ROTATE_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Rename an oversized log to `<name>.old` so the file stays bounded
+/// across restarts instead of growing for the life of the install.
+fn rotate_log_if_large(path: &std::path::Path) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.len() <= LOG_ROTATE_BYTES {
+        return;
+    }
+    let old = path.with_extension("log.old");
+    let _ = std::fs::rename(path, old);
+}
+
 /// Dev diagnostics: tracing to `<config_dir>/omnibar.log`.
 /// Level from `OMNIBAR_LOG` (or `RUST_LOG`), else debug in dev builds
 /// and info in release. Set `OMNIBAR_LOG=trace` for component-level noise.
@@ -75,6 +92,7 @@ fn init_logging() {
     // dump archaeology. Hook runs before abort and writes directly.
     if let Some(dir) = config_dir() {
         let log_path = dir.join("omnibar.log");
+        rotate_log_if_large(&log_path);
         std::panic::set_hook(Box::new(move |info| {
             let backtrace = std::backtrace::Backtrace::force_capture();
             if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -406,5 +424,31 @@ mod tests {
         // Clock skew (last fetch in the future) is not due, never panics.
         assert!(!refresh_due(Some(now + Duration::from_secs(10)), now, 5));
         assert!(!refresh_due(Some(now - Duration::from_secs(3600)), now, 0));
+    }
+
+    #[test]
+    fn log_rotation_renames_only_oversized_logs() {
+        use super::{rotate_log_if_large, LOG_ROTATE_BYTES};
+        let dir =
+            std::env::temp_dir().join(format!("omnibar-log-rotate-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("omnibar.log");
+        let old_path = dir.join("omnibar.log.old");
+
+        std::fs::write(&path, b"hello").unwrap();
+        rotate_log_if_large(&path);
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+        assert!(!old_path.exists());
+
+        let big = vec![b'x'; (LOG_ROTATE_BYTES + 1) as usize];
+        std::fs::write(&path, &big).unwrap();
+        rotate_log_if_large(&path);
+        assert!(!path.exists());
+        assert_eq!(
+            std::fs::metadata(&old_path).unwrap().len(),
+            LOG_ROTATE_BYTES + 1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

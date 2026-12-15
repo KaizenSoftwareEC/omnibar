@@ -198,6 +198,132 @@ fn select_daily_window<'a>(
         .map(|(w, deltas, _)| (w, deltas))
 }
 
+fn mix_bytes(h: &mut u64, bytes: &[u8]) {
+    for b in bytes {
+        *h ^= u64::from(*b);
+        *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+fn mix_u64(h: &mut u64, v: u64) {
+    mix_bytes(h, &v.to_le_bytes());
+}
+
+/// Cheap deterministic fingerprint (FNV-1a style) of one account's samples:
+/// any append, collapse, or value change flips it.
+fn history_fingerprint(
+    samples: &[core::history::UsageSample],
+    provider: ProviderId,
+    account_id: &str,
+) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    mix_bytes(&mut h, provider.vault_id().as_bytes());
+    mix_bytes(&mut h, account_id.as_bytes());
+    let mut n = 0u64;
+    for s in samples {
+        if s.provider == provider && s.account_id == account_id {
+            n += 1;
+            mix_bytes(&mut h, s.window_id.as_bytes());
+            mix_u64(&mut h, s.sampled_at_unix as u64);
+            mix_u64(&mut h, s.used_percent.to_bits());
+        }
+    }
+    mix_u64(&mut h, n);
+    h
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DetailCacheKey {
+    provider: ProviderId,
+    account_id: String,
+    hist_sig: u64,
+    snap_sig: u64,
+    settings_sig: u64,
+    now_sec: i64,
+    utc_offset_secs: i32,
+}
+
+fn detail_cache_key(
+    snap: &ProviderSnapshot,
+    settings: &service::AppSettings,
+    hist_sig: u64,
+    now_sec: i64,
+    utc_offset_secs: i32,
+) -> DetailCacheKey {
+    let mut snap_sig = 0xcbf2_9ce4_8422_2325u64;
+    mix_u64(&mut snap_sig, snap.fetched_at_unix as u64);
+    for w in &snap.windows {
+        mix_bytes(&mut snap_sig, w.id.as_bytes());
+        mix_u64(&mut snap_sig, w.used_percent.to_bits());
+        mix_u64(&mut snap_sig, w.resets_at_unix.unwrap_or(-1) as u64);
+        mix_u64(&mut snap_sig, w.window_seconds.unwrap_or(0));
+    }
+    let mut settings_sig = 0xcbf2_9ce4_8422_2325u64;
+    mix_u64(&mut settings_sig, u64::from(settings.widget_show_session));
+    mix_u64(&mut settings_sig, u64::from(settings.widget_show_weekly));
+    mix_u64(&mut settings_sig, u64::from(settings.widget_show_other));
+    mix_u64(&mut settings_sig, u64::from(settings.minimal_mode));
+    DetailCacheKey {
+        provider: snap.provider,
+        account_id: snap.account_id.clone(),
+        hist_sig,
+        snap_sig,
+        settings_sig,
+        now_sec,
+        utc_offset_secs,
+    }
+}
+
+/// Trend window ids (short first, then long; first two visible as fallback),
+/// the same pick the detail trend chart has always made.
+fn trend_window_ids(snap: &ProviderSnapshot, settings: &service::AppSettings) -> Vec<String> {
+    let is_long = |w: &core::QuotaWindow| {
+        (w.window_seconds.unwrap_or(0) >= 604_800)
+            || format!("{} {}", w.id, w.label)
+                .to_lowercase()
+                .contains("7d")
+            || format!("{} {}", w.id, w.label)
+                .to_lowercase()
+                .contains("week")
+    };
+    let is_short = |w: &core::QuotaWindow| {
+        w.window_seconds == Some(18_000)
+            || format!("{} {}", w.id, w.label)
+                .to_lowercase()
+                .contains("5h")
+            || format!("{} {}", w.id, w.label)
+                .to_lowercase()
+                .contains("session")
+    };
+    let visible_windows: Vec<&core::QuotaWindow> = snap
+        .windows
+        .iter()
+        .filter(|w| kind_visible(settings, w))
+        .collect();
+    let long = visible_windows.iter().find(|w| is_long(w)).copied();
+    let short = visible_windows
+        .iter()
+        .find(|w| Some(w.id.as_str()) != long.map(|l| l.id.as_str()) && is_short(w))
+        .copied();
+    let picked: Vec<&core::QuotaWindow> = [short, long].into_iter().flatten().collect();
+    let picked: Vec<&core::QuotaWindow> = if picked.is_empty() {
+        visible_windows.iter().take(2).copied().collect()
+    } else {
+        picked
+    };
+    picked.iter().map(|w| w.id.clone()).collect()
+}
+
+/// Memoized history-derived computations for one detail page render.
+#[derive(Clone)]
+struct DetailCalcs {
+    key: DetailCacheKey,
+    pace: Vec<core::pace::PaceReport>,
+    trend_window_ids: Vec<String>,
+    trend_points: Vec<Vec<(i64, f64)>>,
+    daily: Option<(String, Vec<core::history::DayDelta>)>,
+}
+
 /// Monochrome Material UI icons vendored in `assets/icons/` (Apache-2.0,
 /// see NOTICE.md), painted via GPUI's tintable `svg()` element.
 #[derive(Clone, Copy)]
@@ -261,6 +387,10 @@ pub(crate) struct PanelView {
     /// as a release.
     panel_height: f32,
     page_anim: Option<PageAnim>,
+    /// Memoized pace/trend/daily computations for the open detail page,
+    /// keyed by history fingerprint + snapshot + settings + second, so the
+    /// 33 ms scene tick does not re-sort history or hold its lock per frame.
+    detail_cache: std::cell::RefCell<Option<DetailCalcs>>,
 }
 
 /// In-flight horizontal pager drag: start point plus a smoothed
@@ -1167,6 +1297,90 @@ impl PanelView {
         strip
     }
 
+    /// Pace/trend/daily computations for the detail page, memoized per
+    /// (history fingerprint, snapshot, settings, second, tz offset). The
+    /// history lock is held only to fingerprint and, on a miss, clone this
+    /// account's samples; every sort happens after it is released.
+    fn detail_calcs(
+        &self,
+        snap: &ProviderSnapshot,
+        settings: &service::AppSettings,
+        now: i64,
+    ) -> DetailCalcs {
+        let utc_offset_secs = service::local_utc_offset_secs(now);
+        enum Outcome {
+            Hit(DetailCalcs),
+            Miss(Vec<core::history::UsageSample>),
+        }
+        let (key, outcome) = {
+            let empty: Vec<core::history::UsageSample> = Vec::new();
+            let guard = self.shell.service.history.lock();
+            let samples: &[core::history::UsageSample] = match &guard {
+                Ok(h) => h,
+                Err(_) => &empty,
+            };
+            let hist_sig = history_fingerprint(samples, snap.provider, &snap.account_id);
+            let key = detail_cache_key(snap, settings, hist_sig, now, utc_offset_secs);
+            let hit = self
+                .detail_cache
+                .borrow()
+                .as_ref()
+                .filter(|c| c.key == key)
+                .cloned();
+            let outcome = match hit {
+                Some(c) => Outcome::Hit(c),
+                None => Outcome::Miss(
+                    samples
+                        .iter()
+                        .filter(|s| s.provider == snap.provider && s.account_id == snap.account_id)
+                        .cloned()
+                        .collect(),
+                ),
+            };
+            (key, outcome)
+        };
+        match outcome {
+            Outcome::Hit(c) => c,
+            Outcome::Miss(relevant) => {
+                let pace = core::pace::compute_pace_in_tz(snap, &relevant, now, utc_offset_secs);
+                let daily_windows: Vec<&core::QuotaWindow> = snap
+                    .windows
+                    .iter()
+                    .filter(|w| kind_visible(settings, w))
+                    .collect();
+                let daily = select_daily_window(
+                    &daily_windows,
+                    &relevant,
+                    snap.provider,
+                    &snap.account_id,
+                    now,
+                    utc_offset_secs,
+                )
+                .map(|(w, d)| (w.id.clone(), d));
+                let trend_ids = trend_window_ids(snap, settings);
+                let trend_points: Vec<Vec<(i64, f64)>> = trend_ids
+                    .iter()
+                    .map(|wid| {
+                        relevant
+                            .iter()
+                            .filter(|s| &s.window_id == wid && s.sampled_at_unix >= now - 86_400)
+                            .map(|s| (s.sampled_at_unix, s.used_percent))
+                            .collect()
+                    })
+                    .collect();
+                let calcs = DetailCalcs {
+                    key,
+                    pace,
+                    trend_window_ids: trend_ids,
+                    trend_points,
+                    daily,
+                };
+                *self.detail_cache.borrow_mut() = Some(calcs.clone());
+                calcs
+            }
+        }
+    }
+
     fn detail_view(&self, snap: &ProviderSnapshot, cx: &mut Context<Self>) -> Div {
         let settings = current_settings(&self.shell.service);
         let t = crate::themes::theme_tokens(&settings.theme);
@@ -1175,15 +1389,11 @@ impl PanelView {
             &settings.mono_font,
             true,
         ));
-        // Borrow history under its lock for this render instead of
-        // cloning the whole vec on every repaint (30 fps animated).
-        let empty_samples: Vec<core::history::UsageSample> = Vec::new();
-        let history_guard = self.shell.service.history.lock();
-        let samples: &[core::history::UsageSample] = match &history_guard {
-            Ok(h) => h,
-            Err(_) => &empty_samples,
-        };
         let now = service::now_unix();
+        // Pace/trend/daily come from `detail_calcs`: the history lock is
+        // held only inside it (fingerprint + miss clone), never across the
+        // whole render or the 33 ms scene repaints.
+        let calcs = self.detail_calcs(snap, &settings, now);
         let mut pane = div().flex().flex_col().gap_3();
 
         // Back navigation lives in the header (icon next to the gear);
@@ -1201,12 +1411,7 @@ impl PanelView {
 
         // Pace/burndown from sampled history (ROADMAP §7); hidden in minimal.
         if !settings.minimal_mode {
-            let reports = core::pace::compute_pace_in_tz(
-                snap,
-                samples,
-                now,
-                service::local_utc_offset_secs(now),
-            );
+            let reports = &calcs.pace;
             let visible: Vec<&core::pace::PaceReport> = reports
                 .iter()
                 .filter(|r| {
@@ -1262,54 +1467,18 @@ impl PanelView {
             }
         }
 
-        // 24h trend: short (5h/session) + long (7d/week) windows.
-        let is_long = |w: &core::QuotaWindow| {
-            (w.window_seconds.unwrap_or(0) >= 604_800)
-                || format!("{} {}", w.id, w.label)
-                    .to_lowercase()
-                    .contains("7d")
-                || format!("{} {}", w.id, w.label)
-                    .to_lowercase()
-                    .contains("week")
-        };
-        let is_short = |w: &core::QuotaWindow| {
-            w.window_seconds == Some(18_000)
-                || format!("{} {}", w.id, w.label)
-                    .to_lowercase()
-                    .contains("5h")
-                || format!("{} {}", w.id, w.label)
-                    .to_lowercase()
-                    .contains("session")
-        };
-        let visible_windows: Vec<&core::QuotaWindow> = snap
-            .windows
+        // 24h trend: short (5h/session) + long (7d/week) windows, from the
+        // memoized detail calculations.
+        let picked: Vec<&core::QuotaWindow> = calcs
+            .trend_window_ids
             .iter()
-            .filter(|w| kind_visible(&settings, w))
+            .filter_map(|id| snap.windows.iter().find(|w| &w.id == id))
             .collect();
-        let long = visible_windows.iter().find(|w| is_long(w)).copied();
-        let short = visible_windows
+        let series: Vec<crate::charts::Series> = calcs
+            .trend_points
             .iter()
-            .find(|w| Some(w.id.as_str()) != long.map(|l| l.id.as_str()) && is_short(w))
-            .copied();
-        let picked: Vec<&core::QuotaWindow> = [short, long].into_iter().flatten().collect();
-        let picked: Vec<&core::QuotaWindow> = if picked.is_empty() {
-            visible_windows.iter().take(2).copied().collect()
-        } else {
-            picked
-        };
-        let series: Vec<crate::charts::Series> = picked
-            .iter()
-            .map(|w| crate::charts::Series {
-                points: samples
-                    .iter()
-                    .filter(|s| {
-                        s.provider == provider
-                            && s.account_id == snap.account_id
-                            && s.window_id == w.id
-                            && s.sampled_at_unix >= now - 86_400
-                    })
-                    .map(|s| (s.sampled_at_unix, s.used_percent))
-                    .collect(),
+            .map(|points| crate::charts::Series {
+                points: points.clone(),
             })
             .collect();
         let has_data = series.iter().any(|s| s.points.len() >= 2);
@@ -1588,19 +1757,12 @@ impl PanelView {
 
         // Last-7-days usage change for the best visible window (weekly
         // preferred; among weekly groups, the one with actual usage).
-        let daily_windows: Vec<&core::QuotaWindow> = snap
-            .windows
-            .iter()
-            .filter(|w| kind_visible(&settings, w))
-            .collect();
-        if let Some((primary, deltas)) = select_daily_window(
-            &daily_windows,
-            samples,
-            provider,
-            &snap.account_id,
-            now,
-            service::local_utc_offset_secs(now),
-        ) {
+        if let Some((primary, deltas)) = calcs.daily.as_ref().and_then(|(wid, deltas)| {
+            snap.windows
+                .iter()
+                .find(|w| &w.id == wid)
+                .map(|w| (w, deltas))
+        }) {
             let max_delta = deltas
                 .iter()
                 .map(|d| d.delta_percent)
@@ -2443,6 +2605,7 @@ pub(crate) fn panel_entity(
         focus_handle: cx.focus_handle(),
         pager_drag: None,
         page_anim: None,
+        detail_cache: std::cell::RefCell::new(None),
     });
     let focus_handle = view.read(cx).focus_handle.clone();
     window.focus(&focus_handle, cx);
@@ -2512,8 +2675,9 @@ pub(crate) fn panel_entity(
 #[cfg(test)]
 mod tests {
     use super::{
-        balance_unit_key, countdown_text, format_balance_amount, format_chart_token_tick,
-        open_code_limit_bar, select_daily_window, utc_hhmm,
+        balance_unit_key, countdown_text, detail_cache_key, format_balance_amount,
+        format_chart_token_tick, history_fingerprint, open_code_limit_bar, select_daily_window,
+        trend_window_ids, utc_hhmm,
     };
     use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
 
@@ -2574,6 +2738,133 @@ mod tests {
         .expect("daily window");
         assert_eq!(picked.id, "Gemini Models:gemini-weekly");
         assert!((deltas.last().unwrap().delta_percent - 25.0).abs() < 1e-9);
+    }
+
+    fn quota_window(id: &str, label: &str, used: f64, window_seconds: Option<u64>) -> QuotaWindow {
+        QuotaWindow {
+            id: id.into(),
+            label: label.into(),
+            used_percent: used,
+            resets_at_unix: None,
+            window_seconds,
+        }
+    }
+
+    fn quota_snap(windows: Vec<QuotaWindow>) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider: ProviderId::Antigravity,
+            account_id: "acc-1".into(),
+            account_label: None,
+            auth_method: Some("oauth".into()),
+            plan: None,
+            windows,
+            balances: vec![],
+            status: SnapshotStatus::Ok,
+            fetched_at_unix: 1_797_298_000,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        }
+    }
+
+    #[test]
+    fn detail_cache_key_changes_with_history_snapshot_settings_and_time() {
+        let settings = service::AppSettings::default();
+        let snap = quota_snap(vec![quota_window(
+            "Gemini Models:gemini-weekly",
+            "window.geminiWeekly",
+            35.0,
+            Some(604_800),
+        )]);
+        let samples = vec![core::history::UsageSample {
+            provider: ProviderId::Antigravity,
+            account_id: "acc-1".into(),
+            window_id: "Gemini Models:gemini-weekly".into(),
+            window_label: "window.geminiWeekly".into(),
+            used_percent: 35.0,
+            sampled_at_unix: 1_797_297_900,
+        }];
+        let hist_sig = history_fingerprint(&samples, ProviderId::Antigravity, "acc-1");
+        let key = detail_cache_key(&snap, &settings, hist_sig, 1_797_298_000, -18_000);
+        assert_eq!(
+            key,
+            detail_cache_key(&snap, &settings, hist_sig, 1_797_298_000, -18_000)
+        );
+
+        let mut changed_samples = samples.clone();
+        changed_samples[0].used_percent = 36.0;
+        let changed_hist = history_fingerprint(&changed_samples, ProviderId::Antigravity, "acc-1");
+        assert_ne!(changed_hist, hist_sig);
+        assert_ne!(
+            key,
+            detail_cache_key(&snap, &settings, changed_hist, 1_797_298_000, -18_000)
+        );
+
+        let mut changed_snap = quota_snap(vec![quota_window(
+            "Gemini Models:gemini-weekly",
+            "window.geminiWeekly",
+            36.0,
+            Some(604_800),
+        )]);
+        changed_snap.fetched_at_unix = snap.fetched_at_unix; // isolate window value
+        assert_ne!(
+            key,
+            detail_cache_key(&changed_snap, &settings, hist_sig, 1_797_298_000, -18_000)
+        );
+
+        let mut changed_settings = settings.clone();
+        changed_settings.widget_show_weekly = false;
+        assert_ne!(
+            key,
+            detail_cache_key(&snap, &changed_settings, hist_sig, 1_797_298_000, -18_000)
+        );
+        assert_ne!(
+            key,
+            detail_cache_key(&snap, &settings, hist_sig, 1_797_298_001, -18_000)
+        );
+    }
+
+    #[test]
+    fn trend_window_ids_pick_short_then_long_with_fallback() {
+        let settings = service::AppSettings::default();
+        let snap = quota_snap(vec![
+            quota_window(
+                "Gemini Models:gemini-weekly",
+                "window.geminiWeekly",
+                10.0,
+                Some(604_800),
+            ),
+            quota_window(
+                "Gemini Models:gemini-5h",
+                "window.geminiFiveHour",
+                20.0,
+                Some(18_000),
+            ),
+            quota_window(
+                "Claude and GPT models:3p-weekly",
+                "window.claudeWeekly",
+                0.0,
+                Some(604_800),
+            ),
+            quota_window(
+                "Claude and GPT models:3p-5h",
+                "window.claudeFiveHour",
+                0.0,
+                Some(18_000),
+            ),
+        ]);
+        assert_eq!(
+            trend_window_ids(&snap, &settings),
+            ["Gemini Models:gemini-5h", "Gemini Models:gemini-weekly"]
+        );
+
+        let monthly_only = quota_snap(vec![quota_window(
+            "monthly",
+            "window.monthly",
+            10.0,
+            Some(30 * 86_400),
+        )]);
+        assert_eq!(trend_window_ids(&monthly_only, &settings), ["monthly"]);
     }
 
     fn oc_snap(status: SnapshotStatus, detail_value: Option<i64>) -> ProviderSnapshot {
