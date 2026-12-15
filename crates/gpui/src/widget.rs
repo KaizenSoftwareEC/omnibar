@@ -192,7 +192,7 @@ pub(crate) fn widget_size(snaps: &[ProviderSnapshot], s: &service::AppSettings) 
             (w, h)
         }
         "minimal" => {
-            let locales = crate::i18n::Locales::load();
+            let locales = crate::i18n::Locales::shared();
             let w = minimal_column_width(snaps, &alert_cfg, s, &locales, &s.language);
             let mut h = 0.0f32;
             for (i, e) in entries.iter().enumerate() {
@@ -817,7 +817,7 @@ fn donut_segments(
 
 #[cfg(test)]
 mod tests {
-    use super::{widget_size, window_bars};
+    use super::{autofit_needs_check, widget_size, window_bars};
     use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
 
     fn snap(windows: Vec<QuotaWindow>) -> ProviderSnapshot {
@@ -1003,6 +1003,34 @@ mod tests {
             vec![(100.0, false)]
         );
     }
+
+    #[test]
+    fn autofit_check_only_fires_on_new_measurement_or_settings_version() {
+        let m = Some((266.0, 78.0));
+        // Nothing measured yet: never wake the window thread.
+        assert!(!autofit_needs_check(m, 3, None, 3));
+        // First sight of a measurement: check once.
+        assert!(autofit_needs_check(None, 3, m, 3));
+        // Steady state: same measurement, same settings version — stay parked.
+        assert!(!autofit_needs_check(m, 3, m, 3));
+        // Settings changed (font size moves padding/content): check again.
+        assert!(autofit_needs_check(m, 3, m, 4));
+        // Content resized: check again.
+        assert!(autofit_needs_check(m, 3, Some((266.0, 90.0)), 3));
+    }
+}
+
+/// Whether the auto-fit watcher must wake the window thread for a check:
+/// only on the first measured size, a changed measurement, or a settings
+/// version bump (font size moves padding/content even at the same
+/// measurement). Steady state stays parked in the background executor.
+fn autofit_needs_check(
+    last_seen: Option<(f32, f32)>,
+    last_version: u64,
+    measured: Option<(f32, f32)>,
+    version: u64,
+) -> bool {
+    measured.is_some() && (last_seen != measured || last_version != version)
 }
 
 pub(crate) fn widget_entity(
@@ -1130,10 +1158,23 @@ pub(crate) fn widget_entity(
                 .lock()
                 .ok()
                 .and_then(|slot| *slot);
+            // Last measurement + settings version that completed a check.
+            // Polls finding neither changed stay parked in the background
+            // instead of waking the window thread 4x/s forever.
+            let mut last_seen: Option<(f32, f32)> = None;
+            let mut last_version = service::settings_version(&fit_shell.service);
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(250))
                     .await;
+                // Cheap gate first: read the measured slot + settings
+                // version without waking the window thread. Only a changed
+                // measurement or settings version earns a window update.
+                let measured_snapshot = measured.lock().ok().and_then(|slot| *slot);
+                let version = service::settings_version(&fit_shell.service);
+                if !autofit_needs_check(last_seen, last_version, measured_snapshot, version) {
+                    continue;
+                }
                 let polled = fit_handle.update(cx, |_view, window, _cx| {
                     let measured_now = measured.lock().ok().and_then(|slot| *slot);
                     let inner = match window.inner_window_bounds() {
@@ -1153,35 +1194,47 @@ pub(crate) fn widget_entity(
                 };
                 let pad = current_settings(&fit_shell.service).font_size * 0.75;
                 let desired = (content_w + pad * 2.0, content_h + pad * 2.0);
+                // A check counts as completed (measurement + version marked
+                // seen) in every branch except the mid-drag defer below, so
+                // a drag-blocked recreation retries on the next poll while
+                // steady state stays parked.
+                let mut defer = false;
                 if last_applied == Some(desired) {
-                    continue;
-                }
-                // Compare against the INNER (client) size: desired is
-                // a client size. Comparing against outer frame bounds
-                // mismatches by the frame delta forever (recreate loop,
-                // see omnibar.log WindowId spam).
-                if (desired.0 - inner_size.0).abs() < 2.0 && (desired.1 - inner_size.1).abs() < 2.0
+                    // Already applied at exactly this size.
+                } else if (desired.0 - inner_size.0).abs() < 2.0
+                    && (desired.1 - inner_size.1).abs() < 2.0
                 {
+                    // Compare against the INNER (client) size: desired is
+                    // a client size. Comparing against outer frame bounds
+                    // mismatches by the frame delta forever (recreate loop,
+                    // see omnibar.log WindowId spam).
                     last_applied = Some(desired);
                     if let Ok(mut slot) = fit_shell.widget_applied_size.lock() {
                         *slot = Some(desired);
                     }
-                    continue;
-                }
-                if let Some((lw, lh)) = last_applied {
-                    if (desired.0 - lw).abs() < 2.0 && (desired.1 - lh).abs() < 2.0 {
-                        continue;
+                } else if last_applied.is_some_and(|(lw, lh)| {
+                    (desired.0 - lw).abs() < 2.0 && (desired.1 - lh).abs() < 2.0
+                }) {
+                    // Within tolerance of the last applied size.
+                } else {
+                    // Never recreate mid-drag (widget or panel): closing
+                    // windows while GPUI processes move events correlates
+                    // with borrow errors and a fail-fast crash (2026-12-13).
+                    let panel_dragging =
+                        fit_shell.panel_dragging.lock().map(|d| *d).unwrap_or(false);
+                    if panel_dragging || fit_drag_watch.load(std::sync::atomic::Ordering::Relaxed) {
+                        defer = true;
+                    } else {
+                        cx.update(|cx| {
+                            crate::shell::recreate_widget_sized(cx, &fit_shell, desired)
+                        });
+                        last_applied = Some(desired);
                     }
                 }
-                // Never recreate mid-drag (widget or panel): closing
-                // windows while GPUI processes move events correlates
-                // with borrow errors and a fail-fast crash (2026-12-13).
-                let panel_dragging = fit_shell.panel_dragging.lock().map(|d| *d).unwrap_or(false);
-                if panel_dragging || fit_drag_watch.load(std::sync::atomic::Ordering::Relaxed) {
-                    continue;
+                if !defer {
+                    last_seen = Some((content_w, content_h));
+                    last_version = version;
                 }
-                cx.update(|cx| crate::shell::recreate_widget_sized(cx, &fit_shell, desired));
-                last_applied = Some(desired);
             }
         })
         .detach();
