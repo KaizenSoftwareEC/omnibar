@@ -9,7 +9,9 @@
             Version="__MSIX_VERSION__"
             ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>OmniBar</DisplayName>
+    <!-- Must exactly match the reserved Store product name or Partner
+         Center ingestion validation rejects the package. -->
+    <DisplayName>OmniBar by KaizenSoftwareEC</DisplayName>
     <PublisherDisplayName>Kaizen Software</PublisherDisplayName>
     <Logo>assets\StoreLogo.png</Logo>
   </Properties>
@@ -24,7 +26,7 @@
     <Application Id="OmniBar"
                  Executable="OmniBar-GPUI.exe"
                  EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="OmniBar"
+      <uap:VisualElements DisplayName="OmniBar by KaizenSoftwareEC"
                           Description="OmniBar by Kaizen Software"
                           BackgroundColor="transparent"
                           Square150x150Logo="assets\Square150x150Logo.png"
