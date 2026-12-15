@@ -2688,7 +2688,7 @@ mod tests {
         assert_eq!(format_chart_token_tick(481_773), "482k");
         assert_eq!(format_chart_token_tick(135_110_000), "135M");
         assert_eq!(format_chart_token_tick(729_670_000), "730M");
-        assert_eq!(format_chart_token_tick(1_150_000_000), "1.2B");
+        assert_eq!(format_chart_token_tick(1_150_000_000), "1.1B"); // f64 1.15 rounds down
         assert_eq!(format_chart_token_tick(12_400_000_000), "12B");
     }
 

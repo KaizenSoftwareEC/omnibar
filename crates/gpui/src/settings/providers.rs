@@ -26,6 +26,32 @@ fn existing_account_ids(
     ids
 }
 
+/// Configured snapshots in current registry (user) order for the accounts
+/// pane. The view's own snapshot copy can lag the settings order (a
+/// coalesced pre-move fetch landing after `move_account` reordered it),
+/// while panel/widget are re-sorted by `repaint_surfaces`; deriving the
+/// order from current settings here makes the pane reflect a reorder
+/// instantly on the next render, exactly like the other surfaces. The
+/// implicit-default probe uses snapshot presence instead of vault reads,
+/// so rendering never touches the credential store.
+fn ordered_configured_snapshots(
+    snaps: &[ProviderSnapshot],
+    settings: &AppSettings,
+) -> Vec<ProviderSnapshot> {
+    let mut configured = configured_panel_snapshots(snaps);
+    let order: Vec<(ProviderId, String)> = settings
+        .resolved_accounts_global(&|p| {
+            configured
+                .iter()
+                .any(|s| s.provider == p && s.account_id == "default")
+        })
+        .into_iter()
+        .map(|(p, id, _)| (p, id))
+        .collect();
+    core::sort_snapshots_by_order(&mut configured, &order);
+    configured
+}
+
 impl SettingsView {
     /// Persist one provider's alert threshold mode (None = back to Global).
     fn apply_provider_alert(
@@ -55,7 +81,8 @@ impl SettingsView {
     pub(super) fn providers_pane(&self, cx: &mut Context<Self>) -> Div {
         let t = self.tokens();
         let mut pane = div().flex().flex_col().gap_3();
-        let configured = configured_panel_snapshots(&self.snapshots);
+        let settings = current_settings(&self.state);
+        let configured = ordered_configured_snapshots(&self.snapshots, &settings);
         if configured.is_empty() {
             pane = pane.child(
                 div()
@@ -114,11 +141,8 @@ impl SettingsView {
                         .child(badge.clone()),
                 );
             }
-            let existing_ids = existing_account_ids(
-                &configured,
-                provider,
-                &current_settings(&self.state).provider_accounts,
-            );
+            let existing_ids =
+                existing_account_ids(&configured, provider, &settings.provider_accounts);
             // Sub-line: detail/plan text, unless it just repeats the
             // provider name already shown in the name row (Antigravity's
             // plan is literally "Antigravity") — that duplication also
@@ -868,5 +892,123 @@ impl SettingsView {
             );
         }
         Some(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ordered_configured_snapshots;
+    use core::{ProviderId, ProviderSnapshot, SnapshotStatus};
+
+    fn snap(
+        provider: ProviderId,
+        account_id: &str,
+        label: Option<&str>,
+        status: SnapshotStatus,
+    ) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider,
+            account_id: account_id.to_string(),
+            account_label: label.map(str::to_string),
+            auth_method: Some("oauth".into()),
+            plan: None,
+            windows: vec![],
+            balances: vec![],
+            status,
+            fetched_at_unix: 0,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        }
+    }
+
+    fn meta(provider: &str, id: &str, label: Option<&str>) -> super::AccountMeta {
+        super::AccountMeta {
+            provider: provider.to_string(),
+            id: id.to_string(),
+            label: label.map(str::to_string),
+            widget_hidden: false,
+        }
+    }
+
+    fn keys(snaps: &[ProviderSnapshot]) -> Vec<(ProviderId, String)> {
+        snaps
+            .iter()
+            .map(|s| (s.provider, s.account_id.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn accounts_pane_order_follows_registry_not_stale_snapshot_order() {
+        // Registry (user) order after moving Salema up:
+        // Kimi, OpenCode, Salema (antigravity default), Hitsu (antigravity acc).
+        let settings = service::AppSettings {
+            provider_accounts: vec![
+                meta("kimi", "default", None),
+                meta("opencode", "acc-oc", Some("OpenCode · WSL · Ubuntu")),
+                meta("antigravity", "default", Some("Salema")),
+                meta("antigravity", "acc-hitsu", Some("Hitsu")),
+            ],
+            ..Default::default()
+        };
+        // Stale snapshot order (pre-move fetch / coalesced cache):
+        // antigravity accounts first (Hitsu before Salema), then Kimi, OpenCode.
+        let snaps = vec![
+            snap(
+                ProviderId::Antigravity,
+                "acc-hitsu",
+                Some("Hitsu"),
+                SnapshotStatus::Ok,
+            ),
+            snap(
+                ProviderId::Antigravity,
+                "default",
+                Some("Salema"),
+                SnapshotStatus::Ok,
+            ),
+            snap(ProviderId::Kimi, "default", None, SnapshotStatus::Ok),
+            snap(
+                ProviderId::OpenCode,
+                "acc-oc",
+                Some("OpenCode · WSL · Ubuntu"),
+                SnapshotStatus::Ok,
+            ),
+            snap(
+                ProviderId::Claude,
+                "default",
+                None,
+                SnapshotStatus::AuthRequired,
+            ),
+        ];
+        let ordered = ordered_configured_snapshots(&snaps, &settings);
+        assert_eq!(
+            keys(&ordered),
+            vec![
+                (ProviderId::Kimi, "default".to_string()),
+                (ProviderId::OpenCode, "acc-oc".to_string()),
+                (ProviderId::Antigravity, "default".to_string()),
+                (ProviderId::Antigravity, "acc-hitsu".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn accounts_pane_order_appends_implicit_default_after_registered() {
+        let settings = service::AppSettings {
+            provider_accounts: vec![meta("kimi", "default", None)],
+            ..Default::default()
+        };
+        let snaps = vec![
+            snap(ProviderId::OpenCode, "default", None, SnapshotStatus::Ok),
+            snap(ProviderId::Kimi, "default", None, SnapshotStatus::Ok),
+        ];
+        let ordered = ordered_configured_snapshots(&snaps, &settings);
+        assert_eq!(
+            keys(&ordered),
+            vec![
+                (ProviderId::Kimi, "default".to_string()),
+                (ProviderId::OpenCode, "default".to_string()),
+            ]
+        );
     }
 }

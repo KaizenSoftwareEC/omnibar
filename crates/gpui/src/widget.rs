@@ -967,8 +967,8 @@ mod tests {
         // Empty state keeps room for the app title in every layout.
         assert_eq!(widget_size(&[], &settings_for("classic")), (120.0, 41.0));
         assert_eq!(widget_size(&[], &settings_for("donut")), (120.0, 41.0));
-        // Segment display is capped at four however many are configured.
-        let five: Vec<_> = (0..5)
+        // Segment display is capped at six however many are configured.
+        let six: Vec<_> = (0..6)
             .map(|_| {
                 account(
                     ProviderId::Claude,
@@ -977,9 +977,11 @@ mod tests {
                 )
             })
             .collect();
+        let mut seven = six.clone();
+        seven.push(one[0].clone());
         assert_eq!(
-            widget_size(&five, &settings_for("rings")),
-            widget_size(&three, &settings_for("rings"))
+            widget_size(&seven, &settings_for("rings")),
+            widget_size(&six, &settings_for("rings"))
         );
     }
 
