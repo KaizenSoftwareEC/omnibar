@@ -241,6 +241,33 @@ impl OpenCodeUsageStats {
             .saturating_add(self.cache_read_tokens)
             .saturating_add(self.cache_write_tokens)
     }
+
+    /// Aggregate consumption on OpenCode's free model lane (`providerID ==
+    /// "opencode"` with a `-free` / stealth free id, or zero-cost usage).
+    /// This is local consumption ONLY: OpenCode enforces the free daily
+    /// request cap server-side and does not expose remaining quota.
+    pub fn free_lane(&self) -> OpenCodeFreeLaneUsage {
+        self.models
+            .iter()
+            .filter(|m| {
+                m.provider_id == "opencode"
+                    && (m.model_id.ends_with("-free")
+                        || m.model_id == "big-pickle"
+                        || m.cost_usd == 0.0)
+            })
+            .fold(OpenCodeFreeLaneUsage::default(), |acc, m| {
+                OpenCodeFreeLaneUsage {
+                    steps: acc.steps.saturating_add(m.steps),
+                    total_tokens: acc.total_tokens.saturating_add(m.total_tokens),
+                }
+            })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OpenCodeFreeLaneUsage {
+    pub steps: u64,
+    pub total_tokens: u64,
 }
 
 #[derive(Deserialize)]
@@ -344,11 +371,170 @@ pub fn parse_usage_stats(json: &str) -> Result<OpenCodeUsageStats, String> {
     })
 }
 
+/// Active free-lane HTTP 429 with its reset deadline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenCodeFreeLimit {
+    pub resets_at_unix: i64,
+}
+
+/// Verified daily reset boundary for OpenCode's free lane (~00:10 UTC),
+/// used only when a 429 arrives without `retryAfterMs`.
+pub fn fallback_free_reset_unix(from_unix: i64) -> i64 {
+    let day_start = from_unix - from_unix.rem_euclid(86_400);
+    let candidate = day_start + 10 * 60;
+    if from_unix < candidate {
+        candidate
+    } else {
+        candidate + 86_400
+    }
+}
+
+#[derive(Deserialize)]
+struct WireSessionList {
+    data: Vec<WireSessionSummary>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireSessionSummary {
+    id: String,
+    outcome: Option<String>,
+    model: Option<WireSessionModel>,
+    time: WireSessionTimes,
+}
+
+#[derive(Deserialize)]
+struct WireSessionModel {
+    #[serde(rename = "providerID")]
+    provider_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WireSessionTimes {
+    updated: Option<i64>,
+}
+
+fn safe_path_segment(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().count() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Extract up to 8 recently failed `opencode`-provider session ids from
+/// `GET /api/session?limit=30` (metadata only; titles are never read).
+pub fn parse_failed_free_sessions(json: &str, now_ms: i64) -> Result<Vec<String>, String> {
+    let raw: serde_json::Value =
+        serde_json::from_str(json).map_err(|_| "invalid opencode session list".to_string())?;
+    let rows: Vec<WireSessionSummary> =
+        if let Ok(list) = serde_json::from_value::<WireSessionList>(raw.clone()) {
+            list.data
+        } else if raw.is_array() {
+            serde_json::from_value(raw).map_err(|_| "invalid opencode session list".to_string())?
+        } else {
+            return Err("invalid opencode session list".to_string());
+        };
+    let cutoff = now_ms.saturating_sub(86_400_000);
+    Ok(rows
+        .into_iter()
+        .filter(|s| {
+            s.outcome.as_deref() == Some("failed")
+                && s.model.as_ref().and_then(|m| m.provider_id.as_deref()) == Some("opencode")
+                && s.time.updated.is_some_and(|u| u >= cutoff)
+                && safe_path_segment(&s.id)
+        })
+        .take(8)
+        .map(|s| s.id)
+        .collect())
+}
+
+#[derive(Deserialize)]
+struct WireMessageList {
+    data: Vec<WireMessageError>,
+}
+
+#[derive(Deserialize)]
+struct WireMessageError {
+    #[serde(rename = "type")]
+    kind: String,
+    outcome: Option<String>,
+    time: Option<WireMessageTime>,
+    error: Option<WireStructuredError>,
+}
+
+#[derive(Deserialize)]
+struct WireMessageTime {
+    created: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireStructuredError {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    status: Option<u16>,
+    retry_after_ms: Option<i64>,
+    response: Option<WireErrorResponse>,
+}
+
+#[derive(Deserialize)]
+struct WireErrorResponse {
+    body: Option<String>,
+}
+
+/// Read ONLY terminal `idle` error metadata from a session's message list
+/// to detect an active OpenCode free-lane HTTP 429 and its reset deadline.
+/// Message content and prompts are never deserialized.
+pub fn parse_free_limit_from_messages(json: &str) -> Option<OpenCodeFreeLimit> {
+    let raw: serde_json::Value = serde_json::from_str(json).ok()?;
+    let rows: Vec<WireMessageError> =
+        if let Ok(list) = serde_json::from_value::<WireMessageList>(raw.clone()) {
+            list.data
+        } else if raw.is_array() {
+            serde_json::from_value(raw).ok()?
+        } else {
+            return None;
+        };
+    rows.into_iter()
+        .filter_map(|m| {
+            if m.kind != "idle" || m.outcome.as_deref() != Some("failed") {
+                return None;
+            }
+            let err = m.error?;
+            if err.status != Some(429) {
+                return None;
+            }
+            let is_free_limit = err
+                .kind
+                .as_deref()
+                .is_some_and(|k| k.contains("free-limit"))
+                || err
+                    .response
+                    .as_ref()
+                    .and_then(|r| r.body.as_deref())
+                    .is_some_and(|b| b.contains("FreeUsageLimitError"));
+            if !is_free_limit {
+                return None;
+            }
+            let created_ms = m.time?.created;
+            let reset_ms = match err.retry_after_ms.filter(|ms| *ms > 0) {
+                Some(ms) => created_ms.saturating_add(ms),
+                None => fallback_free_reset_unix(created_ms / 1000) * 1000,
+            };
+            Some(OpenCodeFreeLimit {
+                resets_at_unix: reset_ms / 1000,
+            })
+        })
+        .max_by_key(|l| l.resets_at_unix)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenCodeLocalData {
     pub limits: Option<OpenCodeLimits>,
     pub today: OpenCodeUsageStats,
     pub week: OpenCodeUsageStats,
+    pub free_limit: Option<OpenCodeFreeLimit>,
 }
 
 /// Build a sanitized `ProviderSnapshot` from local OpenCode data only.
@@ -414,6 +600,51 @@ pub fn build_local_snapshot(
         currency: "USD".to_string(),
     });
 
+    let free_today = data.today.free_lane();
+    let free_week = data.week.free_lane();
+    if free_today.total_tokens > 0 || free_week.total_tokens > 0 {
+        balances.push(Balance {
+            label: "balance.openCodeFreeTokensToday".to_string(),
+            amount: free_today.total_tokens as f64,
+            currency: "tokens".to_string(),
+        });
+        balances.push(Balance {
+            label: "balance.openCodeFreeTokens7d".to_string(),
+            amount: free_week.total_tokens as f64,
+            currency: "tokens".to_string(),
+        });
+    }
+    if data.today.prompts > 0 || data.week.prompts > 0 {
+        balances.push(Balance {
+            label: "balance.openCodePromptsToday".to_string(),
+            amount: data.today.prompts as f64,
+            currency: "prompts".to_string(),
+        });
+        balances.push(Balance {
+            label: "balance.openCodePrompts7d".to_string(),
+            amount: data.week.prompts as f64,
+            currency: "prompts".to_string(),
+        });
+    }
+
+    let mut status = SnapshotStatus::Ok;
+    let mut detail = None;
+    let mut detail_value = None;
+    if data.limits.is_none() {
+        match data.free_limit.filter(|l| l.resets_at_unix > now) {
+            Some(active) => {
+                status = SnapshotStatus::RateLimited {
+                    retry_after_secs: Some((active.resets_at_unix - now) as u64),
+                };
+                detail = Some("detail.openCodeFreeLimited".to_string());
+                detail_value = Some(active.resets_at_unix);
+            }
+            None => {
+                detail = Some("detail.openCodeFreeQuotaUnavailable".to_string());
+            }
+        }
+    }
+
     ProviderSnapshot {
         provider: ProviderId::OpenCode,
         account_id: account_id.to_string(),
@@ -422,14 +653,10 @@ pub fn build_local_snapshot(
         plan,
         windows,
         balances,
-        status: SnapshotStatus::Ok,
+        status,
         fetched_at_unix: now,
         stale: false,
-        detail: if data.limits.is_none() {
-            Some("detail.openCodeStatsOnly".to_string())
-        } else {
-            None
-        },
-        detail_value: None,
+        detail,
+        detail_value,
     }
 }

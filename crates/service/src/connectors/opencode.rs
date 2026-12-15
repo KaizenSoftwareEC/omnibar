@@ -18,8 +18,9 @@ use crate::settings::{
 };
 use crate::state::AppState;
 use core::connectors::opencode::{
-    build_local_snapshot, parse_usage_limits, parse_usage_stats, parse_wsl_distro_list,
-    OpenCodeEnvironment, OpenCodeLimits,
+    build_local_snapshot, parse_failed_free_sessions, parse_free_limit_from_messages,
+    parse_usage_limits, parse_usage_stats, parse_wsl_distro_list, OpenCodeEnvironment,
+    OpenCodeFreeLimit, OpenCodeLimits,
 };
 use core::{ProviderId, ProviderSnapshot};
 use serde::Serialize;
@@ -219,10 +220,12 @@ impl OpencodeRunner {
         // Best-effort: the local HTTP server may be stopped while SQLite
         // stats are still readable — never fail the snapshot for limits.
         let limits = self.read_limits().await;
+        let free_limit = self.read_free_limit(now_unix().saturating_mul(1000)).await;
         Some(core::connectors::opencode::OpenCodeLocalData {
             limits,
             today,
             week,
+            free_limit,
         })
     }
 
@@ -230,6 +233,35 @@ impl OpencodeRunner {
         let raw = self.run(&["api", "GET", LIMITS_PATH]).await.ok()?;
         let text = std::str::from_utf8(&raw).ok()?;
         parse_usage_limits(text).ok().flatten()
+    }
+
+    /// Verified server status for the free lane: inspect ONLY terminal
+    /// error metadata (`status`, `type`, `retryAfterMs`, `time.created`)
+    /// of recently failed `opencode`-provider sessions. Never reads titles
+    /// or message content.
+    async fn read_free_limit(&self, now_ms: i64) -> Option<OpenCodeFreeLimit> {
+        let raw = self
+            .run(&["api", "GET", "/api/session?limit=30"])
+            .await
+            .ok()?;
+        let text = std::str::from_utf8(&raw).ok()?;
+        let ids = parse_failed_free_sessions(text, now_ms).ok()?;
+        let mut best: Option<OpenCodeFreeLimit> = None;
+        for id in ids {
+            let path = format!("/api/session/{id}/message");
+            let Ok(bytes) = self.run(&["api", "GET", &path]).await else {
+                continue;
+            };
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                continue;
+            };
+            if let Some(limit) = parse_free_limit_from_messages(text) {
+                if best.is_none_or(|b| limit.resets_at_unix > b.resets_at_unix) {
+                    best = Some(limit);
+                }
+            }
+        }
+        best
     }
 }
 
@@ -496,8 +528,12 @@ if [ "$1" = "auth" ]; then
 fi
 if [ "$1" = "stats" ]; then
   printf '%s' '{"sessions":3,"prompts":12,"tokens":{"input":1000,"output":200,"reasoning":0,"cache":{"read":3000,"write":0}},"cost":0.5,"models":[]}'
-elif [ "$1" = "api" ]; then
+elif [ "$1" = "api" ] && [ "$3" = "/api/experimental/usage/limits" ]; then
   printf '%s' '{"location":{"directory":"/w"},"data":null}'
+elif [ "$1" = "api" ] && [ "$3" = "/api/session?limit=30" ]; then
+  printf '{"data":[{"id":"ses_f1","outcome":"failed","model":{"id":"muse-ember-1.1-free","providerID":"opencode"},"time":{"created":1,"updated":%s000}}]}' "$(date +%s)"
+elif [ "$1" = "api" ] && [ "$3" = "/api/session/ses_f1/message" ]; then
+  printf '%s' '{"data":[{"id":"m1","type":"idle","outcome":"failed","time":{"created":1796953104063},"error":{"type":"provider.free-limit","status":429,"retryAfterMs":81120000}}]}'
 fi
 "#,
         );
@@ -512,6 +548,10 @@ fi
         assert_eq!(data.today.sessions, 3);
         assert_eq!(data.today.total_tokens(), 4200);
         assert!(data.limits.is_none());
+        assert_eq!(
+            data.free_limit.map(|l| l.resets_at_unix),
+            Some(1_797_034_224)
+        );
     }
 
     #[cfg(unix)]

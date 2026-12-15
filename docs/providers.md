@@ -29,12 +29,21 @@ in Settings → Providers.
   /api/experimental/usage/limits`. This returns OpenCode Go's `rolling`
   (5-hour), `weekly` (7-day) and `monthly` meters plus Console budgets in
   USD **only when you are signed in to OpenCode Console inside OpenCode**.
-- **Local usage (no sign-in required):** read via `opencode stats --json`
-  from OpenCode's local database (`opencode.db`). Shows tokens used today
-  and over the last 7 days, plus 7-day cost. OpenCode does not store
-  third-party provider (Kimi/Claude/Codex) quota percentages locally, so
-  without an OpenCode Console session the card honestly shows local usage
-  only rather than fabricated quota bars.
+- **OpenCode Free Monitor (no sign-in required):** three explicit pillars:
+  1. *Observed consumption (verified):* read via `opencode stats --json`
+     from OpenCode's local database (`opencode.db`) — total tokens today /
+     7 days, 7-day cost, total prompts today / 7 days, and **Free models ·
+     tokens** today / 7 days for OpenCode's free lane (`*-free`, `big-pickle`).
+  2. *Server status (verified):* when the local OpenCode server is running,
+     OmniBar checks metadata of recently failed `opencode` sessions for an
+     HTTP `429` (`provider.free-limit` / `FreeUsageLimitError`) and its
+     `retryAfterMs`. While that deadline is in the future, the card shows
+     `RateLimited` with the exact local reset time (`Resets at HH:MM`);
+     otherwise the server is not reporting a free-limit block.
+  3. *Remaining quota (unknown):* shown explicitly as **«Not available»**
+     while OpenCode Zen does not publish the free-lane counter. OmniBar
+     never fabricates remaining free quota or third-party provider
+     (Kimi/Claude/Codex) percentages.
 - **WSL power behavior:** background refreshes only query WSL distros that
   are already running (`wsl.exe -l --running -q`); a stopped WSL VM is
   never woken up just to read stats (the card shows its stopped/stale

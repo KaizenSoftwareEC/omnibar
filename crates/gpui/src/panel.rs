@@ -468,11 +468,16 @@ impl PanelView {
             && (!matches!(snap.status, SnapshotStatus::Ok) || snap.provider == ProviderId::OpenCode)
         {
             if let Some(detail) = &snap.detail {
-                let text = if detail.starts_with("detail.") {
+                let mut text = if detail.starts_with("detail.") {
                     self.locales.t(&self.lang, detail)
                 } else {
                     detail.clone()
                 };
+                if detail == "detail.openCodeFreeLimited" {
+                    if let Some(reset_unix) = snap.detail_value {
+                        text = text.replace("{{time}}", &clock_hhmm(reset_unix));
+                    }
+                }
                 body = body.child(div().text_sm().text_color(rgb(t.text_dim)).child(text));
             }
         }

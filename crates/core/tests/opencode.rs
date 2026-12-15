@@ -1,6 +1,7 @@
 use core::connectors::opencode::{
-    build_local_snapshot, parse_usage_limits, parse_usage_stats, parse_wsl_distro_list,
-    OpenCodeEnvironment, OpenCodeLocalData,
+    build_local_snapshot, fallback_free_reset_unix, parse_failed_free_sessions,
+    parse_free_limit_from_messages, parse_usage_limits, parse_usage_stats, parse_wsl_distro_list,
+    OpenCodeEnvironment, OpenCodeFreeLimit, OpenCodeLocalData,
 };
 use core::{ProviderId, SnapshotStatus};
 
@@ -150,6 +151,7 @@ fn build_local_snapshot_maps_go_budgets_and_honest_stats_only_state() {
         limits,
         today,
         week,
+        free_limit: None,
     };
     let snap = build_local_snapshot("acc-1", Some("OpenCode · WSL".into()), &data, 1_761_000_000);
     assert_eq!(snap.provider, ProviderId::OpenCode);
@@ -172,15 +174,125 @@ fn build_local_snapshot_maps_go_budgets_and_honest_stats_only_state() {
         .iter()
         .any(|b| b.label == "balance.openCodeTokensToday" && b.amount == 4200.0));
 
-    // Signed out of Console: zero fabricated quota bars, honest detail key.
+    // Signed out of Console: zero fabricated quota bars, remaining quota
+    // explicitly reported as unavailable.
     let signed_out = OpenCodeLocalData {
         limits: None,
         today: data.today.clone(),
         week: data.week.clone(),
+        free_limit: None,
     };
     let snap = build_local_snapshot("acc-1", None, &signed_out, 1_761_000_000);
     assert_eq!(snap.status, SnapshotStatus::Ok);
     assert!(snap.windows.is_empty());
-    assert_eq!(snap.detail.as_deref(), Some("detail.openCodeStatsOnly"));
-    assert_eq!(snap.balances.len(), 3);
+    assert_eq!(
+        snap.detail.as_deref(),
+        Some("detail.openCodeFreeQuotaUnavailable")
+    );
+    // 3 total-usage balances + 2 prompt balances (fixture has no free models).
+    assert_eq!(snap.balances.len(), 5);
+}
+
+#[test]
+fn build_local_snapshot_separates_free_lane_consumption_and_prompts() {
+    let today = parse_usage_stats(
+        r#"{
+          "sessions": 3, "prompts": 12,
+          "tokens": {"input": 100, "output": 50, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+          "cost": 0,
+          "models": [
+            {"model":{"id":"muse-ember-1.1-free","providerID":"opencode","variant":"high"},"steps":6,"tokens":{"input":42689,"output":1776,"reasoning":3942,"cache":{"read":10000,"write":0}},"cost":0},
+            {"model":{"id":"kimi-for-coding","providerID":"kimi-code-plan-global","variant":"max"},"steps":4,"tokens":{"input":500,"output":100,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}
+          ]
+        }"#,
+    )
+    .unwrap();
+    let week = parse_usage_stats(
+        r#"{
+          "sessions": 9, "prompts": 40,
+          "tokens": {"input": 0, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+          "cost": 0,
+          "models": [
+            {"model":{"id":"big-pickle","providerID":"opencode"},"steps":2,"tokens":{"input":1000,"output":500,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0},
+            {"model":{"id":"flint-v1.1-free","providerID":"opencode","variant":"default"},"steps":3,"tokens":{"input":2000,"output":500,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0},
+            {"model":{"id":"gpt-6.3-astra","providerID":"opencode"},"steps":1,"tokens":{"input":9999,"output":1,"reasoning":0,"cache":{"read":0,"write":0}},"cost":2.5}
+          ]
+        }"#,
+    )
+    .unwrap();
+    let data = OpenCodeLocalData {
+        limits: None,
+        today,
+        week,
+        free_limit: Some(OpenCodeFreeLimit {
+            resets_at_unix: 1_761_000_600,
+        }),
+    };
+    let snap = build_local_snapshot("acc-1", None, &data, 1_761_000_000);
+    let amount_of = |key: &str| {
+        snap.balances
+            .iter()
+            .find(|b| b.label == key)
+            .map(|b| b.amount)
+    };
+    // Free lane today = muse-ember-1.1-free tokens only (Kimi plan excluded).
+    assert_eq!(
+        amount_of("balance.openCodeFreeTokensToday"),
+        Some((42_689 + 1_776 + 3_942 + 10_000) as f64)
+    );
+    // Free lane 7d = big-pickle (1500) + flint-v1.1-free (2500); paid GPT excluded.
+    assert_eq!(amount_of("balance.openCodeFreeTokens7d"), Some(4000.0));
+    assert_eq!(amount_of("balance.openCodePromptsToday"), Some(12.0));
+    assert_eq!(amount_of("balance.openCodePrompts7d"), Some(40.0));
+    assert!(snap.balances.iter().all(|b| b.currency != "requests-left"));
+    // Active free-limit 429: RateLimited + reset timestamp, fresh balances kept.
+    assert_eq!(
+        snap.status,
+        SnapshotStatus::RateLimited {
+            retry_after_secs: Some(600)
+        }
+    );
+    assert_eq!(snap.detail.as_deref(), Some("detail.openCodeFreeLimited"));
+    assert_eq!(snap.detail_value, Some(1_761_000_600));
+    assert!(!snap.stale);
+}
+
+#[test]
+fn free_monitor_filters_failed_opencode_sessions_and_extracts_429_reset() {
+    let now_ms = 1_796_953_200_000i64;
+    let sessions = r#"{
+      "location": {"directory": "/w"},
+      "data": [
+        {"id":"ses_ok","outcome":"succeeded","model":{"id":"muse-ember-1.1-free","providerID":"opencode"},"time":{"created":1,"updated":1796953190000}},
+        {"id":"ses_paid","outcome":"failed","model":{"id":"kimi-for-coding","providerID":"kimi-code-plan-global"},"time":{"created":1,"updated":1796953190000}},
+        {"id":"ses_old","outcome":"failed","model":{"id":"muse-ember-1.1-free","providerID":"opencode"},"time":{"created":1,"updated":1796000000000}},
+        {"id":"ses_bad/../id","outcome":"failed","model":{"id":"muse-ember-1.1-free","providerID":"opencode"},"time":{"created":1,"updated":1796953190000}},
+        {"id":"ses_failed_1","outcome":"failed","model":{"id":"muse-ember-1.1-free","providerID":"opencode"},"time":{"created":1,"updated":1796953190000}}
+      ]
+    }"#;
+    assert_eq!(
+        parse_failed_free_sessions(sessions, now_ms).unwrap(),
+        vec!["ses_failed_1".to_string()]
+    );
+    assert!(parse_failed_free_sessions("{bad", now_ms).is_err());
+
+    // Real 2026-12-11 shape: 01:38:24.063Z + retryAfterMs(22h32m) -> 2026-12-12T00:10:24Z.
+    let messages = r#"{
+      "location": {"directory": "/w"},
+      "data": [
+        {"id":"m1","type":"user","time":{"created":1796953000000},"content":[{"type":"text","text":"secret prompt must not be read"}]},
+        {"id":"m2","type":"idle","outcome":"failed","time":{"created":1796953104063},"error":{"type":"provider.free-limit","status":429,"message":"Free usage limit reached","retryAfterMs":81120000,"response":{"body":"{\"error\":{\"type\":\"FreeUsageLimitError\"}}"}}}
+      ]
+    }"#;
+    let limit = parse_free_limit_from_messages(messages).expect("429 detected");
+    assert_eq!(limit.resets_at_unix, 1_797_034_224);
+
+    // Non-429 idle failure is NOT a free-limit signal.
+    let other = r#"{"data":[{"id":"m3","type":"idle","outcome":"failed","time":{"created":1796953104063},"error":{"type":"provider.auth","status":401}}]}"#;
+    assert_eq!(parse_free_limit_from_messages(other), None);
+
+    // Fallback reset lands on next 00:10 UTC.
+    assert_eq!(fallback_free_reset_unix(1_797_277_200), 1_797_293_400); // 19:40Z -> 00:10Z next day
+    assert_eq!(fallback_free_reset_unix(1_797_293_300), 1_797_293_400); // 00:08:20Z -> 00:10Z same day
+    assert_eq!(fallback_free_reset_unix(1_797_293_400), 1_797_379_800); // 00:10Z -> next day
 }

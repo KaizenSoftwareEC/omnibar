@@ -49,7 +49,11 @@
     "consoleBudget": "Presupuesto Console restante",
     "openCodeTokensToday": "Tokens hoy",
     "openCodeTokens7d": "Tokens (7 días)",
-    "openCodeCost7d": "Costo (7 días)"
+    "openCodeCost7d": "Costo (7 días)",
+    "openCodeFreeTokensToday": "Modelos gratuitos · tokens hoy",
+    "openCodeFreeTokens7d": "Modelos gratuitos · tokens (7 días)",
+    "openCodePromptsToday": "Peticiones hoy",
+    "openCodePrompts7d": "Peticiones (7 días)"
   },
   "stats": {
     "title": "Tendencia 24h",
@@ -291,7 +295,8 @@
     "loginKimi": "Toca Iniciar sesión en Ajustes, o pega tu clave de acceso de Kimi.",
     "loginAntigravity": "Toca Iniciar sesión en Ajustes para entrar con Google, o pega tu clave de acceso.",
     "loginOpenCode": "Detecta OpenCode en Ajustes → Proveedores → Agregar → Local.",
-    "openCodeStatsOnly": "Sin sesión de OpenCode Console: mostrando solo el consumo local.",
+    "openCodeFreeQuotaUnavailable": "Cuota restante de modelos gratuitos: No disponible (OpenCode no publica el contador).",
+    "openCodeFreeLimited": "Límite gratuito alcanzado (HTTP 429) · Se reinicia a las {{time}} · Cuota restante: No disponible",
     "openCodeWslStopped": "La distro de WSL está apagada. Mostrando el último dato disponible.",
     "openCodeUnavailable": "OpenCode no respondió en local. Mostrando el último dato disponible.",
     "sessionExpired": "Tu sesión expiró. Inicia sesión de nuevo desde Ajustes.",
