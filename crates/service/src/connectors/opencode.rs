@@ -168,6 +168,57 @@ enum OpencodeRunner {
     Wsl { distro: String, mode: WslMode },
 }
 
+/// Strict allowlist for arguments forwarded through `wsl.exe` (whose outer
+/// shell expands `$@` unquoted). Spaces, quotes, `$`, backticks and shell
+/// separators are rejected outright.
+fn wsl_safe_arg(arg: &str) -> bool {
+    !arg.is_empty()
+        && arg.chars().count() <= 256
+        && arg.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '?' | '=' | ':' | ',')
+        })
+}
+
+/// Build the `wsl.exe` argv for one OpenCode invocation.
+///
+/// Windows `wsl.exe` strips single quotes and mangles nested double quotes,
+/// so the `-c` script MUST be wrapped in single quotes and contain NO inner
+/// double quotes (`sh -c 'exec $HOME/.opencode/bin/opencode $@' sh ...`).
+/// Verified live against Windows `wsl.exe` from `cmd.exe`.
+fn wsl_opencode_argv(distro: &str, mode: WslMode, args: &[&str]) -> Result<Vec<String>, String> {
+    if !wsl_safe_arg(distro) || args.iter().any(|a| !wsl_safe_arg(a)) {
+        return Err("unsafe wsl argument".to_string());
+    }
+    let mut argv = vec!["-d".to_string(), distro.to_string(), "--".to_string()];
+    match mode {
+        WslMode::Direct => {
+            argv.push("opencode".to_string());
+            argv.extend(args.iter().map(|s| (*s).to_string()));
+        }
+        WslMode::HomeBin => {
+            argv.extend([
+                "sh".to_string(),
+                "-c".to_string(),
+                "'exec $HOME/.opencode/bin/opencode $@'".to_string(),
+                "sh".to_string(),
+            ]);
+            argv.extend(args.iter().map(|s| (*s).to_string()));
+        }
+        WslMode::LoginShell => {
+            // `bash -lc` reads `~/.bashrc`, where OpenCode's installer and
+            // npm/bun shims add their bin directories (`sh` may be dash).
+            argv.extend([
+                "bash".to_string(),
+                "-lc".to_string(),
+                "'exec opencode $@'".to_string(),
+                "sh".to_string(),
+            ]);
+            argv.extend(args.iter().map(|s| (*s).to_string()));
+        }
+    }
+    Ok(argv)
+}
+
 impl OpencodeRunner {
     async fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
         match self {
@@ -175,32 +226,7 @@ impl OpencodeRunner {
                 run_command(bin.clone(), args.iter().map(|s| (*s).to_string()).collect()).await
             }
             Self::Wsl { distro, mode } => {
-                let mut argv = vec!["-d".to_string(), distro.clone(), "--".to_string()];
-                match mode {
-                    WslMode::Direct => {
-                        argv.push("opencode".to_string());
-                        argv.extend(args.iter().map(|s| (*s).to_string()));
-                    }
-                    WslMode::HomeBin | WslMode::LoginShell => {
-                        // Fixed script; arguments arrive as positional params
-                        // (`"$@"`) so no argument touches shell syntax.
-                        let script = match mode {
-                            WslMode::HomeBin => "exec \"$HOME/.opencode/bin/opencode\" \"$@\"",
-                            _ => "exec opencode \"$@\"",
-                        };
-                        argv.extend([
-                            "sh".to_string(),
-                            if *mode == WslMode::LoginShell {
-                                "-lc".to_string()
-                            } else {
-                                "-c".to_string()
-                            },
-                            script.to_string(),
-                            "sh".to_string(),
-                        ]);
-                        argv.extend(args.iter().map(|s| (*s).to_string()));
-                    }
-                }
+                let argv = wsl_opencode_argv(distro, *mode, args)?;
                 run_command(PathBuf::from("wsl.exe"), argv).await
             }
         }
@@ -315,7 +341,7 @@ async fn resolve_wsl_db_path(distro: &str) -> Option<PathBuf> {
         "--".to_string(),
         "sh".to_string(),
         "-c".to_string(),
-        "printf %s \"${OPENCODE_DB:-${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db}\""
+        "'printf %s ${OPENCODE_DB:-${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db}'"
             .to_string(),
     ];
     let bytes = run_command(PathBuf::from("wsl.exe"), argv).await.ok()?;
@@ -551,6 +577,33 @@ mod tests {
     }
 
     #[test]
+    fn wsl_argv_uses_single_quoted_scripts_without_inner_double_quotes() {
+        for mode in [WslMode::HomeBin, WslMode::LoginShell] {
+            let argv =
+                wsl_opencode_argv("Ubuntu", mode, &["stats", "--json", "--days", "1"]).unwrap();
+            let script = &argv[5];
+            assert!(
+                script.starts_with('\'') && script.ends_with('\''),
+                "script must be single-quoted for wsl.exe: {script}"
+            );
+            let inner = &script[1..script.len() - 1];
+            assert!(
+                !inner.contains('"'),
+                "inner double quotes get mangled by wsl.exe: {inner}"
+            );
+            assert!(!inner.contains("\"$@\""));
+        }
+        assert!(wsl_opencode_argv("Ubuntu", WslMode::HomeBin, &["stats; rm -rf /"]).is_err());
+        assert!(wsl_opencode_argv("Ubuntu", WslMode::HomeBin, &["$(whoami)"]).is_err());
+        assert!(wsl_opencode_argv("Ubuntu", WslMode::HomeBin, &["a b"]).is_err());
+        assert!(wsl_opencode_argv("Ubuntu", WslMode::HomeBin, &["\"/api\""]).is_err());
+        assert!(wsl_opencode_argv("Ubuntu", WslMode::HomeBin, &["/api/session?limit=30"]).is_ok());
+        assert!(
+            wsl_opencode_argv("Ubuntu", WslMode::HomeBin, &["/api/session/ses_1/message"]).is_ok()
+        );
+    }
+
+    #[test]
     fn generated_account_ids_match_vault_allowlist() {
         let mut seen = HashSet::new();
         for _ in 0..32 {
@@ -681,7 +734,7 @@ fi
         let fake_wsl = fake_bin.join("wsl.exe");
         std::fs::write(
             &fake_wsl,
-            "#!/bin/sh\nwhile [ $# -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done\nshift\nPATH=/usr/bin:/bin exec \"$@\"\n",
+            "#!/bin/sh\nwhile [ $# -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done\nshift\nif [ \"$1\" = \"sh\" ] || [ \"$1\" = \"bash\" ]; then\n  shell=\"$1\"; flag=\"$2\"; raw=\"$3\"\n  script=$(printf '%s' \"$raw\" | sed \"s/^'//; s/'\\$//\")\n  shift 3\n  PATH=/usr/bin:/bin exec \"$shell\" \"$flag\" \"$script\" \"$@\"\nfi\nPATH=/usr/bin:/bin exec \"$@\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&fake_wsl, std::fs::Permissions::from_mode(0o755)).unwrap();
