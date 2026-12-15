@@ -248,7 +248,8 @@ fn window_entries(
     settings: &service::AppSettings,
 ) -> Vec<(String, f64, bool)> {
     if snap.windows.is_empty() {
-        return vec![(String::new(), 100.0, false)];
+        let limited = matches!(snap.status, core::SnapshotStatus::RateLimited { .. });
+        return vec![(String::new(), 100.0, limited)];
     }
     snap.windows
         .iter()
@@ -852,6 +853,30 @@ mod tests {
         snap.provider = provider;
         snap.account_label = label.map(|l| l.to_string());
         snap
+    }
+
+    #[test]
+    fn windowless_rate_limited_snapshot_marks_fallback_bar_critical() {
+        let mut s = snap(vec![]);
+        assert_eq!(
+            super::window_bars(
+                &s,
+                &core::alerts::AlertConfig::default(),
+                &settings_for("classic")
+            ),
+            vec![(100.0, false)]
+        );
+        s.status = SnapshotStatus::RateLimited {
+            retry_after_secs: Some(600),
+        };
+        assert_eq!(
+            super::window_bars(
+                &s,
+                &core::alerts::AlertConfig::default(),
+                &settings_for("classic")
+            ),
+            vec![(100.0, true)]
+        );
     }
 
     #[test]

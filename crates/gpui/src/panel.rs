@@ -63,6 +63,32 @@ fn balance_unit_key(currency: &str) -> Option<&'static str> {
     }
 }
 
+/// Presentational state for OpenCode's free-lane daily limit track.
+/// Rendered with the exact quota-bar geometry without fabricating a
+/// `QuotaWindow` (so history, pace and alerts never see fake percentages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OpenCodeLimitBar {
+    limited: bool,
+    resets_at_unix: Option<i64>,
+}
+
+fn open_code_limit_bar(snap: &ProviderSnapshot) -> Option<OpenCodeLimitBar> {
+    if snap.provider != ProviderId::OpenCode || !snap.windows.is_empty() {
+        return None;
+    }
+    match snap.status {
+        SnapshotStatus::RateLimited { .. } => Some(OpenCodeLimitBar {
+            limited: true,
+            resets_at_unix: snap.detail_value,
+        }),
+        SnapshotStatus::Ok | SnapshotStatus::Unavailable => Some(OpenCodeLimitBar {
+            limited: false,
+            resets_at_unix: None,
+        }),
+        _ => None,
+    }
+}
+
 /// Compact display for large local token counters (e.g. `1.95M`, `43.2k`)
 /// while leaving currency balances untouched.
 fn format_balance_amount(amount: f64, currency: &str) -> String {
@@ -446,6 +472,74 @@ impl PanelView {
             );
         }
 
+        let limit_bar = open_code_limit_bar(snap);
+        if let Some(bar) = limit_bar.filter(|_| !compact) {
+            let mut label_row = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().child(self.locales.t(&self.lang, "panel.freeDailyLimit")));
+            if bar.limited {
+                if let Some(resets) = bar.resets_at_unix {
+                    let caption = if settings.reset_format == "clock" {
+                        self.locales.t_repl(
+                            &self.lang,
+                            "panel.resetAt",
+                            &[("when", &clock_hhmm(resets))],
+                        )
+                    } else {
+                        let diff = (resets - service::now_unix()).max(0);
+                        self.locales.t_repl(
+                            &self.lang,
+                            "panel.resetIn",
+                            &[("when", &countdown_text(diff))],
+                        )
+                    };
+                    label_row =
+                        label_row.child(div().text_xs().text_color(rgb(t.text_dim)).child(caption));
+                }
+            }
+            let right_key = if bar.limited {
+                "panel.freeLimitReached"
+            } else {
+                "panel.freeQuotaUnavailable"
+            };
+            let right_color = if bar.limited { t.critical } else { t.text_dim };
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_sm()
+                            .child(label_row)
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_color(rgb(right_color))
+                                    .child(self.locales.t(&self.lang, right_key)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(BAR_TRACK_PX))
+                            .h(px(bar_h))
+                            .rounded_full()
+                            .bg(rgb(t.bar_track))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(px(if bar.limited { BAR_TRACK_PX } else { 0.0 }))
+                                    .rounded_full()
+                                    .bg(rgb(t.critical)),
+                            ),
+                    ),
+            );
+        }
+
         if settings.show_balances && !compact {
             for balance in &snap.balances {
                 let label = if balance.label.starts_with("balance.") {
@@ -460,38 +554,41 @@ impl PanelView {
                 body = body.child(
                     div()
                         .flex()
-                        .gap_1()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
                         .text_sm()
-                        .text_color(rgb(t.text_dim))
-                        .child(div().child(format!("{label}:")))
+                        .child(div().text_color(rgb(t.text_dim)).child(label))
                         .child(
                             div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
                                 .font_family(mono.clone())
-                                .child(format_balance_amount(balance.amount, &balance.currency)),
-                        )
-                        .child(div().child(unit)),
+                                .child(format_balance_amount(balance.amount, &balance.currency))
+                                .child(div().text_xs().text_color(rgb(t.text_dim)).child(unit)),
+                        ),
                 );
             }
         }
 
         // `detail` may carry an i18n key (translated via the shared
         // locales); expired-session copy is user-facing, never a secret.
-        // OpenCode also shows its `Ok` hint when no Console session exists.
-        if !compact
-            && (!matches!(snap.status, SnapshotStatus::Ok) || snap.provider == ProviderId::OpenCode)
-        {
+        // OpenCode also shows its `Ok` hint when no Console session exists;
+        // an active free-limit 429 is already conveyed by the limit bar.
+        let show_detail = if limit_bar.is_some_and(|b| b.limited) {
+            false
+        } else {
+            !matches!(snap.status, SnapshotStatus::Ok) || snap.provider == ProviderId::OpenCode
+        };
+        if !compact && show_detail {
             if let Some(detail) = &snap.detail {
-                let mut text = if detail.starts_with("detail.") {
+                let text = if detail.starts_with("detail.") {
                     self.locales.t(&self.lang, detail)
                 } else {
                     detail.clone()
                 };
-                if detail == "detail.openCodeFreeLimited" {
-                    if let Some(reset_unix) = snap.detail_value {
-                        text = text.replace("{{time}}", &clock_hhmm(reset_unix));
-                    }
-                }
-                body = body.child(div().text_sm().text_color(rgb(t.text_dim)).child(text));
+                body = body.child(div().text_xs().text_color(rgb(t.text_dim)).child(text));
             }
         }
         body
@@ -2098,7 +2195,58 @@ pub(crate) fn panel_entity(
 
 #[cfg(test)]
 mod tests {
-    use super::{balance_unit_key, countdown_text, format_balance_amount, utc_hhmm};
+    use super::{
+        balance_unit_key, countdown_text, format_balance_amount, open_code_limit_bar, utc_hhmm,
+    };
+    use core::{ProviderId, ProviderSnapshot, SnapshotStatus};
+
+    fn oc_snap(status: SnapshotStatus, detail_value: Option<i64>) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider: ProviderId::OpenCode,
+            account_id: "acc-1".into(),
+            account_label: None,
+            auth_method: Some("local".into()),
+            plan: None,
+            windows: vec![],
+            balances: vec![],
+            status,
+            fetched_at_unix: 0,
+            stale: false,
+            detail: None,
+            detail_value,
+        }
+    }
+
+    #[test]
+    fn open_code_limit_bar_renders_track_only_for_windowless_local_states() {
+        let normal = open_code_limit_bar(&oc_snap(SnapshotStatus::Ok, None)).unwrap();
+        assert!(!normal.limited);
+        assert_eq!(normal.resets_at_unix, None);
+
+        let limited = open_code_limit_bar(&oc_snap(
+            SnapshotStatus::RateLimited {
+                retry_after_secs: Some(600),
+            },
+            Some(1_797_293_400),
+        ))
+        .unwrap();
+        assert!(limited.limited);
+        assert_eq!(limited.resets_at_unix, Some(1_797_293_400));
+
+        let mut with_windows = oc_snap(SnapshotStatus::Ok, None);
+        with_windows.windows.push(core::QuotaWindow {
+            id: "5h".into(),
+            label: "window.5h".into(),
+            used_percent: 10.0,
+            resets_at_unix: None,
+            window_seconds: Some(18_000),
+        });
+        assert_eq!(open_code_limit_bar(&with_windows), None);
+        assert_eq!(
+            open_code_limit_bar(&oc_snap(SnapshotStatus::AuthRequired, None)),
+            None
+        );
+    }
 
     #[test]
     fn balance_units_map_tokens_and_prompts_to_locale_keys() {
