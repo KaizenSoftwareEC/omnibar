@@ -30,6 +30,10 @@ cargo clippy -p core --all-targets -- -D warnings
 cargo build --release --manifest-path crates/gpui/Cargo.toml --target x86_64-pc-windows-msvc
 ```
 
+> The release profile uses fat LTO + `opt-level = "s"` (see the workspace
+> `Cargo.toml`), so a from-scratch release build takes several minutes
+> instead of seconds; incremental debug/check builds are unaffected.
+
 ## Build the portable package (.zip)
 
 ```powershell
