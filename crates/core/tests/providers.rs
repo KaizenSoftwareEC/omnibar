@@ -202,6 +202,10 @@ fn antigravity_real_groups_map_to_model_labels() {
     // ids keep the group prefix (history/pace keying unchanged).
     assert_eq!(snap.windows[2].id, "Claude and GPT models:3p-weekly");
     assert!((snap.windows[2].used_percent - 100.0).abs() < 1e-6);
+    // Window durations let the detail daily chart pick weekly over 5h.
+    assert_eq!(snap.windows[0].window_seconds, Some(7 * 86_400));
+    assert_eq!(snap.windows[1].window_seconds, Some(5 * 3_600));
+    assert_eq!(snap.windows[2].window_seconds, Some(7 * 86_400));
 }
 
 #[test]

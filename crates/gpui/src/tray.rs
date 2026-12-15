@@ -60,7 +60,7 @@ fn load_icon(red: bool) -> Icon {
 
 fn tooltip(shell: &Shell) -> String {
     let lang = current_settings(&shell.service).language;
-    let locales = crate::i18n::Locales::load();
+    let locales = crate::i18n::Locales::shared();
     let title = locales.t(&lang, "app.title");
     let cached: Vec<_> = shell
         .service
@@ -166,7 +166,7 @@ mod tests {
 
 fn build_menu(shell: &Shell) -> Menu {
     let lang = current_settings(&shell.service).language;
-    let locales = crate::i18n::Locales::load();
+    let locales = crate::i18n::Locales::shared();
     let menu = Menu::new();
     let widget_open = shell.widget.lock().map(|g| g.is_some()).unwrap_or(false);
     let _ = menu.append(&menu_item("panel", locales.t(&lang, "tray.panel")));

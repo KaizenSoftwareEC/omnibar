@@ -82,8 +82,18 @@ pub fn parse_antigravity_quota(
             } else {
                 format!("{group_name}:{bucket_id}")
             };
-            snap.windows
-                .push(window(&id, &label, (1.0 - remaining) * 100.0, reset, None));
+            let window_seconds = match kind {
+                Some("Weekly") => Some(7 * 86_400),
+                Some("FiveHour") => Some(5 * 3_600),
+                _ => None,
+            };
+            snap.windows.push(window(
+                &id,
+                &label,
+                (1.0 - remaining) * 100.0,
+                reset,
+                window_seconds,
+            ));
         }
     }
     if snap.windows.is_empty() {

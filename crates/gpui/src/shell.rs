@@ -1337,7 +1337,9 @@ pub(crate) fn evaluate_and_dispatch_alerts(
         };
         snaps
             .iter()
-            .flat_map(|s| core::pace::compute_pace(s, samples, now))
+            .flat_map(|s| {
+                core::pace::compute_pace_in_tz(s, samples, now, service::local_utc_offset_secs(now))
+            })
             .collect()
     };
     let mut events = Vec::new();

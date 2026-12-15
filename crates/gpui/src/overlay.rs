@@ -21,7 +21,7 @@ impl Render for OverlayView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = current_settings(&self.shell.service);
         let t = crate::themes::theme_tokens(&settings.theme);
-        let locales = crate::i18n::Locales::load();
+        let locales = crate::i18n::Locales::shared();
         div()
             .size_full()
             .bg(rgb(t.surface))

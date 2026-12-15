@@ -76,6 +76,13 @@ pub struct AppState {
     /// loadCodeAssist call would otherwise double every Antigravity
     /// refresh for a label that changes on plan upgrades only.
     pub plan_cache: Mutex<HashMap<String, (std::time::Instant, String)>>,
+    /// Latest 7-day per-model token shares per local OpenCode account_id
+    /// (in-memory only; already parsed during `fetch_local_snapshot`).
+    pub opencode_model_cache:
+        Mutex<HashMap<String, Vec<core::connectors::opencode::OpenCodeModelShare>>>,
+    /// Latest 24h hourly + 7d daily OpenCode token buckets per account_id.
+    pub opencode_series_cache:
+        Mutex<HashMap<String, core::connectors::opencode::OpenCodeUsageSeries>>,
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +157,37 @@ pub(crate) fn record_samples(state: &AppState, snap: &ProviderSnapshot) {
             let _ = f.write_all(body.as_bytes());
         }
     }
+}
+
+/// Serialize samples to the on-disk JSONL body (one line per sample).
+fn history_body(samples: &[UsageSample]) -> String {
+    let mut body = String::new();
+    for s in samples {
+        if let Ok(line) = serde_json::to_string(s) {
+            body.push_str(&line);
+            body.push('\n');
+        }
+    }
+    body
+}
+
+/// True when the pruned samples serialize to less than 80% of the original
+/// file bytes (expired/collapsed lines are more than 20% dead weight).
+fn history_needs_compaction(original_bytes: usize, kept: &[UsageSample]) -> bool {
+    if original_bytes == 0 {
+        return false;
+    }
+    history_body(kept).len() * 100 < original_bytes * 80
+}
+
+/// Replace the history file atomically (temp file + rename) so a crash
+/// mid-rewrite cannot lose the retained samples.
+fn rewrite_history_file(path: &Path, samples: &[UsageSample]) -> std::io::Result<()> {
+    let mut tmp_os = path.as_os_str().to_owned();
+    tmp_os.push(".tmp");
+    let tmp_path = PathBuf::from(tmp_os);
+    std::fs::write(&tmp_path, history_body(samples))?;
+    std::fs::rename(&tmp_path, path)
 }
 
 /// Whether a non-empty credential entry exists for an account. Shared
@@ -255,6 +293,8 @@ impl AppState {
             fetch_cache: Mutex::new(None),
             expiry_cache: Mutex::new(None),
             plan_cache: Mutex::new(HashMap::new()),
+            opencode_model_cache: Mutex::new(HashMap::new()),
+            opencode_series_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -290,10 +330,20 @@ impl AppState {
         if let Ok(mut slot) = self.history_path.lock() {
             *slot = Some(history_path.clone());
         }
+        let mut original_len = 0usize;
+        let mut kept: Vec<UsageSample> = Vec::new();
         if let Ok(mut slot) = self.history.lock() {
             let content = std::fs::read_to_string(&history_path).unwrap_or_default();
+            original_len = content.len();
             *slot = parse_history_lines(&content);
             prune_old(&mut slot, now_unix(), 30 * 86_400);
+            kept = (*slot).clone();
+        }
+        // Pruning above only shrinks memory; compact the append-only file
+        // when expired/collapsed lines exceed 20% of it, or startup reads
+        // would keep re-parsing dead lines forever.
+        if history_needs_compaction(original_len, &kept) {
+            let _ = rewrite_history_file(&history_path, &kept);
         }
         // Seed last-known-good snapshots from persisted history so the
         // panel/widget show the user's providers immediately at launch
@@ -533,5 +583,92 @@ mod tests {
         let content = std::fs::read_to_string(&path).unwrap();
         assert_eq!(content.lines().count(), 1, "content: {content}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_compacts_history_file_when_pruned_content_shrinks_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "omnibar-compact-test-{}-{}",
+            std::process::id(),
+            now_unix()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = now_unix();
+        let old_at = now - 40 * 86_400;
+        let mut lines = String::new();
+        let mut push = |used: f64, at: i64| {
+            lines.push_str(
+                &serde_json::json!({"provider":"kimi","account_id":"default","window_id":"5h","window_label":"window.5h","used_percent":used,"sampled_at_unix":at})
+                    .to_string(),
+            );
+            lines.push('\n');
+        };
+        push(99.0, old_at); // pruned by 30-day retention
+        push(10.0, now - 300);
+        push(12.0, now - 241); // collapses into previous (<60s apart)
+        push(44.0, now - 120);
+        std::fs::write(dir.join("history.jsonl"), &lines).unwrap();
+
+        let state = AppState::new();
+        state.load_from_config_dir(&dir);
+
+        let in_memory = state.history.lock().unwrap().clone();
+        assert_eq!(in_memory.len(), 2);
+        let content = std::fs::read_to_string(dir.join("history.jsonl")).unwrap();
+        assert!(
+            !content.contains(&old_at.to_string()),
+            "expired sample must be compacted away: {content}"
+        );
+        assert_eq!(parse_history_lines(&content).len(), 2);
+        assert!(!dir.join("history.jsonl.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_keeps_fresh_history_file_untouched() {
+        let dir = std::env::temp_dir().join(format!(
+            "omnibar-keep-test-{}-{}",
+            std::process::id(),
+            now_unix()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = now_unix();
+        let mut lines = String::new();
+        for (used, at) in [(10.0, now - 180), (44.0, now - 60)] {
+            lines.push_str(
+                &serde_json::json!({"provider":"kimi","account_id":"default","window_id":"5h","window_label":"window.5h","used_percent":used,"sampled_at_unix":at})
+                    .to_string(),
+            );
+            lines.push('\n');
+        }
+        std::fs::write(dir.join("history.jsonl"), &lines).unwrap();
+
+        let state = AppState::new();
+        state.load_from_config_dir(&dir);
+
+        assert_eq!(
+            std::fs::read_to_string(dir.join("history.jsonl")).unwrap(),
+            lines
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn history_compaction_threshold_is_twenty_percent_dead() {
+        let sample = |used: f64, at: i64| UsageSample {
+            provider: ProviderId::Kimi,
+            account_id: "default".to_string(),
+            window_id: "5h".to_string(),
+            window_label: "window.5h".to_string(),
+            used_percent: used,
+            sampled_at_unix: at,
+        };
+        let kept = vec![sample(10.0, 100_000), sample(44.0, 100_200)];
+        let kept_len = history_body(&kept).len();
+        assert!(!history_needs_compaction(kept_len, &kept));
+        assert!(history_needs_compaction(kept_len * 2, &kept));
+        assert!(!history_needs_compaction(0, &kept));
     }
 }

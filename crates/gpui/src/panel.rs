@@ -19,34 +19,309 @@ const BAR_TRACK_PX: f32 = 320.0 - 24.0 - 24.0;
 /// Panel window width; pager pages are exactly one window wide.
 const PANEL_PAGE_W_PX: f32 = 320.0;
 
-pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
-    // Brand marks are vendored SVGs (assets/providers/, same artwork the
-    // Tauri shell inlined): decoded once via resvg, authored fills kept.
-    // A fresh Arc<Image> per call would defeat the renderer's cache and
-    // re-decode on every frame.
-    static ANTIGRAVITY: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
-        std::sync::OnceLock::new();
-    static CLAUDE: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
-    static CODEX: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
-    static KIMI: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
-    let (bytes, cache): (&[u8], &std::sync::OnceLock<std::sync::Arc<gpui::Image>>) = match id {
-        ProviderId::Antigravity => (
-            include_bytes!("../assets/providers/antigravity.svg"),
-            &ANTIGRAVITY,
-        ),
-        ProviderId::Claude => (include_bytes!("../assets/providers/claude.svg"), &CLAUDE),
-        ProviderId::Codex => (include_bytes!("../assets/providers/codex.svg"), &CODEX),
-        ProviderId::Kimi => (include_bytes!("../assets/providers/kimi.svg"), &KIMI),
+pub(crate) fn provider_icon(id: ProviderId, text_color: u32) -> gpui::AnyElement {
+    // All provider SVGs share a 24x24 canvas with an 18-unit visible height
+    // centered at y=12. Full-color brand marks use resvg via `img()` (cached
+    // Arc<Image>); monochrome marks (Kimi's K, OpenCode) use GPUI's tintable
+    // `svg()` alpha mask so `currentColor` follows the theme's text token
+    // instead of baking to black on dark backgrounds.
+    match id {
+        ProviderId::Antigravity | ProviderId::Claude | ProviderId::Codex => {
+            static ANTIGRAVITY: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
+                std::sync::OnceLock::new();
+            static CLAUDE: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
+                std::sync::OnceLock::new();
+            static CODEX: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
+                std::sync::OnceLock::new();
+            let (bytes, cache): (&[u8], &std::sync::OnceLock<std::sync::Arc<gpui::Image>>) =
+                match id {
+                    ProviderId::Antigravity => (
+                        include_bytes!("../assets/providers/antigravity.svg"),
+                        &ANTIGRAVITY,
+                    ),
+                    ProviderId::Claude => {
+                        (include_bytes!("../assets/providers/claude.svg"), &CLAUDE)
+                    }
+                    ProviderId::Codex => (include_bytes!("../assets/providers/codex.svg"), &CODEX),
+                    _ => unreachable!(),
+                };
+            let image = cache.get_or_init(|| {
+                std::sync::Arc::new(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Svg,
+                    bytes.to_vec(),
+                ))
+            });
+            gpui::img(gpui::ImageSource::Image(image.clone()))
+                .w(px(16.0))
+                .h(px(16.0))
+                .into_any_element()
+        }
+        ProviderId::Kimi => div()
+            .relative()
+            .w(px(16.0))
+            .h(px(16.0))
+            .child(
+                gpui::svg()
+                    .data(include_bytes!("../assets/providers/kimi.svg"))
+                    .size(px(16.0))
+                    .text_color(rgb(text_color)),
+            )
+            .child(
+                gpui::svg()
+                    .data(include_bytes!("../assets/providers/kimi-dot.svg"))
+                    .size(px(16.0))
+                    .text_color(rgb(0x1783ff))
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0)),
+            )
+            .into_any_element(),
+        ProviderId::OpenCode => gpui::svg()
+            .data(include_bytes!("../assets/providers/opencode.svg"))
+            .size(px(16.0))
+            .text_color(rgb(text_color))
+            .into_any_element(),
+    }
+}
+
+/// Locale key for non-currency balance units (tokens / prompts).
+fn balance_unit_key(currency: &str) -> Option<&'static str> {
+    match currency {
+        "tokens" => Some("balance.unitTokens"),
+        "prompts" => Some("balance.unitPrompts"),
+        _ => None,
+    }
+}
+
+/// Presentational state for OpenCode's free-lane daily limit track.
+/// Rendered with the exact quota-bar geometry without fabricating a
+/// `QuotaWindow` (so history, pace and alerts never see fake percentages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OpenCodeLimitBar {
+    limited: bool,
+    resets_at_unix: Option<i64>,
+}
+
+fn open_code_limit_bar(snap: &ProviderSnapshot) -> Option<OpenCodeLimitBar> {
+    if snap.provider != ProviderId::OpenCode || !snap.windows.is_empty() {
+        return None;
+    }
+    match snap.status {
+        SnapshotStatus::RateLimited { .. } => Some(OpenCodeLimitBar {
+            limited: true,
+            resets_at_unix: snap.detail_value,
+        }),
+        SnapshotStatus::Ok | SnapshotStatus::Unavailable => Some(OpenCodeLimitBar {
+            limited: false,
+            resets_at_unix: None,
+        }),
+        _ => None,
+    }
+}
+
+/// Compact display for large local token counters (e.g. `1.95M`, `43.2k`)
+/// while leaving currency balances untouched.
+fn format_balance_amount(amount: f64, currency: &str) -> String {
+    if currency == "tokens" && amount.is_finite() && amount >= 10_000.0 {
+        let (divisor, suffix) = if amount >= 1_000_000_000.0 {
+            (1_000_000_000.0, "B")
+        } else if amount >= 1_000_000.0 {
+            (1_000_000.0, "M")
+        } else {
+            (1_000.0, "k")
+        };
+        let scaled = format!("{:.2}", amount / divisor);
+        let trimmed = scaled.trim_end_matches('0').trim_end_matches('.');
+        return format!("{trimmed}{suffix}");
+    }
+    format!("{amount}")
+}
+
+/// Short single-line axis tick for daily token bars (`482k`, `135M`, `1.2B`)
+/// so values never wrap mid-number inside narrow bar columns.
+fn format_chart_token_tick(tokens: u64) -> String {
+    let n = tokens as f64;
+    if tokens >= 10_000_000_000 {
+        format!("{:.0}B", n / 1_000_000_000.0)
+    } else if tokens >= 1_000_000_000 {
+        format!("{:.1}B", n / 1_000_000_000.0)
+    } else if tokens >= 1_000_000 {
+        format!("{:.0}M", n / 1_000_000.0)
+    } else if tokens >= 10_000 {
+        format!("{:.0}k", n / 1_000.0)
+    } else {
+        format!("{tokens}")
+    }
+}
+
+/// Pick the window shown by "Cambio de uso (7 días)": prefer weekly windows
+/// over session/other, and among ties pick the one with real 7-day usage
+/// (e.g. Antigravity's used Gemini weekly over an unused Claude/GPT weekly).
+fn select_daily_window<'a>(
+    windows: &[&'a core::QuotaWindow],
+    samples: &[core::history::UsageSample],
+    provider: ProviderId,
+    account_id: &str,
+    now: i64,
+    utc_offset_secs: i32,
+) -> Option<(&'a core::QuotaWindow, Vec<core::history::DayDelta>)> {
+    let rank = |w: &core::QuotaWindow| match core::alerts::classify_window(&w.id, w.window_seconds)
+    {
+        core::alerts::WindowKind::Weekly => 2u8,
+        core::alerts::WindowKind::Other => 1,
+        core::alerts::WindowKind::Session => 0,
     };
-    let image = cache.get_or_init(|| {
-        std::sync::Arc::new(gpui::Image::from_bytes(
-            gpui::ImageFormat::Svg,
-            bytes.to_vec(),
-        ))
-    });
-    gpui::img(gpui::ImageSource::Image(image.clone()))
-        .w(px(16.0))
-        .h(px(16.0))
+    windows
+        .iter()
+        .map(|&w| {
+            let deltas = core::history::daily_deltas_in_tz(
+                samples,
+                provider,
+                account_id,
+                &w.id,
+                now,
+                utc_offset_secs,
+            );
+            let total_cents: i64 = deltas
+                .iter()
+                .map(|d| (d.delta_percent * 100.0).round() as i64)
+                .sum();
+            (w, deltas, total_cents)
+        })
+        .max_by(|a, b| {
+            (rank(a.0), a.2, std::cmp::Reverse(&a.0.id)).cmp(&(
+                rank(b.0),
+                b.2,
+                std::cmp::Reverse(&b.0.id),
+            ))
+        })
+        .map(|(w, deltas, _)| (w, deltas))
+}
+
+fn mix_bytes(h: &mut u64, bytes: &[u8]) {
+    for b in bytes {
+        *h ^= u64::from(*b);
+        *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+}
+
+fn mix_u64(h: &mut u64, v: u64) {
+    mix_bytes(h, &v.to_le_bytes());
+}
+
+/// Cheap deterministic fingerprint (FNV-1a style) of one account's samples:
+/// any append, collapse, or value change flips it.
+fn history_fingerprint(
+    samples: &[core::history::UsageSample],
+    provider: ProviderId,
+    account_id: &str,
+) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    mix_bytes(&mut h, provider.vault_id().as_bytes());
+    mix_bytes(&mut h, account_id.as_bytes());
+    let mut n = 0u64;
+    for s in samples {
+        if s.provider == provider && s.account_id == account_id {
+            n += 1;
+            mix_bytes(&mut h, s.window_id.as_bytes());
+            mix_u64(&mut h, s.sampled_at_unix as u64);
+            mix_u64(&mut h, s.used_percent.to_bits());
+        }
+    }
+    mix_u64(&mut h, n);
+    h
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DetailCacheKey {
+    provider: ProviderId,
+    account_id: String,
+    hist_sig: u64,
+    snap_sig: u64,
+    settings_sig: u64,
+    now_sec: i64,
+    utc_offset_secs: i32,
+}
+
+fn detail_cache_key(
+    snap: &ProviderSnapshot,
+    settings: &service::AppSettings,
+    hist_sig: u64,
+    now_sec: i64,
+    utc_offset_secs: i32,
+) -> DetailCacheKey {
+    let mut snap_sig = 0xcbf2_9ce4_8422_2325u64;
+    mix_u64(&mut snap_sig, snap.fetched_at_unix as u64);
+    for w in &snap.windows {
+        mix_bytes(&mut snap_sig, w.id.as_bytes());
+        mix_u64(&mut snap_sig, w.used_percent.to_bits());
+        mix_u64(&mut snap_sig, w.resets_at_unix.unwrap_or(-1) as u64);
+        mix_u64(&mut snap_sig, w.window_seconds.unwrap_or(0));
+    }
+    let mut settings_sig = 0xcbf2_9ce4_8422_2325u64;
+    mix_u64(&mut settings_sig, u64::from(settings.widget_show_session));
+    mix_u64(&mut settings_sig, u64::from(settings.widget_show_weekly));
+    mix_u64(&mut settings_sig, u64::from(settings.widget_show_other));
+    mix_u64(&mut settings_sig, u64::from(settings.minimal_mode));
+    DetailCacheKey {
+        provider: snap.provider,
+        account_id: snap.account_id.clone(),
+        hist_sig,
+        snap_sig,
+        settings_sig,
+        now_sec,
+        utc_offset_secs,
+    }
+}
+
+/// Trend window ids (short first, then long; first two visible as fallback),
+/// the same pick the detail trend chart has always made.
+fn trend_window_ids(snap: &ProviderSnapshot, settings: &service::AppSettings) -> Vec<String> {
+    let is_long = |w: &core::QuotaWindow| {
+        (w.window_seconds.unwrap_or(0) >= 604_800)
+            || format!("{} {}", w.id, w.label)
+                .to_lowercase()
+                .contains("7d")
+            || format!("{} {}", w.id, w.label)
+                .to_lowercase()
+                .contains("week")
+    };
+    let is_short = |w: &core::QuotaWindow| {
+        w.window_seconds == Some(18_000)
+            || format!("{} {}", w.id, w.label)
+                .to_lowercase()
+                .contains("5h")
+            || format!("{} {}", w.id, w.label)
+                .to_lowercase()
+                .contains("session")
+    };
+    let visible_windows: Vec<&core::QuotaWindow> = snap
+        .windows
+        .iter()
+        .filter(|w| kind_visible(settings, w))
+        .collect();
+    let long = visible_windows.iter().find(|w| is_long(w)).copied();
+    let short = visible_windows
+        .iter()
+        .find(|w| Some(w.id.as_str()) != long.map(|l| l.id.as_str()) && is_short(w))
+        .copied();
+    let picked: Vec<&core::QuotaWindow> = [short, long].into_iter().flatten().collect();
+    let picked: Vec<&core::QuotaWindow> = if picked.is_empty() {
+        visible_windows.iter().take(2).copied().collect()
+    } else {
+        picked
+    };
+    picked.iter().map(|w| w.id.clone()).collect()
+}
+
+/// Memoized history-derived computations for one detail page render.
+#[derive(Clone)]
+struct DetailCalcs {
+    key: DetailCacheKey,
+    pace: Vec<core::pace::PaceReport>,
+    trend_window_ids: Vec<String>,
+    trend_points: Vec<Vec<(i64, f64)>>,
+    daily: Option<(String, Vec<core::history::DayDelta>)>,
 }
 
 /// Monochrome Material UI icons vendored in `assets/icons/` (Apache-2.0,
@@ -112,6 +387,10 @@ pub(crate) struct PanelView {
     /// as a release.
     panel_height: f32,
     page_anim: Option<PageAnim>,
+    /// Memoized pace/trend/daily computations for the open detail page,
+    /// keyed by history fingerprint + snapshot + settings + second, so the
+    /// 33 ms scene tick does not re-sort history or hold its lock per frame.
+    detail_cache: std::cell::RefCell<Option<DetailCalcs>>,
 }
 
 /// In-flight horizontal pager drag: start point plus a smoothed
@@ -248,7 +527,7 @@ impl PanelView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(provider_icon(provider))
+                .child(provider_icon(provider, t.text))
                 .child(name_row),
         );
         // Right-side plan text: suppressed when it just repeats the
@@ -414,35 +693,123 @@ impl PanelView {
             );
         }
 
+        let limit_bar = open_code_limit_bar(snap);
+        if let Some(bar) = limit_bar.filter(|_| !compact) {
+            let mut label_row = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().child(self.locales.t(&self.lang, "panel.freeDailyLimit")));
+            if bar.limited {
+                if let Some(resets) = bar.resets_at_unix {
+                    let caption = if settings.reset_format == "clock" {
+                        self.locales.t_repl(
+                            &self.lang,
+                            "panel.resetAt",
+                            &[("when", &clock_hhmm(resets))],
+                        )
+                    } else {
+                        let diff = (resets - service::now_unix()).max(0);
+                        self.locales.t_repl(
+                            &self.lang,
+                            "panel.resetIn",
+                            &[("when", &countdown_text(diff))],
+                        )
+                    };
+                    label_row =
+                        label_row.child(div().text_xs().text_color(rgb(t.text_dim)).child(caption));
+                }
+            }
+            let right_key = if bar.limited {
+                "panel.freeLimitReached"
+            } else {
+                "panel.freeQuotaUnavailable"
+            };
+            let right_color = if bar.limited { t.critical } else { t.text_dim };
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_sm()
+                            .child(label_row)
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_color(rgb(right_color))
+                                    .child(self.locales.t(&self.lang, right_key)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(BAR_TRACK_PX))
+                            .h(px(bar_h))
+                            .rounded_full()
+                            .bg(rgb(t.bar_track))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(px(if bar.limited { BAR_TRACK_PX } else { 0.0 }))
+                                    .rounded_full()
+                                    .bg(rgb(t.critical)),
+                            ),
+                    ),
+            );
+        }
+
         if settings.show_balances && !compact {
             for balance in &snap.balances {
+                let label = if balance.label.starts_with("balance.") {
+                    self.locales.t(&self.lang, &balance.label)
+                } else {
+                    balance.label.clone()
+                };
+                let unit = match balance_unit_key(&balance.currency) {
+                    Some(key) => self.locales.t(&self.lang, key),
+                    None => balance.currency.clone(),
+                };
                 body = body.child(
                     div()
                         .flex()
-                        .gap_1()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
                         .text_sm()
-                        .text_color(rgb(t.text_dim))
-                        .child(div().child(format!("{}:", balance.label)))
+                        .child(div().text_color(rgb(t.text_dim)).child(label))
                         .child(
                             div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
                                 .font_family(mono.clone())
-                                .child(format!("{}", balance.amount)),
-                        )
-                        .child(div().child(balance.currency.clone())),
+                                .child(format_balance_amount(balance.amount, &balance.currency))
+                                .child(div().text_xs().text_color(rgb(t.text_dim)).child(unit)),
+                        ),
                 );
             }
         }
 
         // `detail` may carry an i18n key (translated via the shared
         // locales); expired-session copy is user-facing, never a secret.
-        if !compact && !matches!(snap.status, SnapshotStatus::Ok) {
+        // OpenCode also shows its `Ok` hint when no Console session exists;
+        // an active free-limit 429 is already conveyed by the limit bar.
+        let show_detail = if limit_bar.is_some_and(|b| b.limited) {
+            false
+        } else {
+            !matches!(snap.status, SnapshotStatus::Ok) || snap.provider == ProviderId::OpenCode
+        };
+        if !compact && show_detail {
             if let Some(detail) = &snap.detail {
                 let text = if detail.starts_with("detail.") {
                     self.locales.t(&self.lang, detail)
                 } else {
                     detail.clone()
                 };
-                body = body.child(div().text_sm().text_color(rgb(t.text_dim)).child(text));
+                body = body.child(div().text_xs().text_color(rgb(t.text_dim)).child(text));
             }
         }
         body
@@ -484,7 +851,7 @@ impl PanelView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(provider_icon(provider))
+                .child(provider_icon(provider, t.text))
                 .child(div().text_base().child(provider.display_name().to_string())),
         );
         if !compact {
@@ -930,6 +1297,90 @@ impl PanelView {
         strip
     }
 
+    /// Pace/trend/daily computations for the detail page, memoized per
+    /// (history fingerprint, snapshot, settings, second, tz offset). The
+    /// history lock is held only to fingerprint and, on a miss, clone this
+    /// account's samples; every sort happens after it is released.
+    fn detail_calcs(
+        &self,
+        snap: &ProviderSnapshot,
+        settings: &service::AppSettings,
+        now: i64,
+    ) -> DetailCalcs {
+        let utc_offset_secs = service::local_utc_offset_secs(now);
+        enum Outcome {
+            Hit(DetailCalcs),
+            Miss(Vec<core::history::UsageSample>),
+        }
+        let (key, outcome) = {
+            let empty: Vec<core::history::UsageSample> = Vec::new();
+            let guard = self.shell.service.history.lock();
+            let samples: &[core::history::UsageSample] = match &guard {
+                Ok(h) => h,
+                Err(_) => &empty,
+            };
+            let hist_sig = history_fingerprint(samples, snap.provider, &snap.account_id);
+            let key = detail_cache_key(snap, settings, hist_sig, now, utc_offset_secs);
+            let hit = self
+                .detail_cache
+                .borrow()
+                .as_ref()
+                .filter(|c| c.key == key)
+                .cloned();
+            let outcome = match hit {
+                Some(c) => Outcome::Hit(c),
+                None => Outcome::Miss(
+                    samples
+                        .iter()
+                        .filter(|s| s.provider == snap.provider && s.account_id == snap.account_id)
+                        .cloned()
+                        .collect(),
+                ),
+            };
+            (key, outcome)
+        };
+        match outcome {
+            Outcome::Hit(c) => c,
+            Outcome::Miss(relevant) => {
+                let pace = core::pace::compute_pace_in_tz(snap, &relevant, now, utc_offset_secs);
+                let daily_windows: Vec<&core::QuotaWindow> = snap
+                    .windows
+                    .iter()
+                    .filter(|w| kind_visible(settings, w))
+                    .collect();
+                let daily = select_daily_window(
+                    &daily_windows,
+                    &relevant,
+                    snap.provider,
+                    &snap.account_id,
+                    now,
+                    utc_offset_secs,
+                )
+                .map(|(w, d)| (w.id.clone(), d));
+                let trend_ids = trend_window_ids(snap, settings);
+                let trend_points: Vec<Vec<(i64, f64)>> = trend_ids
+                    .iter()
+                    .map(|wid| {
+                        relevant
+                            .iter()
+                            .filter(|s| &s.window_id == wid && s.sampled_at_unix >= now - 86_400)
+                            .map(|s| (s.sampled_at_unix, s.used_percent))
+                            .collect()
+                    })
+                    .collect();
+                let calcs = DetailCalcs {
+                    key,
+                    pace,
+                    trend_window_ids: trend_ids,
+                    trend_points,
+                    daily,
+                };
+                *self.detail_cache.borrow_mut() = Some(calcs.clone());
+                calcs
+            }
+        }
+    }
+
     fn detail_view(&self, snap: &ProviderSnapshot, cx: &mut Context<Self>) -> Div {
         let settings = current_settings(&self.shell.service);
         let t = crate::themes::theme_tokens(&settings.theme);
@@ -938,15 +1389,11 @@ impl PanelView {
             &settings.mono_font,
             true,
         ));
-        // Borrow history under its lock for this render instead of
-        // cloning the whole vec on every repaint (30 fps animated).
-        let empty_samples: Vec<core::history::UsageSample> = Vec::new();
-        let history_guard = self.shell.service.history.lock();
-        let samples: &[core::history::UsageSample] = match &history_guard {
-            Ok(h) => h,
-            Err(_) => &empty_samples,
-        };
         let now = service::now_unix();
+        // Pace/trend/daily come from `detail_calcs`: the history lock is
+        // held only inside it (fingerprint + miss clone), never across the
+        // whole render or the 33 ms scene repaints.
+        let calcs = self.detail_calcs(snap, &settings, now);
         let mut pane = div().flex().flex_col().gap_3();
 
         // Back navigation lives in the header (icon next to the gear);
@@ -964,7 +1411,7 @@ impl PanelView {
 
         // Pace/burndown from sampled history (ROADMAP §7); hidden in minimal.
         if !settings.minimal_mode {
-            let reports = core::pace::compute_pace(snap, samples, now);
+            let reports = &calcs.pace;
             let visible: Vec<&core::pace::PaceReport> = reports
                 .iter()
                 .filter(|r| {
@@ -1020,54 +1467,18 @@ impl PanelView {
             }
         }
 
-        // 24h trend: short (5h/session) + long (7d/week) windows.
-        let is_long = |w: &core::QuotaWindow| {
-            (w.window_seconds.unwrap_or(0) >= 604_800)
-                || format!("{} {}", w.id, w.label)
-                    .to_lowercase()
-                    .contains("7d")
-                || format!("{} {}", w.id, w.label)
-                    .to_lowercase()
-                    .contains("week")
-        };
-        let is_short = |w: &core::QuotaWindow| {
-            w.window_seconds == Some(18_000)
-                || format!("{} {}", w.id, w.label)
-                    .to_lowercase()
-                    .contains("5h")
-                || format!("{} {}", w.id, w.label)
-                    .to_lowercase()
-                    .contains("session")
-        };
-        let visible_windows: Vec<&core::QuotaWindow> = snap
-            .windows
+        // 24h trend: short (5h/session) + long (7d/week) windows, from the
+        // memoized detail calculations.
+        let picked: Vec<&core::QuotaWindow> = calcs
+            .trend_window_ids
             .iter()
-            .filter(|w| kind_visible(&settings, w))
+            .filter_map(|id| snap.windows.iter().find(|w| &w.id == id))
             .collect();
-        let long = visible_windows.iter().find(|w| is_long(w)).copied();
-        let short = visible_windows
+        let series: Vec<crate::charts::Series> = calcs
+            .trend_points
             .iter()
-            .find(|w| Some(w.id.as_str()) != long.map(|l| l.id.as_str()) && is_short(w))
-            .copied();
-        let picked: Vec<&core::QuotaWindow> = [short, long].into_iter().flatten().collect();
-        let picked: Vec<&core::QuotaWindow> = if picked.is_empty() {
-            visible_windows.iter().take(2).copied().collect()
-        } else {
-            picked
-        };
-        let series: Vec<crate::charts::Series> = picked
-            .iter()
-            .map(|w| crate::charts::Series {
-                points: samples
-                    .iter()
-                    .filter(|s| {
-                        s.provider == provider
-                            && s.account_id == snap.account_id
-                            && s.window_id == w.id
-                            && s.sampled_at_unix >= now - 86_400
-                    })
-                    .map(|s| (s.sampled_at_unix, s.used_percent))
-                    .collect(),
+            .map(|points| crate::charts::Series {
+                points: points.clone(),
             })
             .collect();
         let has_data = series.iter().any(|s| s.points.len() >= 2);
@@ -1134,19 +1545,224 @@ impl PanelView {
                     .child(self.locales.t(&self.lang, "stats.notEnough")),
             );
         }
-        if !settings.minimal_mode {
+        let windowless_opencode = provider == ProviderId::OpenCode && snap.windows.is_empty();
+        if !windowless_opencode && !settings.minimal_mode {
             pane = pane.child(trend);
         }
 
-        // Last-7-days usage change for the longest window (core daily_deltas).
-        if let Some(primary) = snap
-            .windows
-            .iter()
-            .filter(|w| kind_visible(&settings, w))
-            .max_by_key(|w| w.window_seconds.unwrap_or(0))
-        {
-            let deltas =
-                core::history::daily_deltas(samples, provider, &snap.account_id, &primary.id, now);
+        // Observed OpenCode token charts (24h hourly trend + 7d daily bars),
+        // rendered from the read-only local series cache.
+        if windowless_opencode && !settings.minimal_mode {
+            if let Some(series) =
+                service::opencode_usage_series(&self.shell.service, &snap.account_id)
+            {
+                let section_card = |title: String| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_3()
+                        .bg(rgb(t.surface))
+                        .border_1()
+                        .border_color(rgb(t.surface_edge))
+                        .rounded_md()
+                        .shadow(card_shadow())
+                        .child(div().text_base().child(title))
+                };
+
+                // 1) 24h hourly token trend (auto-scaled, same canvas frame).
+                let h_tokens: Vec<(i64, f64)> = series
+                    .hourly_24h
+                    .iter()
+                    .map(|p| (p.bucket_start_unix, p.tokens as f64))
+                    .collect();
+                let h_max = series
+                    .hourly_24h
+                    .iter()
+                    .map(|p| p.tokens)
+                    .max()
+                    .unwrap_or(0);
+                let mut trend_card =
+                    section_card(self.locales.t(&self.lang, "stats.tokenTrend24h"));
+                if h_max > 0 {
+                    let ceiling = crate::charts::nice_token_ceiling(h_max);
+                    trend_card = trend_card
+                        .child(div().h(px(120.0)).child(crate::charts::token_trend_chart(
+                            h_tokens, ceiling, t.accent,
+                        )))
+                        .child(div().text_xs().text_color(rgb(t.text_dim)).child(
+                            self.locales.t_repl(
+                                &self.lang,
+                                "stats.tokenTrendHint",
+                                &[("max", &format_balance_amount(ceiling, "tokens"))],
+                            ),
+                        ));
+                } else {
+                    trend_card = trend_card.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.text_dim))
+                            .child(self.locales.t(&self.lang, "stats.modelBreakdownEmpty")),
+                    );
+                }
+                pane = pane.child(trend_card);
+
+                // 2) 7d daily token bars (local Windows midnight, same bar
+                // layout and weekday labels as the quota daily chart).
+                let d_max = series.daily_7d.iter().map(|p| p.tokens).max().unwrap_or(0);
+                let mut daily_card = section_card(self.locales.t(&self.lang, "stats.dailyTokens"));
+                let mut bars = div().flex().gap_2().justify_between();
+                for (i, d) in series.daily_7d.iter().enumerate() {
+                    let is_today = i + 1 == series.daily_7d.len();
+                    let bar_h = if d_max > 0 {
+                        (d.tokens as f64 / d_max as f64 * 56.0).max(2.0) as f32
+                    } else {
+                        2.0
+                    };
+                    bars = bars.child(
+                        div()
+                            .w(px(40.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(t.text_dim))
+                                    .child(format_chart_token_tick(d.tokens)),
+                            )
+                            .child(
+                                div().h(px(56.0)).flex().items_end().child(
+                                    div()
+                                        .w(px(18.0))
+                                        .h(px(bar_h))
+                                        .rounded(px(2.0))
+                                        .bg(rgb(if is_today { t.accent } else { t.text_dim })),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .child(
+                                        div().text_xs().text_color(rgb(t.text_dim)).child(
+                                            weekday_parts(&crate::charts::weekday_label_in_tz(
+                                                d.bucket_start_unix,
+                                                &self.lang,
+                                                service::local_utc_offset_secs(d.bucket_start_unix),
+                                            ))
+                                            .0,
+                                        ),
+                                    )
+                                    .child(
+                                        div().text_xs().text_color(rgb(t.text_dim)).child(
+                                            weekday_parts(&crate::charts::weekday_label_in_tz(
+                                                d.bucket_start_unix,
+                                                &self.lang,
+                                                service::local_utc_offset_secs(d.bucket_start_unix),
+                                            ))
+                                            .1,
+                                        ),
+                                    ),
+                            ),
+                    );
+                }
+                daily_card = daily_card.child(bars).child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.locales.t(&self.lang, "stats.dailyTokensHint")),
+                );
+                pane = pane.child(daily_card);
+            }
+        }
+
+        // 7-day per-model token breakdown for windowless local OpenCode
+        // accounts (replaces the 24h quota trend, which has no quota samples
+        // on the free lane). Shares describe observed consumption, not quota.
+        if windowless_opencode && !settings.minimal_mode {
+            let mut card = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .bg(rgb(t.surface))
+                .border_1()
+                .border_color(rgb(t.surface_edge))
+                .rounded_md()
+                .shadow(card_shadow())
+                .child(
+                    div()
+                        .text_base()
+                        .child(self.locales.t(&self.lang, "stats.modelBreakdown")),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.locales.t(&self.lang, "stats.modelBreakdownHint")),
+                );
+            let shares = service::opencode_model_breakdown(&self.shell.service, &snap.account_id);
+            if shares.is_empty() {
+                card = card.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.locales.t(&self.lang, "stats.modelBreakdownEmpty")),
+                );
+            }
+            for share in shares.iter().take(6) {
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .gap_2()
+                                .text_sm()
+                                .child(div().child(share.model_id.clone()))
+                                .child(div().font_family(mono.clone()).child(format!(
+                                    "{} · {:.1}%",
+                                    format_balance_amount(share.total_tokens as f64, "tokens"),
+                                    share.share_percent
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .w(px(BAR_TRACK_PX))
+                                .h(px(12.0))
+                                .rounded_full()
+                                .bg(rgb(t.bar_track))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(px(BAR_TRACK_PX
+                                            * (share.share_percent.clamp(0.0, 100.0) / 100.0)
+                                                as f32))
+                                        .rounded_full()
+                                        .bg(rgb(t.accent)),
+                                ),
+                        ),
+                );
+            }
+            pane = pane.child(card);
+        }
+
+        // Last-7-days usage change for the best visible window (weekly
+        // preferred; among weekly groups, the one with actual usage).
+        if let Some((primary, deltas)) = calcs.daily.as_ref().and_then(|(wid, deltas)| {
+            snap.windows
+                .iter()
+                .find(|w| &w.id == wid)
+                .map(|w| (w, deltas))
+        }) {
             let max_delta = deltas
                 .iter()
                 .map(|d| d.delta_percent)
@@ -1190,18 +1806,20 @@ impl PanelView {
                                 .items_center()
                                 .child(
                                     div().text_xs().text_color(rgb(t.text_dim)).child(
-                                        weekday_parts(&crate::charts::weekday_label(
+                                        weekday_parts(&crate::charts::weekday_label_in_tz(
                                             d.day_start_unix,
                                             &self.lang,
+                                            service::local_utc_offset_secs(d.day_start_unix),
                                         ))
                                         .0,
                                     ),
                                 )
                                 .child(
                                     div().text_xs().text_color(rgb(t.text_dim)).child(
-                                        weekday_parts(&crate::charts::weekday_label(
+                                        weekday_parts(&crate::charts::weekday_label_in_tz(
                                             d.day_start_unix,
                                             &self.lang,
+                                            service::local_utc_offset_secs(d.day_start_unix),
                                         ))
                                         .1,
                                     ),
@@ -1256,6 +1874,12 @@ impl PanelView {
                     ),
                 ));
             }
+            daily = daily.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.text_dim))
+                    .child(self.locales.t(&self.lang, "stats.dailyHint")),
+            );
             if !settings.minimal_mode {
                 pane = pane.child(daily);
             }
@@ -1981,6 +2605,7 @@ pub(crate) fn panel_entity(
         focus_handle: cx.focus_handle(),
         pager_drag: None,
         page_anim: None,
+        detail_cache: std::cell::RefCell::new(None),
     });
     let focus_handle = view.read(cx).focus_handle.clone();
     window.focus(&focus_handle, cx);
@@ -2049,7 +2674,264 @@ pub(crate) fn panel_entity(
 
 #[cfg(test)]
 mod tests {
-    use super::{countdown_text, utc_hhmm};
+    use super::{
+        balance_unit_key, countdown_text, detail_cache_key, format_balance_amount,
+        format_chart_token_tick, history_fingerprint, open_code_limit_bar, select_daily_window,
+        trend_window_ids, utc_hhmm,
+    };
+    use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
+
+    #[test]
+    fn chart_token_tick_is_compact_and_single_line() {
+        assert_eq!(format_chart_token_tick(0), "0");
+        assert_eq!(format_chart_token_tick(9_500), "9500");
+        assert_eq!(format_chart_token_tick(481_773), "482k");
+        assert_eq!(format_chart_token_tick(135_110_000), "135M");
+        assert_eq!(format_chart_token_tick(729_670_000), "730M");
+        assert_eq!(format_chart_token_tick(1_150_000_000), "1.1B"); // f64 1.15 rounds down
+        assert_eq!(format_chart_token_tick(12_400_000_000), "12B");
+    }
+
+    #[test]
+    fn daily_window_prefers_weekly_with_actual_usage() {
+        let day = core::history::local_day_start_unix(1_797_298_000, -18_000);
+        let wk = |id: &str, secs: Option<u64>| QuotaWindow {
+            id: id.into(),
+            label: "window.7d".into(),
+            used_percent: 0.0,
+            resets_at_unix: None,
+            window_seconds: secs,
+        };
+        let windows = vec![
+            wk("Gemini Models:gemini-weekly", None),
+            wk("Gemini Models:gemini-5h", None),
+            wk("Claude and GPT models:3p-weekly", None),
+            wk("Claude and GPT models:3p-5h", None),
+        ];
+        let refs: Vec<&QuotaWindow> = windows.iter().collect();
+        let samples = vec![
+            core::history::UsageSample {
+                provider: ProviderId::Antigravity,
+                account_id: "acc-1".into(),
+                window_id: "Gemini Models:gemini-weekly".into(),
+                window_label: "window.geminiWeekly".into(),
+                used_percent: 10.0,
+                sampled_at_unix: day - 60,
+            },
+            core::history::UsageSample {
+                provider: ProviderId::Antigravity,
+                account_id: "acc-1".into(),
+                window_id: "Gemini Models:gemini-weekly".into(),
+                window_label: "window.geminiWeekly".into(),
+                used_percent: 35.0,
+                sampled_at_unix: day + 60,
+            },
+        ];
+        let (picked, deltas) = select_daily_window(
+            &refs,
+            &samples,
+            ProviderId::Antigravity,
+            "acc-1",
+            day + 120,
+            -18_000,
+        )
+        .expect("daily window");
+        assert_eq!(picked.id, "Gemini Models:gemini-weekly");
+        assert!((deltas.last().unwrap().delta_percent - 25.0).abs() < 1e-9);
+    }
+
+    fn quota_window(id: &str, label: &str, used: f64, window_seconds: Option<u64>) -> QuotaWindow {
+        QuotaWindow {
+            id: id.into(),
+            label: label.into(),
+            used_percent: used,
+            resets_at_unix: None,
+            window_seconds,
+        }
+    }
+
+    fn quota_snap(windows: Vec<QuotaWindow>) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider: ProviderId::Antigravity,
+            account_id: "acc-1".into(),
+            account_label: None,
+            auth_method: Some("oauth".into()),
+            plan: None,
+            windows,
+            balances: vec![],
+            status: SnapshotStatus::Ok,
+            fetched_at_unix: 1_797_298_000,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        }
+    }
+
+    #[test]
+    fn detail_cache_key_changes_with_history_snapshot_settings_and_time() {
+        let settings = service::AppSettings::default();
+        let snap = quota_snap(vec![quota_window(
+            "Gemini Models:gemini-weekly",
+            "window.geminiWeekly",
+            35.0,
+            Some(604_800),
+        )]);
+        let samples = vec![core::history::UsageSample {
+            provider: ProviderId::Antigravity,
+            account_id: "acc-1".into(),
+            window_id: "Gemini Models:gemini-weekly".into(),
+            window_label: "window.geminiWeekly".into(),
+            used_percent: 35.0,
+            sampled_at_unix: 1_797_297_900,
+        }];
+        let hist_sig = history_fingerprint(&samples, ProviderId::Antigravity, "acc-1");
+        let key = detail_cache_key(&snap, &settings, hist_sig, 1_797_298_000, -18_000);
+        assert_eq!(
+            key,
+            detail_cache_key(&snap, &settings, hist_sig, 1_797_298_000, -18_000)
+        );
+
+        let mut changed_samples = samples.clone();
+        changed_samples[0].used_percent = 36.0;
+        let changed_hist = history_fingerprint(&changed_samples, ProviderId::Antigravity, "acc-1");
+        assert_ne!(changed_hist, hist_sig);
+        assert_ne!(
+            key,
+            detail_cache_key(&snap, &settings, changed_hist, 1_797_298_000, -18_000)
+        );
+
+        let mut changed_snap = quota_snap(vec![quota_window(
+            "Gemini Models:gemini-weekly",
+            "window.geminiWeekly",
+            36.0,
+            Some(604_800),
+        )]);
+        changed_snap.fetched_at_unix = snap.fetched_at_unix; // isolate window value
+        assert_ne!(
+            key,
+            detail_cache_key(&changed_snap, &settings, hist_sig, 1_797_298_000, -18_000)
+        );
+
+        let mut changed_settings = settings.clone();
+        changed_settings.widget_show_weekly = false;
+        assert_ne!(
+            key,
+            detail_cache_key(&snap, &changed_settings, hist_sig, 1_797_298_000, -18_000)
+        );
+        assert_ne!(
+            key,
+            detail_cache_key(&snap, &settings, hist_sig, 1_797_298_001, -18_000)
+        );
+    }
+
+    #[test]
+    fn trend_window_ids_pick_short_then_long_with_fallback() {
+        let settings = service::AppSettings::default();
+        let snap = quota_snap(vec![
+            quota_window(
+                "Gemini Models:gemini-weekly",
+                "window.geminiWeekly",
+                10.0,
+                Some(604_800),
+            ),
+            quota_window(
+                "Gemini Models:gemini-5h",
+                "window.geminiFiveHour",
+                20.0,
+                Some(18_000),
+            ),
+            quota_window(
+                "Claude and GPT models:3p-weekly",
+                "window.claudeWeekly",
+                0.0,
+                Some(604_800),
+            ),
+            quota_window(
+                "Claude and GPT models:3p-5h",
+                "window.claudeFiveHour",
+                0.0,
+                Some(18_000),
+            ),
+        ]);
+        assert_eq!(
+            trend_window_ids(&snap, &settings),
+            ["Gemini Models:gemini-5h", "Gemini Models:gemini-weekly"]
+        );
+
+        let monthly_only = quota_snap(vec![quota_window(
+            "monthly",
+            "window.monthly",
+            10.0,
+            Some(30 * 86_400),
+        )]);
+        assert_eq!(trend_window_ids(&monthly_only, &settings), ["monthly"]);
+    }
+
+    fn oc_snap(status: SnapshotStatus, detail_value: Option<i64>) -> ProviderSnapshot {
+        ProviderSnapshot {
+            provider: ProviderId::OpenCode,
+            account_id: "acc-1".into(),
+            account_label: None,
+            auth_method: Some("local".into()),
+            plan: None,
+            windows: vec![],
+            balances: vec![],
+            status,
+            fetched_at_unix: 0,
+            stale: false,
+            detail: None,
+            detail_value,
+        }
+    }
+
+    #[test]
+    fn open_code_limit_bar_renders_track_only_for_windowless_local_states() {
+        let normal = open_code_limit_bar(&oc_snap(SnapshotStatus::Ok, None)).unwrap();
+        assert!(!normal.limited);
+        assert_eq!(normal.resets_at_unix, None);
+
+        let limited = open_code_limit_bar(&oc_snap(
+            SnapshotStatus::RateLimited {
+                retry_after_secs: Some(600),
+            },
+            Some(1_797_293_400),
+        ))
+        .unwrap();
+        assert!(limited.limited);
+        assert_eq!(limited.resets_at_unix, Some(1_797_293_400));
+
+        let mut with_windows = oc_snap(SnapshotStatus::Ok, None);
+        with_windows.windows.push(core::QuotaWindow {
+            id: "5h".into(),
+            label: "window.5h".into(),
+            used_percent: 10.0,
+            resets_at_unix: None,
+            window_seconds: Some(18_000),
+        });
+        assert_eq!(open_code_limit_bar(&with_windows), None);
+        assert_eq!(
+            open_code_limit_bar(&oc_snap(SnapshotStatus::AuthRequired, None)),
+            None
+        );
+    }
+
+    #[test]
+    fn balance_units_map_tokens_and_prompts_to_locale_keys() {
+        assert_eq!(balance_unit_key("tokens"), Some("balance.unitTokens"));
+        assert_eq!(balance_unit_key("prompts"), Some("balance.unitPrompts"));
+        assert_eq!(balance_unit_key("USD"), None);
+        assert_eq!(balance_unit_key("CNY"), None);
+    }
+
+    #[test]
+    fn balance_amount_compacts_large_token_counts_only() {
+        assert_eq!(format_balance_amount(4_200.0, "tokens"), "4200");
+        assert_eq!(format_balance_amount(43_200.0, "tokens"), "43.2k");
+        assert_eq!(format_balance_amount(1_953_897.0, "tokens"), "1.95M");
+        assert_eq!(format_balance_amount(62_695_123.0, "tokens"), "62.7M");
+        assert_eq!(format_balance_amount(3_980_643_038.0, "tokens"), "3.98B");
+        assert_eq!(format_balance_amount(1_500_000.0, "USD"), "1500000");
+    }
 
     #[test]
     fn countdown_and_utc_boundaries() {

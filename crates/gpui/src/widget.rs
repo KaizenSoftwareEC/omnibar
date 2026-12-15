@@ -16,6 +16,11 @@ use gpui::{
 use service::{compute_snapshots, current_settings, AppState};
 use std::sync::Arc;
 
+/// Maximum account segments rendered (and measured) in the widget bar;
+/// matches the panel's `overview_max_providers` upper bound so a fifth
+/// provider (e.g. local OpenCode) is never silently dropped.
+const MAX_WIDGET_ACCOUNTS: usize = 6;
+
 pub struct WidgetView {
     shell: Arc<Shell>,
     pub lang: String,
@@ -100,7 +105,7 @@ fn minimal_column_width(
     lang: &str,
 ) -> f32 {
     let mut widest = 0.0f32;
-    for snap in configured.iter().take(4) {
+    for snap in configured.iter().take(MAX_WIDGET_ACCOUNTS) {
         widest = widest.max(account_heading(snap).chars().count() as f32 * s.font_size * 0.40);
         for (label, remaining, _below) in window_entries(snap, alert_cfg, s) {
             let pct = format!("{remaining:.0}%");
@@ -126,7 +131,7 @@ fn donut_rows(
 ) -> Vec<(String, f64, bool)> {
     configured
         .iter()
-        .take(4)
+        .take(MAX_WIDGET_ACCOUNTS)
         .map(|snap| {
             let entries = window_entries(snap, alert_cfg, s);
             let tightest = entries.iter().map(|e| e.1).fold(100.0f64, f64::min);
@@ -167,14 +172,14 @@ pub(crate) fn widget_size(snaps: &[ProviderSnapshot], s: &service::AppSettings) 
         1.618
     };
     let pad = widget_pad(f);
-    let shown = snaps.len().min(4);
+    let shown = snaps.len().min(MAX_WIDGET_ACCOUNTS);
     if shown == 0 {
         return (120.0, (f * lh * 0.875 + pad * 2.0).round());
     }
     let alert_cfg = s.alert_config();
     let entries: Vec<Vec<(String, f64, bool)>> = snaps
         .iter()
-        .take(4)
+        .take(MAX_WIDGET_ACCOUNTS)
         .map(|snap| window_entries(snap, &alert_cfg, s))
         .collect();
     let (content_w, content_h) = match s.widget_layout.as_str() {
@@ -187,7 +192,7 @@ pub(crate) fn widget_size(snaps: &[ProviderSnapshot], s: &service::AppSettings) 
             (w, h)
         }
         "minimal" => {
-            let locales = crate::i18n::Locales::load();
+            let locales = crate::i18n::Locales::shared();
             let w = minimal_column_width(snaps, &alert_cfg, s, &locales, &s.language);
             let mut h = 0.0f32;
             for (i, e) in entries.iter().enumerate() {
@@ -243,7 +248,8 @@ fn window_entries(
     settings: &service::AppSettings,
 ) -> Vec<(String, f64, bool)> {
     if snap.windows.is_empty() {
-        return vec![(String::new(), 100.0, false)];
+        let limited = matches!(snap.status, core::SnapshotStatus::RateLimited { .. });
+        return vec![(String::new(), 100.0, limited)];
     }
     snap.windows
         .iter()
@@ -293,7 +299,7 @@ impl Render for WidgetView {
         // Window exact-fit sizing is enforced by shell recreation in
         // fetch_and_publish when the desired size changes (live
         // resize() does not resize the painted surface on Windows).
-        // Widget strip fits at most four account segments. The layout
+        // Widget strip fits up to MAX_WIDGET_ACCOUNTS segments. The layout
         // setting picks the disposition; classic keeps the bar strip.
         let segments = if configured.is_empty() {
             div().child(
@@ -441,7 +447,7 @@ fn classic_segments(
     t: &crate::themes::ThemeTokens,
 ) -> Div {
     let mut segments = div().flex().gap_2();
-    for snap in configured.iter().take(4) {
+    for snap in configured.iter().take(MAX_WIDGET_ACCOUNTS) {
         // Stack one mini-bar per window (Gemini above Claude on
         // Antigravity) instead of only the tightest window.
         let mut bars = div().flex().flex_col().gap_1();
@@ -472,8 +478,13 @@ fn classic_segments(
                 .gap_1()
                 .child(
                     div()
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .opacity(s.widget_icons_opacity as f32 / 100.0)
-                        .child(crate::panel::provider_icon(snap.provider)),
+                        .child(crate::panel::provider_icon(snap.provider, t.text)),
                 )
                 .child(bars),
         );
@@ -549,7 +560,7 @@ fn rings_segments(
 ) -> Div {
     let mono = SharedString::from(crate::themes::resolve_font_family(&s.mono_font, true));
     let mut row = div().flex().gap_2();
-    for snap in configured.iter().take(4) {
+    for snap in configured.iter().take(MAX_WIDGET_ACCOUNTS) {
         let mut col = div()
             .w(px(64.0))
             .flex()
@@ -558,8 +569,13 @@ fn rings_segments(
             .gap_1()
             .child(
                 div()
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .opacity(s.widget_icons_opacity as f32 / 100.0)
-                    .child(crate::panel::provider_icon(snap.provider)),
+                    .child(crate::panel::provider_icon(snap.provider, t.text)),
             );
         for (_label, remaining, below) in window_entries(snap, alert_cfg, s) {
             let color = if below { t.critical } else { t.accent };
@@ -620,7 +636,7 @@ fn minimal_segments(
         .flex_col()
         .w(px(width))
         .gap(px(s.font_size * 0.75));
-    for snap in configured.iter().take(4) {
+    for snap in configured.iter().take(MAX_WIDGET_ACCOUNTS) {
         let mut block = div().flex().flex_col().gap(px(s.font_size * 0.25)).child(
             div()
                 .text_sm()
@@ -801,7 +817,7 @@ fn donut_segments(
 
 #[cfg(test)]
 mod tests {
-    use super::{widget_size, window_bars};
+    use super::{autofit_needs_check, widget_size, window_bars};
     use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
 
     fn snap(windows: Vec<QuotaWindow>) -> ProviderSnapshot {
@@ -847,6 +863,43 @@ mod tests {
         snap.provider = provider;
         snap.account_label = label.map(|l| l.to_string());
         snap
+    }
+
+    #[test]
+    fn windowless_rate_limited_snapshot_marks_fallback_bar_critical() {
+        let mut s = snap(vec![]);
+        assert_eq!(
+            super::window_bars(
+                &s,
+                &core::alerts::AlertConfig::default(),
+                &settings_for("classic")
+            ),
+            vec![(100.0, false)]
+        );
+        s.status = SnapshotStatus::RateLimited {
+            retry_after_secs: Some(600),
+        };
+        assert_eq!(
+            super::window_bars(
+                &s,
+                &core::alerts::AlertConfig::default(),
+                &settings_for("classic")
+            ),
+            vec![(100.0, true)]
+        );
+    }
+
+    #[test]
+    fn widget_size_covers_fifth_provider() {
+        let five = vec![
+            account(ProviderId::Antigravity, None, vec![("a", 10.0)]),
+            account(ProviderId::Claude, None, vec![("a", 20.0)]),
+            account(ProviderId::Codex, None, vec![("a", 30.0)]),
+            account(ProviderId::Kimi, None, vec![("a", 40.0)]),
+            account(ProviderId::OpenCode, None, vec![("a", 50.0)]),
+        ];
+        // Classic: 5 × 52px segments + 4 × 7px gaps + 2 × 10.5px padding.
+        assert_eq!(widget_size(&five, &settings_for("classic")), (309.0, 45.0));
     }
 
     #[test]
@@ -914,8 +967,8 @@ mod tests {
         // Empty state keeps room for the app title in every layout.
         assert_eq!(widget_size(&[], &settings_for("classic")), (120.0, 41.0));
         assert_eq!(widget_size(&[], &settings_for("donut")), (120.0, 41.0));
-        // Segment display is capped at four however many are configured.
-        let five: Vec<_> = (0..5)
+        // Segment display is capped at six however many are configured.
+        let six: Vec<_> = (0..6)
             .map(|_| {
                 account(
                     ProviderId::Claude,
@@ -924,9 +977,11 @@ mod tests {
                 )
             })
             .collect();
+        let mut seven = six.clone();
+        seven.push(one[0].clone());
         assert_eq!(
-            widget_size(&five, &settings_for("rings")),
-            widget_size(&three, &settings_for("rings"))
+            widget_size(&seven, &settings_for("rings")),
+            widget_size(&six, &settings_for("rings"))
         );
     }
 
@@ -950,6 +1005,34 @@ mod tests {
             vec![(100.0, false)]
         );
     }
+
+    #[test]
+    fn autofit_check_only_fires_on_new_measurement_or_settings_version() {
+        let m = Some((266.0, 78.0));
+        // Nothing measured yet: never wake the window thread.
+        assert!(!autofit_needs_check(m, 3, None, 3));
+        // First sight of a measurement: check once.
+        assert!(autofit_needs_check(None, 3, m, 3));
+        // Steady state: same measurement, same settings version — stay parked.
+        assert!(!autofit_needs_check(m, 3, m, 3));
+        // Settings changed (font size moves padding/content): check again.
+        assert!(autofit_needs_check(m, 3, m, 4));
+        // Content resized: check again.
+        assert!(autofit_needs_check(m, 3, Some((266.0, 90.0)), 3));
+    }
+}
+
+/// Whether the auto-fit watcher must wake the window thread for a check:
+/// only on the first measured size, a changed measurement, or a settings
+/// version bump (font size moves padding/content even at the same
+/// measurement). Steady state stays parked in the background executor.
+fn autofit_needs_check(
+    last_seen: Option<(f32, f32)>,
+    last_version: u64,
+    measured: Option<(f32, f32)>,
+    version: u64,
+) -> bool {
+    measured.is_some() && (last_seen != measured || last_version != version)
 }
 
 pub(crate) fn widget_entity(
@@ -1077,10 +1160,23 @@ pub(crate) fn widget_entity(
                 .lock()
                 .ok()
                 .and_then(|slot| *slot);
+            // Last measurement + settings version that completed a check.
+            // Polls finding neither changed stay parked in the background
+            // instead of waking the window thread 4x/s forever.
+            let mut last_seen: Option<(f32, f32)> = None;
+            let mut last_version = service::settings_version(&fit_shell.service);
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(250))
                     .await;
+                // Cheap gate first: read the measured slot + settings
+                // version without waking the window thread. Only a changed
+                // measurement or settings version earns a window update.
+                let measured_snapshot = measured.lock().ok().and_then(|slot| *slot);
+                let version = service::settings_version(&fit_shell.service);
+                if !autofit_needs_check(last_seen, last_version, measured_snapshot, version) {
+                    continue;
+                }
                 let polled = fit_handle.update(cx, |_view, window, _cx| {
                     let measured_now = measured.lock().ok().and_then(|slot| *slot);
                     let inner = match window.inner_window_bounds() {
@@ -1100,35 +1196,47 @@ pub(crate) fn widget_entity(
                 };
                 let pad = current_settings(&fit_shell.service).font_size * 0.75;
                 let desired = (content_w + pad * 2.0, content_h + pad * 2.0);
+                // A check counts as completed (measurement + version marked
+                // seen) in every branch except the mid-drag defer below, so
+                // a drag-blocked recreation retries on the next poll while
+                // steady state stays parked.
+                let mut defer = false;
                 if last_applied == Some(desired) {
-                    continue;
-                }
-                // Compare against the INNER (client) size: desired is
-                // a client size. Comparing against outer frame bounds
-                // mismatches by the frame delta forever (recreate loop,
-                // see omnibar.log WindowId spam).
-                if (desired.0 - inner_size.0).abs() < 2.0 && (desired.1 - inner_size.1).abs() < 2.0
+                    // Already applied at exactly this size.
+                } else if (desired.0 - inner_size.0).abs() < 2.0
+                    && (desired.1 - inner_size.1).abs() < 2.0
                 {
+                    // Compare against the INNER (client) size: desired is
+                    // a client size. Comparing against outer frame bounds
+                    // mismatches by the frame delta forever (recreate loop,
+                    // see omnibar.log WindowId spam).
                     last_applied = Some(desired);
                     if let Ok(mut slot) = fit_shell.widget_applied_size.lock() {
                         *slot = Some(desired);
                     }
-                    continue;
-                }
-                if let Some((lw, lh)) = last_applied {
-                    if (desired.0 - lw).abs() < 2.0 && (desired.1 - lh).abs() < 2.0 {
-                        continue;
+                } else if last_applied.is_some_and(|(lw, lh)| {
+                    (desired.0 - lw).abs() < 2.0 && (desired.1 - lh).abs() < 2.0
+                }) {
+                    // Within tolerance of the last applied size.
+                } else {
+                    // Never recreate mid-drag (widget or panel): closing
+                    // windows while GPUI processes move events correlates
+                    // with borrow errors and a fail-fast crash (2026-12-13).
+                    let panel_dragging =
+                        fit_shell.panel_dragging.lock().map(|d| *d).unwrap_or(false);
+                    if panel_dragging || fit_drag_watch.load(std::sync::atomic::Ordering::Relaxed) {
+                        defer = true;
+                    } else {
+                        cx.update(|cx| {
+                            crate::shell::recreate_widget_sized(cx, &fit_shell, desired)
+                        });
+                        last_applied = Some(desired);
                     }
                 }
-                // Never recreate mid-drag (widget or panel): closing
-                // windows while GPUI processes move events correlates
-                // with borrow errors and a fail-fast crash (2026-12-13).
-                let panel_dragging = fit_shell.panel_dragging.lock().map(|d| *d).unwrap_or(false);
-                if panel_dragging || fit_drag_watch.load(std::sync::atomic::Ordering::Relaxed) {
-                    continue;
+                if !defer {
+                    last_seen = Some((content_w, content_h));
+                    last_version = version;
                 }
-                cx.update(|cx| crate::shell::recreate_widget_sized(cx, &fit_shell, desired));
-                last_applied = Some(desired);
             }
         })
         .detach();

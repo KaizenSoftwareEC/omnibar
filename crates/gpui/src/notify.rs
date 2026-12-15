@@ -27,7 +27,7 @@ pub(crate) fn dispatch(
     if events.is_empty() {
         return;
     }
-    let locales = crate::i18n::Locales::load();
+    let locales = crate::i18n::Locales::shared();
     let lang = &settings.language;
     // One overlay per batch (the first event); toast/sound still cover all.
     let mut overlay_shown = false;
@@ -55,7 +55,7 @@ pub(crate) fn dispatch_update_available(
     cx: &mut AsyncApp,
     shell: &Arc<crate::shell::Shell>,
 ) {
-    let locales = crate::i18n::Locales::load();
+    let locales = crate::i18n::Locales::shared();
     let lang = &settings.language;
     let title = locales.t(lang, "updates.notifyTitle");
     let body = locales.t_repl(lang, "updates.notifyBody", &[("version", &info.version)]);

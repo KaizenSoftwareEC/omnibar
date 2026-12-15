@@ -47,7 +47,14 @@ pub(crate) fn login_hint(provider: ProviderId) -> &'static str {
         ProviderId::Codex => "detail.loginCodex",
         ProviderId::Kimi => "detail.loginKimi",
         ProviderId::Antigravity => "detail.loginAntigravity",
+        ProviderId::OpenCode => "detail.loginOpenCode",
     }
+}
+
+/// Local accounts read on-disk tool data only and never hold OAuth refresh
+/// tokens to rotate against a provider's token endpoint.
+pub(crate) fn allows_in_place_refresh(provider: ProviderId) -> bool {
+    provider.kind() == core::ProviderKind::Remote
 }
 
 #[derive(Debug)]
@@ -131,6 +138,10 @@ pub(crate) async fn fetch_live(
             let body = resp.json::<Value>().await.unwrap_or(Value::Null);
             (sc, ra, body)
         }
+        // Local providers never query remote quota endpoints.
+        ProviderId::OpenCode => {
+            return Err(FetchError::Unavailable("detail.invalidResponse", None));
+        }
     };
 
     match status_code {
@@ -153,6 +164,9 @@ pub(crate) async fn fetch_live(
         ProviderId::Codex => parse_codex_usage(&body, now),
         ProviderId::Kimi => parse_kimi_usage(&body, now),
         ProviderId::Antigravity => parse_antigravity_quota(&body, None, now),
+        ProviderId::OpenCode => {
+            return Err(FetchError::Unavailable("detail.invalidResponse", None));
+        }
     };
     let mut snap = parsed.map_err(|_| FetchError::Unavailable("detail.invalidResponse", None))?;
     if provider == ProviderId::Antigravity {
@@ -331,30 +345,32 @@ pub(crate) async fn resolve_snapshot(
     {
         Ok(snap) => accept_snapshot(state, stamp(snap)),
         Err(FetchError::AuthExpired) => {
-            if let Some(refresh) = stored.refresh_token.clone() {
-                if let Ok(tokens) = refresh_provider(
-                    provider,
-                    &refresh,
-                    crate::http::kimi_auth_base(kimi_international),
-                )
-                .await
-                {
-                    let _ = store_tokens_for(state, provider, account_id, &tokens);
-                    return match fetch_live(
-                        state,
-                        account_id,
-                        client,
+            if allows_in_place_refresh(provider) {
+                if let Some(refresh) = stored.refresh_token.clone() {
+                    if let Ok(tokens) = refresh_provider(
                         provider,
-                        &tokens.access_token,
-                        kimi_international,
+                        &refresh,
+                        crate::http::kimi_auth_base(kimi_international),
                     )
                     .await
                     {
-                        Ok(snap) => accept_snapshot(state, stamp(snap)),
-                        Err(e) => {
-                            snapshot_from_error(state, provider, account_id, account_label, e)
-                        }
-                    };
+                        let _ = store_tokens_for(state, provider, account_id, &tokens);
+                        return match fetch_live(
+                            state,
+                            account_id,
+                            client,
+                            provider,
+                            &tokens.access_token,
+                            kimi_international,
+                        )
+                        .await
+                        {
+                            Ok(snap) => accept_snapshot(state, stamp(snap)),
+                            Err(e) => {
+                                snapshot_from_error(state, provider, account_id, account_label, e)
+                            }
+                        };
+                    }
                 }
             }
             snapshot_from_error(
@@ -420,11 +436,18 @@ async fn compute_snapshots_inner(state: &AppState) -> Vec<ProviderSnapshot> {
     // emitted snapshots follow the user's account order across
     // providers. Shared state touched by concurrent resolves (snapshot
     // cache, history, settings) is mutex-guarded.
-    struct Job {
-        provider: ProviderId,
-        account_id: String,
-        account_label: Option<String>,
-        stored: core::auth::StoredCredential,
+    enum Job {
+        Remote {
+            provider: ProviderId,
+            account_id: String,
+            account_label: Option<String>,
+            stored: core::auth::StoredCredential,
+        },
+        Local {
+            account_id: String,
+            account_label: Option<String>,
+            source: crate::settings::LocalAccountSource,
+        },
     }
     let global = settings
         .resolved_accounts_global(&|p| crate::state::has_stored_credential(state, p, "default"));
@@ -433,10 +456,32 @@ async fn compute_snapshots_inner(state: &AppState) -> Vec<ProviderSnapshot> {
     let mut covered: std::collections::HashSet<ProviderId> = Default::default();
     for (provider, account_id, account_label) in &global {
         covered.insert(*provider);
+        if provider.kind() == core::ProviderKind::Local {
+            // Local accounts read on-disk tool data (never the OS vault).
+            let key = crate::settings::local_account_key(*provider, account_id);
+            match settings.local_accounts.get(&key) {
+                Some(source) => {
+                    slots.push(None);
+                    jobs.push(Job::Local {
+                        account_id: account_id.clone(),
+                        account_label: account_label.clone(),
+                        source: source.clone(),
+                    });
+                }
+                None => slots.push(Some(empty_snapshot(
+                    *provider,
+                    account_id,
+                    account_label.clone(),
+                    SnapshotStatus::AuthRequired,
+                    login_hint(*provider),
+                ))),
+            }
+            continue;
+        }
         match crate::state::load_stored_credential(state, *provider, account_id) {
             Some(stored) => {
                 slots.push(None);
-                jobs.push(Job {
+                jobs.push(Job::Remote {
                     provider: *provider,
                     account_id: account_id.clone(),
                     account_label: account_label.clone(),
@@ -453,14 +498,41 @@ async fn compute_snapshots_inner(state: &AppState) -> Vec<ProviderSnapshot> {
         }
     }
     let resolved = futures::future::join_all(jobs.iter().map(|job| {
-        resolve_snapshot(
-            state,
-            &client,
-            job.provider,
-            &job.account_id,
-            job.account_label.clone(),
-            &job.stored,
-        )
+        let client = &client;
+        async move {
+            match job {
+                Job::Remote {
+                    provider,
+                    account_id,
+                    account_label,
+                    stored,
+                } => {
+                    resolve_snapshot(
+                        state,
+                        client,
+                        *provider,
+                        account_id,
+                        account_label.clone(),
+                        stored,
+                    )
+                    .await
+                }
+                Job::Local {
+                    account_id,
+                    account_label,
+                    source,
+                } => {
+                    crate::connectors::opencode::fetch_local_snapshot(
+                        state,
+                        account_id,
+                        account_label.clone(),
+                        source,
+                        false,
+                    )
+                    .await
+                }
+            }
+        }
     }))
     .await;
     let mut resolved_iter = resolved.into_iter();
@@ -491,6 +563,28 @@ pub(crate) fn parse_provider(s: &str) -> Result<ProviderId, String> {
         "claude" => Ok(ProviderId::Claude),
         "codex" => Ok(ProviderId::Codex),
         "kimi" => Ok(ProviderId::Kimi),
+        "opencode" => Ok(ProviderId::OpenCode),
         other => Err(format!("unknown provider: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opencode_parses_and_never_refreshes_in_place() {
+        assert_eq!(parse_provider("opencode"), Ok(ProviderId::OpenCode));
+        assert_eq!(parse_provider("OpenCode"), Ok(ProviderId::OpenCode));
+        assert!(!allows_in_place_refresh(ProviderId::OpenCode));
+        for p in [
+            ProviderId::Antigravity,
+            ProviderId::Claude,
+            ProviderId::Codex,
+            ProviderId::Kimi,
+        ] {
+            assert!(allows_in_place_refresh(p));
+        }
+        assert_eq!(login_hint(ProviderId::OpenCode), "detail.loginOpenCode");
     }
 }

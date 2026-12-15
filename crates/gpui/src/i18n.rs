@@ -45,6 +45,15 @@ impl Locales {
         }
     }
 
+    /// Process-wide shared dictionaries. Parsing both embedded JSON files
+    /// costs real milliseconds; per-render callers (alert overlay, tray
+    /// refresh/tooltip, notifications, minimal widget sizing) should reuse
+    /// this instead of `load()`. The dictionaries are immutable after load.
+    pub fn shared() -> &'static Self {
+        static SHARED: std::sync::OnceLock<Locales> = std::sync::OnceLock::new();
+        SHARED.get_or_init(Self::load)
+    }
+
     pub fn t(&self, lang: &str, key: &str) -> String {
         let primary = if lang == "es" { &self.es } else { &self.en };
         primary
@@ -61,5 +70,19 @@ impl Locales {
             text = text.replace(&format!("{{{{{name}}}}}"), value);
         }
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Locales;
+
+    #[test]
+    fn shared_locales_are_a_process_wide_singleton() {
+        assert!(std::ptr::eq(Locales::shared(), Locales::shared()));
+        assert_eq!(
+            Locales::shared().t("es", "stats.dailyTitle"),
+            "Cambio de uso (7 días)"
+        );
     }
 }
