@@ -1280,8 +1280,83 @@ impl PanelView {
                     .child(self.locales.t(&self.lang, "stats.notEnough")),
             );
         }
-        if !settings.minimal_mode {
+        let windowless_opencode = provider == ProviderId::OpenCode && snap.windows.is_empty();
+        if !windowless_opencode && !settings.minimal_mode {
             pane = pane.child(trend);
+        }
+
+        // 7-day per-model token breakdown for windowless local OpenCode
+        // accounts (replaces the 24h quota trend, which has no quota samples
+        // on the free lane). Shares describe observed consumption, not quota.
+        if windowless_opencode && !settings.minimal_mode {
+            let mut card = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .bg(rgb(t.surface))
+                .border_1()
+                .border_color(rgb(t.surface_edge))
+                .rounded_md()
+                .shadow(card_shadow())
+                .child(
+                    div()
+                        .text_base()
+                        .child(self.locales.t(&self.lang, "stats.modelBreakdown")),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.locales.t(&self.lang, "stats.modelBreakdownHint")),
+                );
+            let shares = service::opencode_model_breakdown(&self.shell.service, &snap.account_id);
+            if shares.is_empty() {
+                card = card.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.text_dim))
+                        .child(self.locales.t(&self.lang, "stats.modelBreakdownEmpty")),
+                );
+            }
+            for share in shares.iter().take(6) {
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .gap_2()
+                                .text_sm()
+                                .child(div().child(share.model_id.clone()))
+                                .child(div().font_family(mono.clone()).child(format!(
+                                    "{} · {:.1}%",
+                                    format_balance_amount(share.total_tokens as f64, "tokens"),
+                                    share.share_percent
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .w(px(BAR_TRACK_PX))
+                                .h(px(12.0))
+                                .rounded_full()
+                                .bg(rgb(t.bar_track))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(px(BAR_TRACK_PX
+                                            * (share.share_percent.clamp(0.0, 100.0) / 100.0)
+                                                as f32))
+                                        .rounded_full()
+                                        .bg(rgb(t.accent)),
+                                ),
+                        ),
+                );
+            }
+            pane = pane.child(card);
         }
 
         // Last-7-days usage change for the longest window (core daily_deltas).

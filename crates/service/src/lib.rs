@@ -37,3 +37,17 @@ pub use settings::{
     REFRESH_INTERVAL_CHOICES,
 };
 pub use state::{credential_expiries, AppState, PendingAuth};
+
+/// Latest 7-day per-model token shares for one OpenCode account (in-memory
+/// cache populated on each successful local refresh).
+pub fn opencode_model_breakdown(
+    state: &AppState,
+    account_id: &str,
+) -> Vec<core::connectors::opencode::OpenCodeModelShare> {
+    state
+        .opencode_model_cache
+        .lock()
+        .ok()
+        .and_then(|c| c.get(account_id).cloned())
+        .unwrap_or_default()
+}

@@ -276,6 +276,50 @@ impl OpenCodeUsageStats {
     }
 }
 
+/// Per-model share of observed OpenCode-lane tokens over 7 days (variants
+/// of the same model merged; third-party providers excluded).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenCodeModelShare {
+    pub model_id: String,
+    pub total_tokens: u64,
+    pub cost_usd: f64,
+    /// Share of observed OpenCode tokens (0..=100) — consumption share,
+    /// NOT remaining quota.
+    pub share_percent: f64,
+}
+
+/// Aggregate 7-day per-model token shares for `providerID == "opencode"`,
+/// sorted by token count descending.
+pub fn opencode_model_shares(week: &OpenCodeUsageStats) -> Vec<OpenCodeModelShare> {
+    let mut by_model: std::collections::BTreeMap<String, (u64, f64)> =
+        std::collections::BTreeMap::new();
+    for m in week.models.iter().filter(|m| m.provider_id == "opencode") {
+        let entry = by_model.entry(m.model_id.clone()).or_insert((0, 0.0));
+        entry.0 = entry.0.saturating_add(m.total_tokens);
+        entry.1 += m.cost_usd;
+    }
+    let total: u64 = by_model.values().map(|(t, _)| *t).sum();
+    let mut shares: Vec<OpenCodeModelShare> = by_model
+        .into_iter()
+        .map(|(model_id, (total_tokens, cost_usd))| OpenCodeModelShare {
+            model_id,
+            total_tokens,
+            cost_usd,
+            share_percent: if total > 0 {
+                (total_tokens as f64 / total as f64) * 100.0
+            } else {
+                0.0
+            },
+        })
+        .collect();
+    shares.sort_by(|a, b| {
+        b.total_tokens
+            .cmp(&a.total_tokens)
+            .then_with(|| a.model_id.cmp(&b.model_id))
+    });
+    shares
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct OpenCodeLaneUsage {
     pub total_tokens: u64,
@@ -327,6 +371,60 @@ WHERE m.type IN ('assistant', 'idle')
   )
 ORDER BY m.time_created DESC
 LIMIT 1";
+
+/// Fixed read-only Python probe executed inside a WSL distro when SQLite
+/// over `\\wsl.localhost` (9P) cannot open OpenCode's WAL database from
+/// Windows. Reuses the exact same SQL constants; `sys.argv` carries only
+/// `(db_path, day_start_ms, week_start_ms, now_ms)` (all validated integers
+/// / allowlisted path). Prints counts + 429 timestamps as JSON — never text.
+pub fn wsl_db_probe_py() -> &'static str {
+    static SCRIPT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SCRIPT.get_or_init(|| {
+        format!(
+            "import sqlite3, sys, json\n\
+             db_path, day_start, week_start = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])\n\
+             conn = sqlite3.connect('file:' + db_path + '?mode=ro', uri=True, timeout=1.5)\n\
+             conn.execute('PRAGMA query_only = ON')\n\
+             FREE_SQL = r'''{FREE_PROMPTS_SQL}'''\n\
+             LIMIT_SQL = r'''{LATEST_FREE_LIMIT_SQL}'''\n\
+             pt = conn.execute(FREE_SQL, (day_start,)).fetchone()[0]\n\
+             pw = conn.execute(FREE_SQL, (week_start,)).fetchone()[0]\n\
+             row = conn.execute(LIMIT_SQL, (week_start,)).fetchone()\n\
+             print(json.dumps({{'prompts_today': max(0, pt), 'prompts_week': max(0, pw), \
+             'error_created_ms': row[0] if row else None, \
+             'retry_after_ms': row[1] if row else None}}))\n"
+        )
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WslDbProbeOutput {
+    pub prompts_today: u64,
+    pub prompts_week: u64,
+    pub free_limit: Option<OpenCodeFreeLimit>,
+}
+
+#[derive(Deserialize)]
+struct WireDbProbe {
+    prompts_today: i64,
+    prompts_week: i64,
+    error_created_ms: Option<i64>,
+    retry_after_ms: Option<i64>,
+}
+
+/// Parse the JSON printed by `WSL_DB_PROBE_PY`. Expiry filtering is done by
+/// the caller against its own clock.
+pub fn parse_wsl_db_probe_json(json: &str) -> Result<WslDbProbeOutput, String> {
+    let wire: WireDbProbe =
+        serde_json::from_str(json.trim()).map_err(|_| "invalid wsl db probe".to_string())?;
+    Ok(WslDbProbeOutput {
+        prompts_today: wire.prompts_today.max(0) as u64,
+        prompts_week: wire.prompts_week.max(0) as u64,
+        free_limit: wire
+            .error_created_ms
+            .map(|created| free_limit_from_db_row(created, wire.retry_after_ms)),
+    })
+}
 
 /// Convert a `(time_created_ms, retry_after_ms)` row from `LATEST_FREE_LIMIT_SQL`
 /// into an `OpenCodeFreeLimit` (falling back to next 00:10 UTC if absent).

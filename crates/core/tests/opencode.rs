@@ -1,7 +1,8 @@
 use core::connectors::opencode::{
-    build_local_snapshot, fallback_free_reset_unix, parse_failed_free_sessions,
-    parse_free_limit_from_messages, parse_usage_limits, parse_usage_stats, parse_wsl_distro_list,
-    OpenCodeEnvironment, OpenCodeFreeLimit, OpenCodeLocalData,
+    build_local_snapshot, fallback_free_reset_unix, opencode_model_shares,
+    parse_failed_free_sessions, parse_free_limit_from_messages, parse_usage_limits,
+    parse_usage_stats, parse_wsl_db_probe_json, parse_wsl_distro_list, OpenCodeEnvironment,
+    OpenCodeFreeLimit, OpenCodeLocalData,
 };
 use core::{ProviderId, SnapshotStatus};
 
@@ -333,4 +334,49 @@ fn opencode_lane_excludes_third_party_tokens_and_cost() {
     assert_eq!(lane.cost_usd, 2.5);
     assert_eq!(stats.total_tokens(), 1500 + 5500 + 99000);
     assert_eq!(stats.cost_usd, 9.0);
+}
+
+#[test]
+fn model_shares_merge_variants_and_exclude_third_party() {
+    let week = parse_usage_stats(
+        r#"{
+          "models": [
+            {"model":{"id":"muse-ember-1.1-free","providerID":"opencode","variant":"high"},"steps":2,"tokens":{"input":3000,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0},
+            {"model":{"id":"muse-ember-1.1-free","providerID":"opencode","variant":"xhigh"},"steps":1,"tokens":{"input":1000,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0},
+            {"model":{"id":"flint-v1.1-free","providerID":"opencode"},"steps":1,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":5000,"write":0}},"cost":0},
+            {"model":{"id":"kimi-for-coding","providerID":"kimi-code-plan-global"},"steps":1,"tokens":{"input":99999,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}
+          ]
+        }"#,
+    )
+    .unwrap();
+    let shares = opencode_model_shares(&week);
+    assert_eq!(shares.len(), 2);
+    assert_eq!(shares[0].model_id, "flint-v1.1-free");
+    assert_eq!(shares[0].total_tokens, 5000);
+    assert!((shares[0].share_percent - 55.5555).abs() < 0.01);
+    assert_eq!(shares[1].model_id, "muse-ember-1.1-free");
+    assert_eq!(shares[1].total_tokens, 4000);
+    assert!((shares[1].share_percent - 44.4444).abs() < 0.01);
+}
+
+#[test]
+fn wsl_db_probe_json_parses_counts_and_optional_429() {
+    let none = parse_wsl_db_probe_json(
+        r#"{"prompts_today":0,"prompts_week":1072,"error_created_ms":null,"retry_after_ms":null}"#,
+    )
+    .unwrap();
+    assert_eq!(none.prompts_today, 0);
+    assert_eq!(none.prompts_week, 1072);
+    assert_eq!(none.free_limit, None);
+
+    let active = parse_wsl_db_probe_json(
+        r#"{"prompts_today":4,"prompts_week":1080,"error_created_ms":1797295000000,"retry_after_ms":600000}"#,
+    )
+    .unwrap();
+    assert_eq!(active.prompts_today, 4);
+    assert_eq!(
+        active.free_limit.map(|l| l.resets_at_unix),
+        Some(1_797_295_600)
+    );
+    assert!(parse_wsl_db_probe_json("PY_OK 1").is_err());
 }

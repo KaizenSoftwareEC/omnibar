@@ -76,6 +76,10 @@ pub struct AppState {
     /// loadCodeAssist call would otherwise double every Antigravity
     /// refresh for a label that changes on plan upgrades only.
     pub plan_cache: Mutex<HashMap<String, (std::time::Instant, String)>>,
+    /// Latest 7-day per-model token shares per local OpenCode account_id
+    /// (in-memory only; already parsed during `fetch_local_snapshot`).
+    pub opencode_model_cache:
+        Mutex<HashMap<String, Vec<core::connectors::opencode::OpenCodeModelShare>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -255,6 +259,7 @@ impl AppState {
             fetch_cache: Mutex::new(None),
             expiry_cache: Mutex::new(None),
             plan_cache: Mutex::new(HashMap::new()),
+            opencode_model_cache: Mutex::new(HashMap::new()),
         }
     }
 

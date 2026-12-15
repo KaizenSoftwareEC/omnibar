@@ -62,7 +62,10 @@
     "dailyTitle": "Cambio de uso (7 días)",
     "todayChange": "Hoy: +{{value}}%",
     "export": "Descargar historial",
-    "notEnough": "Aún estamos juntando información: la gráfica aparece sola tras algunos minutos de uso."
+    "notEnough": "Aún estamos juntando información: la gráfica aparece sola tras algunos minutos de uso.",
+    "modelBreakdown": "Tokens por modelo (7 días)",
+    "modelBreakdownHint": "Participación del consumo local, no cuota.",
+    "modelBreakdownEmpty": "Sin consumo de OpenCode en los últimos 7 días."
   },
   "auth": {
     "login": "Iniciar sesión",

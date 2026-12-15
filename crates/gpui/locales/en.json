@@ -62,7 +62,10 @@
     "dailyTitle": "Usage change (7 days)",
     "todayChange": "Today: +{{value}}%",
     "export": "Download history",
-    "notEnough": "We're still gathering information — the chart appears after a few minutes of use."
+    "notEnough": "We're still gathering information — the chart appears after a few minutes of use.",
+    "modelBreakdown": "Tokens by model (7 days)",
+    "modelBreakdownHint": "Share of local usage, not quota.",
+    "modelBreakdownEmpty": "No OpenCode usage in the last 7 days."
   },
   "auth": {
     "login": "Login",
