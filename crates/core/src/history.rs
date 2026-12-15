@@ -95,9 +95,14 @@ pub fn local_day_start_unix(now_unix: i64, utc_offset_secs: i32) -> i64 {
     (now_unix + off).div_euclid(86_400) * 86_400 - off
 }
 
-/// Usage change (percentage points) for the last 7 UTC days for one window.
+/// Drops of at least this many percentage points are treated as a window
+/// reset rather than API float jitter.
+const RESET_DROP_PERCENT: f64 = 5.0;
+
+/// Consumption (percentage points) for the last 7 UTC days for one window.
 /// Baseline of a day = last sample before that day (or its first sample).
-/// Window resets make later deltas clamp at >= 0 instead of going negative.
+/// Positive steps are summed across intraday window resets so a reset never
+/// erases earlier consumption; small dips (< 5 pt) are ignored as jitter.
 pub fn daily_deltas(
     samples: &[UsageSample],
     provider: ProviderId,
@@ -136,11 +141,22 @@ pub fn daily_deltas_in_tz(
             .iter()
             .filter(|s| s.sampled_at_unix >= day_start && s.sampled_at_unix < day_end)
             .collect();
-        let delta = match (prev, in_day.first(), in_day.last()) {
-            (_, Some(first), Some(last)) => {
+        let delta = match (prev, in_day.first()) {
+            (_, Some(first)) => {
                 // No prior sample: baseline is this day's first sample, never 0.
-                let base = prev.map(|p| p.used_percent).unwrap_or(first.used_percent);
-                (last.used_percent - base).max(0.0)
+                let mut peak = prev.map(|p| p.used_percent).unwrap_or(first.used_percent);
+                let mut total = 0.0;
+                for s in &in_day {
+                    let pct = s.used_percent;
+                    if pct + RESET_DROP_PERCENT < peak {
+                        // Window reset within the day: start a fresh segment.
+                        peak = pct;
+                    } else if pct > peak {
+                        total += pct - peak;
+                        peak = pct;
+                    }
+                }
+                total
             }
             _ => 0.0,
         };

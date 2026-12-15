@@ -60,6 +60,7 @@
   "stats": {
     "title": "Tendencia 24h",
     "dailyTitle": "Cambio de uso (7 días)",
+    "dailyHint": "Suma el consumo de cada día aunque la ventana se reinicie.",
     "todayChange": "Hoy: +{{value}}%",
     "export": "Descargar historial",
     "notEnough": "Aún estamos juntando información: la gráfica aparece sola tras algunos minutos de uso.",

@@ -60,6 +60,7 @@
   "stats": {
     "title": "24h trend",
     "dailyTitle": "Usage change (7 days)",
+    "dailyHint": "Sums each day's usage even when the window resets.",
     "todayChange": "Today: +{{value}}%",
     "export": "Download history",
     "notEnough": "We're still gathering information — the chart appears after a few minutes of use.",

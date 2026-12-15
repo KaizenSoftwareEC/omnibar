@@ -107,6 +107,67 @@ fn format_balance_amount(amount: f64, currency: &str) -> String {
     format!("{amount}")
 }
 
+/// Short single-line axis tick for daily token bars (`482k`, `135M`, `1.2B`)
+/// so values never wrap mid-number inside narrow bar columns.
+fn format_chart_token_tick(tokens: u64) -> String {
+    let n = tokens as f64;
+    if tokens >= 10_000_000_000 {
+        format!("{:.0}B", n / 1_000_000_000.0)
+    } else if tokens >= 1_000_000_000 {
+        format!("{:.1}B", n / 1_000_000_000.0)
+    } else if tokens >= 1_000_000 {
+        format!("{:.0}M", n / 1_000_000.0)
+    } else if tokens >= 10_000 {
+        format!("{:.0}k", n / 1_000.0)
+    } else {
+        format!("{tokens}")
+    }
+}
+
+/// Pick the window shown by "Cambio de uso (7 días)": prefer weekly windows
+/// over session/other, and among ties pick the one with real 7-day usage
+/// (e.g. Antigravity's used Gemini weekly over an unused Claude/GPT weekly).
+fn select_daily_window<'a>(
+    windows: &[&'a core::QuotaWindow],
+    samples: &[core::history::UsageSample],
+    provider: ProviderId,
+    account_id: &str,
+    now: i64,
+    utc_offset_secs: i32,
+) -> Option<(&'a core::QuotaWindow, Vec<core::history::DayDelta>)> {
+    let rank = |w: &core::QuotaWindow| match core::alerts::classify_window(&w.id, w.window_seconds)
+    {
+        core::alerts::WindowKind::Weekly => 2u8,
+        core::alerts::WindowKind::Other => 1,
+        core::alerts::WindowKind::Session => 0,
+    };
+    windows
+        .iter()
+        .map(|&w| {
+            let deltas = core::history::daily_deltas_in_tz(
+                samples,
+                provider,
+                account_id,
+                &w.id,
+                now,
+                utc_offset_secs,
+            );
+            let total_cents: i64 = deltas
+                .iter()
+                .map(|d| (d.delta_percent * 100.0).round() as i64)
+                .sum();
+            (w, deltas, total_cents)
+        })
+        .max_by(|a, b| {
+            (rank(a.0), a.2, std::cmp::Reverse(&a.0.id)).cmp(&(
+                rank(b.0),
+                b.2,
+                std::cmp::Reverse(&b.0.id),
+            ))
+        })
+        .map(|(w, deltas, _)| (w, deltas))
+}
+
 /// Monochrome Material UI icons vendored in `assets/icons/` (Apache-2.0,
 /// see NOTICE.md), painted via GPUI's tintable `svg()` element.
 #[derive(Clone, Copy)]
@@ -1361,7 +1422,7 @@ impl PanelView {
                     };
                     bars = bars.child(
                         div()
-                            .w(px(36.0))
+                            .w(px(40.0))
                             .flex()
                             .flex_col()
                             .items_center()
@@ -1370,12 +1431,9 @@ impl PanelView {
                                 div()
                                     .font_family(mono.clone())
                                     .text_xs()
+                                    .whitespace_nowrap()
                                     .text_color(rgb(t.text_dim))
-                                    .child(if d.tokens > 0 {
-                                        format_balance_amount(d.tokens as f64, "tokens")
-                                    } else {
-                                        "0".to_string()
-                                    }),
+                                    .child(format_chart_token_tick(d.tokens)),
                             )
                             .child(
                                 div().h(px(56.0)).flex().items_end().child(
@@ -1498,21 +1556,21 @@ impl PanelView {
             pane = pane.child(card);
         }
 
-        // Last-7-days usage change for the longest window (core daily_deltas).
-        if let Some(primary) = snap
+        // Last-7-days usage change for the best visible window (weekly
+        // preferred; among weekly groups, the one with actual usage).
+        let daily_windows: Vec<&core::QuotaWindow> = snap
             .windows
             .iter()
             .filter(|w| kind_visible(&settings, w))
-            .max_by_key(|w| w.window_seconds.unwrap_or(0))
-        {
-            let deltas = core::history::daily_deltas_in_tz(
-                samples,
-                provider,
-                &snap.account_id,
-                &primary.id,
-                now,
-                service::local_utc_offset_secs(now),
-            );
+            .collect();
+        if let Some((primary, deltas)) = select_daily_window(
+            &daily_windows,
+            samples,
+            provider,
+            &snap.account_id,
+            now,
+            service::local_utc_offset_secs(now),
+        ) {
             let max_delta = deltas
                 .iter()
                 .map(|d| d.delta_percent)
@@ -1624,6 +1682,12 @@ impl PanelView {
                     ),
                 ));
             }
+            daily = daily.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.text_dim))
+                    .child(self.locales.t(&self.lang, "stats.dailyHint")),
+            );
             if !settings.minimal_mode {
                 pane = pane.child(daily);
             }
@@ -2418,9 +2482,69 @@ pub(crate) fn panel_entity(
 #[cfg(test)]
 mod tests {
     use super::{
-        balance_unit_key, countdown_text, format_balance_amount, open_code_limit_bar, utc_hhmm,
+        balance_unit_key, countdown_text, format_balance_amount, format_chart_token_tick,
+        open_code_limit_bar, select_daily_window, utc_hhmm,
     };
-    use core::{ProviderId, ProviderSnapshot, SnapshotStatus};
+    use core::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
+
+    #[test]
+    fn chart_token_tick_is_compact_and_single_line() {
+        assert_eq!(format_chart_token_tick(0), "0");
+        assert_eq!(format_chart_token_tick(9_500), "9500");
+        assert_eq!(format_chart_token_tick(481_773), "482k");
+        assert_eq!(format_chart_token_tick(135_110_000), "135M");
+        assert_eq!(format_chart_token_tick(729_670_000), "730M");
+        assert_eq!(format_chart_token_tick(1_150_000_000), "1.2B");
+        assert_eq!(format_chart_token_tick(12_400_000_000), "12B");
+    }
+
+    #[test]
+    fn daily_window_prefers_weekly_with_actual_usage() {
+        let day = core::history::local_day_start_unix(1_797_298_000, -18_000);
+        let wk = |id: &str, secs: Option<u64>| QuotaWindow {
+            id: id.into(),
+            label: "window.7d".into(),
+            used_percent: 0.0,
+            resets_at_unix: None,
+            window_seconds: secs,
+        };
+        let windows = vec![
+            wk("Gemini Models:gemini-weekly", None),
+            wk("Gemini Models:gemini-5h", None),
+            wk("Claude and GPT models:3p-weekly", None),
+            wk("Claude and GPT models:3p-5h", None),
+        ];
+        let refs: Vec<&QuotaWindow> = windows.iter().collect();
+        let samples = vec![
+            core::history::UsageSample {
+                provider: ProviderId::Antigravity,
+                account_id: "acc-1".into(),
+                window_id: "Gemini Models:gemini-weekly".into(),
+                window_label: "window.geminiWeekly".into(),
+                used_percent: 10.0,
+                sampled_at_unix: day - 60,
+            },
+            core::history::UsageSample {
+                provider: ProviderId::Antigravity,
+                account_id: "acc-1".into(),
+                window_id: "Gemini Models:gemini-weekly".into(),
+                window_label: "window.geminiWeekly".into(),
+                used_percent: 35.0,
+                sampled_at_unix: day + 60,
+            },
+        ];
+        let (picked, deltas) = select_daily_window(
+            &refs,
+            &samples,
+            ProviderId::Antigravity,
+            "acc-1",
+            day + 120,
+            -18_000,
+        )
+        .expect("daily window");
+        assert_eq!(picked.id, "Gemini Models:gemini-weekly");
+        assert!((deltas.last().unwrap().delta_percent - 25.0).abs() < 1e-9);
+    }
 
     fn oc_snap(status: SnapshotStatus, detail_value: Option<i64>) -> ProviderSnapshot {
         ProviderSnapshot {
