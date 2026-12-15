@@ -195,8 +195,9 @@ pub fn trend_chart(series: Vec<Series>, colors: &[u32]) -> Canvas<f32> {
 
 /// `"<weekday-short> <day-of-month>"` for a day-start timestamp (UTC),
 /// e.g. `Mon 9` / `lun 9`. Civil-date conversion (Hinnant's algorithm).
-pub fn weekday_label(day_start_unix: i64, lang: &str) -> String {
-    let days = day_start_unix.div_euclid(86_400);
+/// Weekday + day-of-month label in the host's local Windows timezone.
+pub fn weekday_label_in_tz(day_start_unix: i64, lang: &str, utc_offset_secs: i32) -> String {
+    let days = (day_start_unix + i64::from(utc_offset_secs)).div_euclid(86_400);
     let weekday = (days + 4).rem_euclid(7); // 0=Sun .. 6=Sat (1970-01-01 = Thu)
     let z = days + 719_468;
     let doe = z.rem_euclid(146_097);
@@ -210,4 +211,39 @@ pub fn weekday_label(day_start_unix: i64, lang: &str) -> String {
         ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     };
     format!("{} {}", names[weekday as usize], day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{nice_token_ceiling, weekday_label_in_tz};
+
+    #[test]
+    fn nice_token_ceiling_rounds_to_1_2_5_decades() {
+        assert_eq!(nice_token_ceiling(0), 1.0);
+        assert_eq!(nice_token_ceiling(1), 1.0);
+        assert_eq!(nice_token_ceiling(1_200), 2_000.0);
+        assert_eq!(nice_token_ceiling(3_400), 5_000.0);
+        assert_eq!(nice_token_ceiling(73_074), 100_000.0);
+        assert_eq!(nice_token_ceiling(481_773), 500_000.0);
+    }
+
+    #[test]
+    fn weekday_label_uses_windows_local_date_not_utc_date() {
+        // 2026-12-14T23:00:00Z is Tuesday 2026-12-15 00:00 in UTC+1.
+        let local_midnight_utc1 = 1_797_289_200i64;
+        assert_eq!(
+            weekday_label_in_tz(local_midnight_utc1, "es", 3_600),
+            "mar 15"
+        );
+        assert_eq!(
+            weekday_label_in_tz(local_midnight_utc1, "en", 3_600),
+            "Tue 15"
+        );
+        // 2026-12-14T05:00:00Z is Monday 2026-12-14 00:00 in UTC-5.
+        let local_midnight_utc5 = 1_797_224_400i64;
+        assert_eq!(
+            weekday_label_in_tz(local_midnight_utc5, "es", -18_000),
+            "lun 14"
+        );
+    }
 }

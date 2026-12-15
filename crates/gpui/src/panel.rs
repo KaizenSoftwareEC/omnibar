@@ -1110,7 +1110,12 @@ impl PanelView {
 
         // Pace/burndown from sampled history (ROADMAP §7); hidden in minimal.
         if !settings.minimal_mode {
-            let reports = core::pace::compute_pace(snap, samples, now);
+            let reports = core::pace::compute_pace_in_tz(
+                snap,
+                samples,
+                now,
+                service::local_utc_offset_secs(now),
+            );
             let visible: Vec<&core::pace::PaceReport> = reports
                 .iter()
                 .filter(|r| {
@@ -1388,18 +1393,20 @@ impl PanelView {
                                     .items_center()
                                     .child(
                                         div().text_xs().text_color(rgb(t.text_dim)).child(
-                                            weekday_parts(&crate::charts::weekday_label(
+                                            weekday_parts(&crate::charts::weekday_label_in_tz(
                                                 d.bucket_start_unix,
                                                 &self.lang,
+                                                service::local_utc_offset_secs(d.bucket_start_unix),
                                             ))
                                             .0,
                                         ),
                                     )
                                     .child(
                                         div().text_xs().text_color(rgb(t.text_dim)).child(
-                                            weekday_parts(&crate::charts::weekday_label(
+                                            weekday_parts(&crate::charts::weekday_label_in_tz(
                                                 d.bucket_start_unix,
                                                 &self.lang,
+                                                service::local_utc_offset_secs(d.bucket_start_unix),
                                             ))
                                             .1,
                                         ),
@@ -1549,18 +1556,20 @@ impl PanelView {
                                 .items_center()
                                 .child(
                                     div().text_xs().text_color(rgb(t.text_dim)).child(
-                                        weekday_parts(&crate::charts::weekday_label(
+                                        weekday_parts(&crate::charts::weekday_label_in_tz(
                                             d.day_start_unix,
                                             &self.lang,
+                                            service::local_utc_offset_secs(d.day_start_unix),
                                         ))
                                         .0,
                                     ),
                                 )
                                 .child(
                                     div().text_xs().text_color(rgb(t.text_dim)).child(
-                                        weekday_parts(&crate::charts::weekday_label(
+                                        weekday_parts(&crate::charts::weekday_label_in_tz(
                                             d.day_start_unix,
                                             &self.lang,
+                                            service::local_utc_offset_secs(d.day_start_unix),
                                         ))
                                         .1,
                                     ),

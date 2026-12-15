@@ -53,6 +53,17 @@ pub fn compute_pace(
     samples: &[UsageSample],
     now_unix: i64,
 ) -> Vec<PaceReport> {
+    compute_pace_in_tz(snap, samples, now_unix, 0)
+}
+
+/// Same as [`compute_pace`] with monthly workday targets counted in the
+/// host's local Windows timezone (`utc_offset_secs`).
+pub fn compute_pace_in_tz(
+    snap: &ProviderSnapshot,
+    samples: &[UsageSample],
+    now_unix: i64,
+    utc_offset_secs: i32,
+) -> Vec<PaceReport> {
     // Freshness gate, mirroring the alert engine: stale or non-Ok snapshots
     // never produce a pace state or projection (and therefore can never
     // fire a predictive pace alert from outdated remaining quota).
@@ -77,7 +88,16 @@ pub fn compute_pace(
     }
     snap.windows
         .iter()
-        .map(|w| pace_one(snap.provider, &snap.account_id, w, samples, now_unix))
+        .map(|w| {
+            pace_one(
+                snap.provider,
+                &snap.account_id,
+                w,
+                samples,
+                now_unix,
+                utc_offset_secs,
+            )
+        })
         .collect()
 }
 
@@ -87,6 +107,7 @@ fn pace_one(
     window: &crate::QuotaWindow,
     samples: &[UsageSample],
     now: i64,
+    utc_offset_secs: i32,
 ) -> PaceReport {
     let remaining = window.remaining_percent();
     let resets = window.resets_at_unix;
@@ -178,7 +199,7 @@ fn pace_one(
             .contains("month");
     let daily_target = if is_monthly {
         resets.and_then(|r| {
-            let days = weekday_count(now, r);
+            let days = weekday_count(now, r, utc_offset_secs);
             if days > 0 {
                 Some(remaining / days as f64)
             } else {
@@ -224,15 +245,17 @@ fn pace_one(
 
 /// Count Mon–Fri UTC days in [from_day_start, to). Day 0 (1970-01-01) was a
 /// Thursday: ((days + 3) mod 7) yields Mon=0..Sun=6, so weekdays are ≤ 4.
-fn weekday_count(from_unix: i64, to_unix: i64) -> u32 {
+fn weekday_count(from_unix: i64, to_unix: i64, utc_offset_secs: i32) -> u32 {
     if to_unix <= from_unix {
         return 0;
     }
     let mut count = 0u32;
-    let mut day = from_unix.div_euclid(86_400) * 86_400;
+    let off = i64::from(utc_offset_secs);
+    let mut day = (from_unix + off).div_euclid(86_400) * 86_400;
+    let end_day = (to_unix + off).div_euclid(86_400) * 86_400;
     // At most ~400 days of a monthly window; the cap only guards bad data.
     for _ in 0..400 {
-        if day >= to_unix {
+        if day >= end_day || day - off >= to_unix {
             break;
         }
         let dow = (day.div_euclid(86_400) + 3).rem_euclid(7);
@@ -242,4 +265,48 @@ fn weekday_count(from_unix: i64, to_unix: i64) -> u32 {
         day += 86_400;
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ProviderId, ProviderSnapshot, QuotaWindow, SnapshotStatus};
+
+    #[test]
+    fn monthly_weekday_count_uses_local_windows_day_not_utc() {
+        // Friday 2026-12-18 20:00 UTC-5 == Saturday 2026-12-19 01:00 UTC.
+        let now_ts = 1_797_642_000i64;
+        // Saturday 2026-12-19 12:00 UTC-5 == 2026-12-19T17:00:00Z.
+        let reset_ts = 1_797_699_600i64;
+        let snap = ProviderSnapshot {
+            provider: ProviderId::Kimi,
+            account_id: "default".into(),
+            account_label: None,
+            auth_method: Some("oauth".into()),
+            plan: None,
+            windows: vec![QuotaWindow {
+                id: "monthly".into(),
+                label: "window.monthly".into(),
+                used_percent: 50.0,
+                resets_at_unix: Some(reset_ts),
+                window_seconds: Some(30 * 86_400),
+            }],
+            balances: vec![],
+            status: SnapshotStatus::Ok,
+            fetched_at_unix: now_ts,
+            stale: false,
+            detail: None,
+            detail_value: None,
+        };
+        // UTC sees only Saturday -> 0 weekdays -> None.
+        assert_eq!(
+            compute_pace(&snap, &[], now_ts)[0].daily_target_percent,
+            None
+        );
+        // Local Windows UTC-5 still counts Friday -> 1 weekday -> 50%.
+        assert_eq!(
+            compute_pace_in_tz(&snap, &[], now_ts, -5 * 3_600)[0].daily_target_percent,
+            Some(50.0)
+        );
+    }
 }
