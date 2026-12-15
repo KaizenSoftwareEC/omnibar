@@ -6,9 +6,13 @@ OmniBar displays the official provider logomarks for identification only
 (nominative fair use in a quota dashboard). Trademarks belong to their
 respective owners; no endorsement is implied.
 
-Provider marks are vendored as SVG in `crates/gpui/assets/providers/`
-(rendered by GPUI via resvg, authored fills preserved) from
-artwork vendored from standard icon libraries:
+Provider marks are vendored as SVG in `crates/gpui/assets/providers/`,
+normalized to a `24×24` canvas with an 18-unit visible height centered
+at `y=12`. Full-color marks (Claude, Codex, Antigravity) are rendered by
+GPUI via resvg with authored fills preserved; monochrome marks (Kimi's K
+layer + `#1783FF` droplet layer, OpenCode) are rendered via GPUI's
+tintable `svg()` alpha mask using the active theme's text token (and
+brand blue for Kimi's droplet). Artwork comes from standard icon libraries:
 
 | Provider    | Mark source                                                              | Brand color |
 | ----------- | ------------------------------------------------------------------------ | ----------- |

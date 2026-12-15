@@ -96,7 +96,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(crate::panel::provider_icon(provider))
+                .child(crate::panel::provider_icon(provider, t.text))
                 .child(div().text_base().child(provider.display_name().to_string()));
             if let Some(chip) = &account_chip {
                 name_row = name_row.child(
@@ -413,7 +413,7 @@ impl SettingsView {
                     Button::new(SharedString::from(format!("pick-{}", provider.vault_id())))
                         .accessibility_label(provider.display_name().to_string())
                         .compact()
-                        .child(crate::panel::provider_icon(provider))
+                        .child(crate::panel::provider_icon(provider, t.text))
                         .child(div().child(provider.display_name().to_string()));
                 pick_btn = if active {
                     pick_btn.primary()
@@ -467,7 +467,7 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(crate::panel::provider_icon(provider))
+                    .child(crate::panel::provider_icon(provider, t.text))
                     .child(
                         div()
                             .text_sm()
@@ -736,7 +736,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap_2()
-            .child(crate::panel::provider_icon(provider))
+            .child(crate::panel::provider_icon(provider, t.text))
             .child(div().text_base().child(provider.display_name().to_string()));
         if let Some(chip) = &account_chip {
             name_row = name_row.child(

@@ -70,7 +70,9 @@ gradient for now.
   Shell catalog: token blocks + scene/sky metadata) + `themes.rs`;
   scenes in `src/scene.rs` (Aurora ported; rest static-sky fallback).
 - Icons: tray icon `assets/icon.png`; provider marks
-  `assets/providers/*.svg` (vendored SVGs rendered via resvg, sources in
+  `assets/providers/*.svg` (normalized to `24×24` with an 18-unit visible
+  height centered at `y=12`; full-color marks via cached resvg `img()`,
+  monochrome Kimi K/OpenCode via theme-tinted `svg().data()`, sources in
   NOTICE.md).
 - Packaging: `scripts/build-windows.ps1` (portable zip),
   `packaging/omnibar.iss` (Inno Setup installer, per-user).

@@ -299,7 +299,7 @@ impl Render for WidgetView {
         // Window exact-fit sizing is enforced by shell recreation in
         // fetch_and_publish when the desired size changes (live
         // resize() does not resize the painted surface on Windows).
-        // Widget strip fits at most four account segments. The layout
+        // Widget strip fits up to MAX_WIDGET_ACCOUNTS segments. The layout
         // setting picks the disposition; classic keeps the bar strip.
         let segments = if configured.is_empty() {
             div().child(
@@ -478,8 +478,13 @@ fn classic_segments(
                 .gap_1()
                 .child(
                     div()
+                        .w(px(16.0))
+                        .h(px(16.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .opacity(s.widget_icons_opacity as f32 / 100.0)
-                        .child(crate::panel::provider_icon(snap.provider)),
+                        .child(crate::panel::provider_icon(snap.provider, t.text)),
                 )
                 .child(bars),
         );
@@ -564,8 +569,13 @@ fn rings_segments(
             .gap_1()
             .child(
                 div()
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .opacity(s.widget_icons_opacity as f32 / 100.0)
-                    .child(crate::panel::provider_icon(snap.provider)),
+                    .child(crate::panel::provider_icon(snap.provider, t.text)),
             );
         for (_label, remaining, below) in window_entries(snap, alert_cfg, s) {
             let color = if below { t.critical } else { t.accent };

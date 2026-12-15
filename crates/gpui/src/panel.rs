@@ -19,39 +19,69 @@ const BAR_TRACK_PX: f32 = 320.0 - 24.0 - 24.0;
 /// Panel window width; pager pages are exactly one window wide.
 const PANEL_PAGE_W_PX: f32 = 320.0;
 
-pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
-    // Brand marks are vendored SVGs (assets/providers/, same artwork the
-    // Tauri shell inlined): decoded once via resvg, authored fills kept.
-    // A fresh Arc<Image> per call would defeat the renderer's cache and
-    // re-decode on every frame.
-    static ANTIGRAVITY: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
-        std::sync::OnceLock::new();
-    static CLAUDE: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
-    static CODEX: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
-    static KIMI: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
-    static OPENCODE: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
-    let (bytes, cache): (&[u8], &std::sync::OnceLock<std::sync::Arc<gpui::Image>>) = match id {
-        ProviderId::Antigravity => (
-            include_bytes!("../assets/providers/antigravity.svg"),
-            &ANTIGRAVITY,
-        ),
-        ProviderId::Claude => (include_bytes!("../assets/providers/claude.svg"), &CLAUDE),
-        ProviderId::Codex => (include_bytes!("../assets/providers/codex.svg"), &CODEX),
-        ProviderId::Kimi => (include_bytes!("../assets/providers/kimi.svg"), &KIMI),
-        ProviderId::OpenCode => (
-            include_bytes!("../assets/providers/opencode.svg"),
-            &OPENCODE,
-        ),
-    };
-    let image = cache.get_or_init(|| {
-        std::sync::Arc::new(gpui::Image::from_bytes(
-            gpui::ImageFormat::Svg,
-            bytes.to_vec(),
-        ))
-    });
-    gpui::img(gpui::ImageSource::Image(image.clone()))
-        .w(px(16.0))
-        .h(px(16.0))
+pub(crate) fn provider_icon(id: ProviderId, text_color: u32) -> gpui::AnyElement {
+    // All provider SVGs share a 24x24 canvas with an 18-unit visible height
+    // centered at y=12. Full-color brand marks use resvg via `img()` (cached
+    // Arc<Image>); monochrome marks (Kimi's K, OpenCode) use GPUI's tintable
+    // `svg()` alpha mask so `currentColor` follows the theme's text token
+    // instead of baking to black on dark backgrounds.
+    match id {
+        ProviderId::Antigravity | ProviderId::Claude | ProviderId::Codex => {
+            static ANTIGRAVITY: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
+                std::sync::OnceLock::new();
+            static CLAUDE: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
+                std::sync::OnceLock::new();
+            static CODEX: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
+                std::sync::OnceLock::new();
+            let (bytes, cache): (&[u8], &std::sync::OnceLock<std::sync::Arc<gpui::Image>>) =
+                match id {
+                    ProviderId::Antigravity => (
+                        include_bytes!("../assets/providers/antigravity.svg"),
+                        &ANTIGRAVITY,
+                    ),
+                    ProviderId::Claude => {
+                        (include_bytes!("../assets/providers/claude.svg"), &CLAUDE)
+                    }
+                    ProviderId::Codex => (include_bytes!("../assets/providers/codex.svg"), &CODEX),
+                    _ => unreachable!(),
+                };
+            let image = cache.get_or_init(|| {
+                std::sync::Arc::new(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Svg,
+                    bytes.to_vec(),
+                ))
+            });
+            gpui::img(gpui::ImageSource::Image(image.clone()))
+                .w(px(16.0))
+                .h(px(16.0))
+                .into_any_element()
+        }
+        ProviderId::Kimi => div()
+            .relative()
+            .w(px(16.0))
+            .h(px(16.0))
+            .child(
+                gpui::svg()
+                    .data(include_bytes!("../assets/providers/kimi.svg"))
+                    .size(px(16.0))
+                    .text_color(rgb(text_color)),
+            )
+            .child(
+                gpui::svg()
+                    .data(include_bytes!("../assets/providers/kimi-dot.svg"))
+                    .size(px(16.0))
+                    .text_color(rgb(0x1783ff))
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0)),
+            )
+            .into_any_element(),
+        ProviderId::OpenCode => gpui::svg()
+            .data(include_bytes!("../assets/providers/opencode.svg"))
+            .size(px(16.0))
+            .text_color(rgb(text_color))
+            .into_any_element(),
+    }
 }
 
 /// Locale key for non-currency balance units (tokens / prompts).
@@ -367,7 +397,7 @@ impl PanelView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(provider_icon(provider))
+                .child(provider_icon(provider, t.text))
                 .child(name_row),
         );
         // Right-side plan text: suppressed when it just repeats the
@@ -691,7 +721,7 @@ impl PanelView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(provider_icon(provider))
+                .child(provider_icon(provider, t.text))
                 .child(div().text_base().child(provider.display_name().to_string())),
         );
         if !compact {

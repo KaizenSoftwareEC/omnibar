@@ -90,5 +90,10 @@ in Settings → Providers.
    connector in `crates/core/src/connectors/` + `crates/service/src/connectors/`
    for a Local provider).
 3. Add the brand mark SVG to `crates/gpui/assets/providers/` and credit the
-   mark in `NOTICE.md` (see TRADEMARKS.md).
+   mark in `NOTICE.md` (see TRADEMARKS.md). Normalize every mark to an
+   explicit `width="24" height="24" viewBox="0 0 24 24"` with an 18-unit
+   visible height centered at `y=12` (split monochrome marks into layers
+   when a brand accent dot must keep its color) and wire it in
+   `panel.rs::provider_icon` (multi-color via cached `img()`, monochrome
+   via theme-tinted `svg().data()`).
 4. Keep alphabetical order and `node scripts/check-locales.mjs` green.
