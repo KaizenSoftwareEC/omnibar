@@ -181,14 +181,14 @@ fn wsl_safe_arg(arg: &str) -> bool {
 
 /// Build the `wsl.exe` argv for one OpenCode invocation.
 ///
-/// Verified live against Windows `wsl.exe` with `CreateNoWindow = true`
-/// (GUI subsystem, matching `gpui.exe`): the full command must go inside
-/// ONE double-quoted `-c` argument (`sh -c "exec $HOME/.opencode/bin/opencode
-/// stats --json --days 1"`). Positional `$@` hangs or expands empty under
-/// `CreateNoWindow`, and single-quoted scripts get stripped by PowerShell /
-/// `wsl.exe` tokenization. Arguments are strictly allowlisted by
-/// `wsl_safe_arg` (no spaces, quotes, `$` or separators), so joining them
-/// with spaces inside the double-quoted script cannot inject shell syntax.
+/// Verified live with a cross-compiled Rust probe against Windows `wsl.exe`
+/// under `CREATE_NO_WINDOW` (GUI subsystem, matching `gpui.exe`):
+/// `Command::args(["sh", "-c", "exec $HOME/.opencode/bin/opencode stats ..."])`
+/// returns exit 0 + full JSON because Rust's Windows `Command` automatically
+/// wraps space-containing args in quotes. Adding literal `"` ourselves makes
+/// Rust escape them (`\"...\"`) and breaks `wsl.exe` (exit 127, empty stdout).
+/// Arguments are strictly allowlisted by `wsl_safe_arg` (no spaces, quotes,
+/// `$` or separators), so joining them with spaces cannot inject shell syntax.
 fn wsl_opencode_argv(distro: &str, mode: WslMode, args: &[&str]) -> Result<Vec<String>, String> {
     if !wsl_safe_arg(distro) || args.iter().any(|a| !wsl_safe_arg(a)) {
         return Err("unsafe wsl argument".to_string());
@@ -204,7 +204,7 @@ fn wsl_opencode_argv(distro: &str, mode: WslMode, args: &[&str]) -> Result<Vec<S
             argv.extend([
                 "sh".to_string(),
                 "-c".to_string(),
-                format!("\"exec $HOME/.opencode/bin/opencode {joined}\""),
+                format!("exec $HOME/.opencode/bin/opencode {joined}"),
             ]);
         }
         WslMode::LoginShell => {
@@ -213,7 +213,7 @@ fn wsl_opencode_argv(distro: &str, mode: WslMode, args: &[&str]) -> Result<Vec<S
             argv.extend([
                 "bash".to_string(),
                 "-lc".to_string(),
-                format!("\"exec opencode {joined}\""),
+                format!("exec opencode {joined}"),
             ]);
         }
     }
@@ -342,7 +342,7 @@ async fn resolve_wsl_db_path(distro: &str) -> Option<PathBuf> {
         "--".to_string(),
         "sh".to_string(),
         "-c".to_string(),
-        "\"printf %s ${OPENCODE_DB:-${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db}\""
+        "printf %s ${OPENCODE_DB:-${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db}"
             .to_string(),
     ];
     let bytes = run_command(PathBuf::from("wsl.exe"), argv).await.ok()?;
@@ -578,25 +578,20 @@ mod tests {
     }
 
     #[test]
-    fn wsl_argv_wraps_full_command_in_double_quotes_without_dollar_at() {
+    fn wsl_argv_passes_full_command_unquoted_for_rust_command() {
         for mode in [WslMode::HomeBin, WslMode::LoginShell] {
             let argv =
                 wsl_opencode_argv("Ubuntu", mode, &["stats", "--json", "--days", "1"]).unwrap();
             let script = &argv[5];
             assert!(
-                script.starts_with('"') && script.ends_with('"'),
-                "full command must be one double-quoted arg for CreateNoWindow wsl.exe: {script}"
-            );
-            let inner = &script[1..script.len() - 1];
-            assert!(
-                !inner.contains('"'),
-                "inner double quotes get mangled by wsl.exe: {inner}"
+                !script.contains('"') && !script.contains('\''),
+                "literal quotes get double-escaped by Rust Command on Windows: {script}"
             );
             assert!(
-                !inner.contains("$@"),
+                !script.contains("$@"),
                 "positional $@ breaks under CreateNoWindow"
             );
-            assert!(inner.ends_with(" stats --json --days 1"));
+            assert!(script.ends_with(" stats --json --days 1"));
         }
         assert!(wsl_opencode_argv("Ubuntu", WslMode::HomeBin, &["stats; rm -rf /"]).is_err());
         assert!(wsl_opencode_argv("Ubuntu", WslMode::HomeBin, &["$(whoami)"]).is_err());
@@ -739,7 +734,7 @@ fi
         let fake_wsl = fake_bin.join("wsl.exe");
         std::fs::write(
             &fake_wsl,
-            "#!/bin/sh\nwhile [ $# -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done\nshift\nif [ \"$1\" = \"sh\" ] || [ \"$1\" = \"bash\" ]; then\n  shell=\"$1\"; flag=\"$2\"; raw=\"$3\"\n  script=$(printf '%s' \"$raw\" | sed 's/^\"//; s/\"$//')\n  shift 3\n  PATH=/usr/bin:/bin exec \"$shell\" \"$flag\" \"$script\"\nfi\nPATH=/usr/bin:/bin exec \"$@\"\n",
+            "#!/bin/sh\nwhile [ $# -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done\nshift\nif [ \"$1\" = \"sh\" ] || [ \"$1\" = \"bash\" ]; then\n  shell=\"$1\"; flag=\"$2\"; raw=\"$3\"\n  script=\"$raw\"\n  shift 3\n  PATH=/usr/bin:/bin exec \"$shell\" \"$flag\" \"$script\"\nfi\nPATH=/usr/bin:/bin exec \"$@\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&fake_wsl, std::fs::Permissions::from_mode(0o755)).unwrap();
