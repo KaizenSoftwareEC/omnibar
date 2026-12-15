@@ -54,6 +54,15 @@ pub(crate) fn provider_icon(id: ProviderId) -> gpui::Img {
         .h(px(16.0))
 }
 
+/// Locale key for non-currency balance units (tokens / prompts).
+fn balance_unit_key(currency: &str) -> Option<&'static str> {
+    match currency {
+        "tokens" => Some("balance.unitTokens"),
+        "prompts" => Some("balance.unitPrompts"),
+        _ => None,
+    }
+}
+
 /// Compact display for large local token counters (e.g. `1.95M`, `43.2k`)
 /// while leaving currency balances untouched.
 fn format_balance_amount(amount: f64, currency: &str) -> String {
@@ -444,6 +453,10 @@ impl PanelView {
                 } else {
                     balance.label.clone()
                 };
+                let unit = match balance_unit_key(&balance.currency) {
+                    Some(key) => self.locales.t(&self.lang, key),
+                    None => balance.currency.clone(),
+                };
                 body = body.child(
                     div()
                         .flex()
@@ -456,7 +469,7 @@ impl PanelView {
                                 .font_family(mono.clone())
                                 .child(format_balance_amount(balance.amount, &balance.currency)),
                         )
-                        .child(div().child(balance.currency.clone())),
+                        .child(div().child(unit)),
                 );
             }
         }
@@ -2085,7 +2098,15 @@ pub(crate) fn panel_entity(
 
 #[cfg(test)]
 mod tests {
-    use super::{countdown_text, format_balance_amount, utc_hhmm};
+    use super::{balance_unit_key, countdown_text, format_balance_amount, utc_hhmm};
+
+    #[test]
+    fn balance_units_map_tokens_and_prompts_to_locale_keys() {
+        assert_eq!(balance_unit_key("tokens"), Some("balance.unitTokens"));
+        assert_eq!(balance_unit_key("prompts"), Some("balance.unitPrompts"));
+        assert_eq!(balance_unit_key("USD"), None);
+        assert_eq!(balance_unit_key("CNY"), None);
+    }
 
     #[test]
     fn balance_amount_compacts_large_token_counts_only() {

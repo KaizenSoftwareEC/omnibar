@@ -11,6 +11,9 @@
 //!   never started just to read stats.
 //! - Subprocess stdout is never logged.
 
+use super::opencode_db::{
+    host_opencode_db, read_opencode_db, wsl_opencode_db_unc, OpenCodeDbStats,
+};
 use crate::pipeline::{accept_snapshot, now_unix, snapshot_from_error, FetchError};
 use crate::settings::{
     current_settings, local_account_key, settings_update, AppSettings, LocalAccountSource,
@@ -203,9 +206,13 @@ impl OpencodeRunner {
         }
     }
 
-    /// Read local usage stats (1d + 7d) and best-effort Console/Go limits.
-    /// Returns `None` when OpenCode cannot be executed or `stats` fails.
-    async fn read_local_data(&self) -> Option<core::connectors::opencode::OpenCodeLocalData> {
+    /// Read local usage stats (1d + 7d), provider-filtered SQLite prompt/429
+    /// metadata, and best-effort Console/Go limits. Returns `None` when
+    /// OpenCode cannot be executed or `stats` fails.
+    async fn read_local_data(
+        &self,
+        db_path: Option<PathBuf>,
+    ) -> Option<core::connectors::opencode::OpenCodeLocalData> {
         let today = self.run(&["stats", "--json", "--days", "1"]).await;
         let week = self.run(&["stats", "--json", "--days", "7"]).await;
         let (Ok(today_raw), Ok(week_raw)) = (today, week) else {
@@ -217,15 +224,21 @@ impl OpencodeRunner {
         let week = std::str::from_utf8(&week_raw)
             .ok()
             .and_then(|s| parse_usage_stats(s).ok())?;
+        let db = read_db_stats(db_path).await;
         // Best-effort: the local HTTP server may be stopped while SQLite
         // stats are still readable — never fail the snapshot for limits.
         let limits = self.read_limits().await;
-        let free_limit = self.read_free_limit(now_unix().saturating_mul(1000)).await;
+        let free_limit = match db.and_then(|d| d.free_limit) {
+            Some(limit) => Some(limit),
+            None => self.read_free_limit(now_unix().saturating_mul(1000)).await,
+        };
         Some(core::connectors::opencode::OpenCodeLocalData {
             limits,
             today,
             week,
             free_limit,
+            free_prompts_today: db.map(|d| d.prompts_today),
+            free_prompts_week: db.map(|d| d.prompts_week),
         })
     }
 
@@ -282,13 +295,41 @@ async fn wsl_running_distros() -> Vec<String> {
     wsl_distro_list(&["--running"]).await
 }
 
-async fn resolve_wsl_runner(distro: &str) -> Option<OpencodeRunner> {
+async fn read_db_stats(db_path: Option<PathBuf>) -> Option<OpenCodeDbStats> {
+    let path = db_path?;
+    tokio::task::spawn_blocking(move || {
+        let now_ms = now_unix().saturating_mul(1000);
+        read_opencode_db(&path, now_ms)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Resolve `opencode.db` inside a WSL distro to a `\\wsl.localhost` UNC
+/// path (fixed POSIX script, no user input interpolated).
+async fn resolve_wsl_db_path(distro: &str) -> Option<PathBuf> {
+    let argv = vec![
+        "-d".to_string(),
+        distro.to_string(),
+        "--".to_string(),
+        "sh".to_string(),
+        "-c".to_string(),
+        "printf %s \"${OPENCODE_DB:-${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db}\""
+            .to_string(),
+    ];
+    let bytes = run_command(PathBuf::from("wsl.exe"), argv).await.ok()?;
+    let path = std::str::from_utf8(&bytes).ok()?.trim();
+    wsl_opencode_db_unc(distro, path)
+}
+
+async fn resolve_wsl_runner(distro: &str, db_path: Option<PathBuf>) -> Option<OpencodeRunner> {
     for mode in WslMode::ALL {
         let runner = OpencodeRunner::Wsl {
             distro: distro.to_string(),
             mode,
         };
-        if runner.read_local_data().await.is_some() {
+        if runner.read_local_data(db_path.clone()).await.is_some() {
             return Some(runner);
         }
     }
@@ -312,7 +353,7 @@ pub async fn discover_opencode_environments(state: &AppState) -> Vec<OpenCodeEnv
 
     if let Some(bin) = host_opencode_bin() {
         let runner = OpencodeRunner::Host(bin);
-        if let Some(data) = runner.read_local_data().await {
+        if let Some(data) = runner.read_local_data(host_opencode_db()).await {
             out.push(OpenCodeEnvironmentInfo {
                 environment: OpenCodeEnvironment::Windows.id(),
                 environment_label: OpenCodeEnvironment::Windows.display_label(),
@@ -328,7 +369,8 @@ pub async fn discover_opencode_environments(state: &AppState) -> Vec<OpenCodeEnv
         let env = OpenCodeEnvironment::Wsl(distro.clone());
         let is_running = running.contains(&distro);
         let runner = if is_running {
-            resolve_wsl_runner(&distro).await
+            let db_path = resolve_wsl_db_path(&distro).await;
+            resolve_wsl_runner(&distro, db_path).await
         } else {
             None
         };
@@ -446,7 +488,11 @@ pub async fn fetch_local_snapshot(
     };
     let data = match env {
         OpenCodeEnvironment::Windows => match host_opencode_bin() {
-            Some(bin) => OpencodeRunner::Host(bin).read_local_data().await,
+            Some(bin) => {
+                OpencodeRunner::Host(bin)
+                    .read_local_data(host_opencode_db())
+                    .await
+            }
             None => None,
         },
         OpenCodeEnvironment::Wsl(distro) => {
@@ -459,8 +505,9 @@ pub async fn fetch_local_snapshot(
                     FetchError::Unavailable("detail.openCodeWslStopped", None),
                 );
             }
-            match resolve_wsl_runner(&distro).await {
-                Some(runner) => runner.read_local_data().await,
+            let db_path = resolve_wsl_db_path(&distro).await;
+            match resolve_wsl_runner(&distro, db_path).await {
+                Some(runner) => runner.read_local_data(None).await,
                 None => None,
             }
         }
@@ -542,7 +589,7 @@ fi
             .build()
             .unwrap();
         let data = rt
-            .block_on(OpencodeRunner::Host(script).read_local_data())
+            .block_on(OpencodeRunner::Host(script).read_local_data(None))
             .expect("local stats readable");
         let _ = std::fs::remove_dir_all(temp_dir_for("local-reader"));
         assert_eq!(data.today.sessions, 3);
@@ -670,7 +717,7 @@ fi
             .enable_all()
             .build()
             .unwrap();
-        let found = rt.block_on(resolve_wsl_runner("Ubuntu"));
+        let found = rt.block_on(resolve_wsl_runner("Ubuntu", None));
         drop(_env_guard);
         let _ = std::fs::remove_dir_all(&root);
         assert!(

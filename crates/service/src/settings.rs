@@ -1183,7 +1183,7 @@ mod tests {
             valid.clone(),
         );
         // Orphaned account, non-local provider, bad connector and bad distro id.
-        for (key, mut src) in [
+        for (key, src) in [
             ("opencode:acc-ffffffffffffffff".to_string(), valid.clone()),
             ("kimi:default".to_string(), valid.clone()),
             ("opencode:bad-connector".to_string(), {

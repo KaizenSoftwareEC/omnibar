@@ -27,7 +27,13 @@ responses. Include reproduction steps with synthetic/redacted data only.
   OpenCode's keys. OmniBar reads OpenCode Go / Console limits via
   `opencode api GET /api/experimental/usage/limits` (only when the user has
   signed in to OpenCode Console inside OpenCode) and local token/cost
-  usage via `opencode stats --json` (no sign-in required). Environment
+  usage via `opencode stats --json` (no sign-in required). To filter prompt
+  counts and free-limit `429` reset times strictly to `providerID ==
+  "opencode"`, `service` also opens `opencode.db` with
+  `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX` plus `PRAGMA query_only =
+  ON` (bundled `rusqlite`, no `CREATE`/`READ_WRITE`/`URI` flags) and runs
+  two queries returning only integer counts and error timestamps — prompt
+  text, message content and titles are never selected. Environment
   discovery runs only on an explicit Detect click; background refresh only
   queries WSL distros that are already running (`wsl.exe -l --running -q`),
   so a stopped WSL VM is never woken up. Subprocesses run with a 12 s kill

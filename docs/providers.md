@@ -29,21 +29,28 @@ in Settings → Providers.
   /api/experimental/usage/limits`. This returns OpenCode Go's `rolling`
   (5-hour), `weekly` (7-day) and `monthly` meters plus Console budgets in
   USD **only when you are signed in to OpenCode Console inside OpenCode**.
-- **OpenCode Free Monitor (no sign-in required):** three explicit pillars:
-  1. *Observed consumption (verified):* read via `opencode stats --json`
-     from OpenCode's local database (`opencode.db`) — total tokens today /
-     7 days, 7-day cost, total prompts today / 7 days, and **Free models ·
-     tokens** today / 7 days for OpenCode's free lane (`*-free`, `big-pickle`).
-  2. *Server status (verified):* when the local OpenCode server is running,
-     OmniBar checks metadata of recently failed `opencode` sessions for an
-     HTTP `429` (`provider.free-limit` / `FreeUsageLimitError`) and its
-     `retryAfterMs`. While that deadline is in the future, the card shows
-     `RateLimited` with the exact local reset time (`Resets at HH:MM`);
-     otherwise the server is not reporting a free-limit block.
-  3. *Remaining quota (unknown):* shown explicitly as **«Not available»**
-     while OpenCode Zen does not publish the free-lane counter. OmniBar
-     never fabricates remaining free quota or third-party provider
-     (Kimi/Claude/Codex) percentages.
+- **OpenCode Free Monitor (no sign-in required, 100% filtered to OpenCode's
+  own lane):** third-party models used inside OpenCode (Kimi, Claude,
+  Codex, DeepSeek, …) are never mixed into these numbers:
+  1. *Observed consumption (verified):* token usage via `opencode stats
+     --json` filtered to `providerID == "opencode"` (**Free models ·
+     tokens** today / 7 days; when signed in to Console, OpenCode-lane
+     tokens and cost). Prompt counts today / 7 days are counted from
+     `opencode.db` opened **strictly read-only** (`SQLITE_OPEN_READ_ONLY`
+     + `PRAGMA query_only = ON`), counting each user prompt whose first
+     assistant reply used `providerID == "opencode"` — only an integer
+     count is read, never prompt or message text.
+  2. *Server status (verified):* the same read-only query (with a local
+     HTTP API fallback when the database is unavailable) checks for an
+     HTTP `429` (`provider.free-limit` / `FreeUsageLimitError`) on
+     `providerID == "opencode"` and its `retryAfterMs` — working even when
+     the OpenCode server is stopped. While that deadline is in the future,
+     the card shows `RateLimited` with the exact local reset time (*Podrás
+     usarlo de nuevo a las HH:MM*); otherwise no free-limit block is active.
+  3. *Remaining quota (unknown):* shown explicitly as *«OpenCode no muestra
+     cuánto queda»* / *«OpenCode does not show how much is left»* while
+     OpenCode Zen does not publish the free-lane counter. OmniBar never
+     fabricates remaining free quota or third-party percentages.
 - **WSL power behavior:** background refreshes only query WSL distros that
   are already running (`wsl.exe -l --running -q`); a stopped WSL VM is
   never woken up just to read stats (the card shows its stopped/stale

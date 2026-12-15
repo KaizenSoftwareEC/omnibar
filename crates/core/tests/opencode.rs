@@ -140,11 +140,11 @@ fn build_local_snapshot_maps_go_budgets_and_honest_stats_only_state() {
     )
     .unwrap();
     let today = parse_usage_stats(
-        r#"{"sessions":2,"prompts":10,"tokens":{"input":1000,"output":200,"reasoning":0,"cache":{"read":3000,"write":0}},"cost":0.25,"models":[]}"#,
+        r#"{"sessions":2,"prompts":10,"tokens":{"input":1000,"output":200,"reasoning":0,"cache":{"read":3000,"write":0}},"cost":0.25,"models":[{"model":{"id":"muse-ember-1.1-free","providerID":"opencode"},"steps":1,"tokens":{"input":1000,"output":200,"reasoning":0,"cache":{"read":3000,"write":0}},"cost":0.25}]}"#,
     )
     .unwrap();
     let week = parse_usage_stats(
-        r#"{"sessions":9,"prompts":50,"tokens":{"input":5000,"output":1000,"reasoning":500,"cache":{"read":15000,"write":0}},"cost":1.5,"models":[]}"#,
+        r#"{"sessions":9,"prompts":50,"tokens":{"input":5000,"output":1000,"reasoning":500,"cache":{"read":15000,"write":0}},"cost":1.5,"models":[{"model":{"id":"muse-ember-1.1-free","providerID":"opencode"},"steps":2,"tokens":{"input":5000,"output":1000,"reasoning":500,"cache":{"read":15000,"write":0}},"cost":1.5}]}"#,
     )
     .unwrap();
     let data = OpenCodeLocalData {
@@ -152,6 +152,8 @@ fn build_local_snapshot_maps_go_budgets_and_honest_stats_only_state() {
         today,
         week,
         free_limit: None,
+        free_prompts_today: Some(4),
+        free_prompts_week: Some(40),
     };
     let snap = build_local_snapshot("acc-1", Some("OpenCode · WSL".into()), &data, 1_761_000_000);
     assert_eq!(snap.provider, ProviderId::OpenCode);
@@ -174,13 +176,15 @@ fn build_local_snapshot_maps_go_budgets_and_honest_stats_only_state() {
         .iter()
         .any(|b| b.label == "balance.openCodeTokensToday" && b.amount == 4200.0));
 
-    // Signed out of Console: zero fabricated quota bars, remaining quota
-    // explicitly reported as unavailable.
+    // Signed out of Console: zero fabricated quota bars, zero third-party
+    // totals, remaining quota explicitly reported as unavailable.
     let signed_out = OpenCodeLocalData {
         limits: None,
         today: data.today.clone(),
         week: data.week.clone(),
         free_limit: None,
+        free_prompts_today: Some(3),
+        free_prompts_week: Some(40),
     };
     let snap = build_local_snapshot("acc-1", None, &signed_out, 1_761_000_000);
     assert_eq!(snap.status, SnapshotStatus::Ok);
@@ -189,8 +193,14 @@ fn build_local_snapshot_maps_go_budgets_and_honest_stats_only_state() {
         snap.detail.as_deref(),
         Some("detail.openCodeFreeQuotaUnavailable")
     );
-    // 3 total-usage balances + 2 prompt balances (fixture has no free models).
-    assert_eq!(snap.balances.len(), 5);
+    assert!(snap
+        .balances
+        .iter()
+        .all(|b| b.label != "balance.openCodeTokensToday" && b.label != "balance.openCodeCost7d"));
+    assert!(snap
+        .balances
+        .iter()
+        .any(|b| b.label == "balance.openCodePromptsToday" && b.amount == 3.0));
 }
 
 #[test]
@@ -227,6 +237,8 @@ fn build_local_snapshot_separates_free_lane_consumption_and_prompts() {
         free_limit: Some(OpenCodeFreeLimit {
             resets_at_unix: 1_761_000_600,
         }),
+        free_prompts_today: Some(5),
+        free_prompts_week: Some(30),
     };
     let snap = build_local_snapshot("acc-1", None, &data, 1_761_000_000);
     let amount_of = |key: &str| {
@@ -242,8 +254,12 @@ fn build_local_snapshot_separates_free_lane_consumption_and_prompts() {
     );
     // Free lane 7d = big-pickle (1500) + flint-v1.1-free (2500); paid GPT excluded.
     assert_eq!(amount_of("balance.openCodeFreeTokens7d"), Some(4000.0));
-    assert_eq!(amount_of("balance.openCodePromptsToday"), Some(12.0));
-    assert_eq!(amount_of("balance.openCodePrompts7d"), Some(40.0));
+    // Prompt counts come ONLY from the provider-filtered DB count, never
+    // from the unfiltered global `stats.prompts` (12 / 40).
+    assert_eq!(amount_of("balance.openCodePromptsToday"), Some(5.0));
+    assert_eq!(amount_of("balance.openCodePrompts7d"), Some(30.0));
+    assert_eq!(amount_of("balance.openCodeTokensToday"), None);
+    assert_eq!(amount_of("balance.openCodeCost7d"), None);
     assert!(snap.balances.iter().all(|b| b.currency != "requests-left"));
     // Active free-limit 429: RateLimited + reset timestamp, fresh balances kept.
     assert_eq!(
@@ -295,4 +311,26 @@ fn free_monitor_filters_failed_opencode_sessions_and_extracts_429_reset() {
     assert_eq!(fallback_free_reset_unix(1_797_277_200), 1_797_293_400); // 19:40Z -> 00:10Z next day
     assert_eq!(fallback_free_reset_unix(1_797_293_300), 1_797_293_400); // 00:08:20Z -> 00:10Z same day
     assert_eq!(fallback_free_reset_unix(1_797_293_400), 1_797_379_800); // 00:10Z -> next day
+}
+
+#[test]
+fn opencode_lane_excludes_third_party_tokens_and_cost() {
+    let stats = parse_usage_stats(
+        r#"{
+          "sessions": 5, "prompts": 99,
+          "tokens": {"input": 106000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+          "cost": 9.0,
+          "models": [
+            {"model":{"id":"muse-ember-1.1-free","providerID":"opencode"},"steps":2,"tokens":{"input":1000,"output":200,"reasoning":0,"cache":{"read":300,"write":0}},"cost":0},
+            {"model":{"id":"gpt-6.3-astra","providerID":"opencode"},"steps":1,"tokens":{"input":5000,"output":500,"reasoning":0,"cache":{"read":0,"write":0}},"cost":2.5},
+            {"model":{"id":"kimi-for-coding","providerID":"kimi-code-plan-global"},"steps":3,"tokens":{"input":90000,"output":9000,"reasoning":0,"cache":{"read":0,"write":0}},"cost":6.5}
+          ]
+        }"#,
+    )
+    .unwrap();
+    let lane = stats.opencode_lane();
+    assert_eq!(lane.total_tokens, 1000 + 200 + 300 + 5000 + 500);
+    assert_eq!(lane.cost_usd, 2.5);
+    assert_eq!(stats.total_tokens(), 1500 + 5500 + 99000);
+    assert_eq!(stats.cost_usd, 9.0);
 }

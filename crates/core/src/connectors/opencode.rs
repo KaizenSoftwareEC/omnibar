@@ -242,6 +242,18 @@ impl OpenCodeUsageStats {
             .saturating_add(self.cache_write_tokens)
     }
 
+    /// Aggregate tokens and cost for OpenCode's own provider lane ONLY
+    /// (`providerID == "opencode"`), excluding all third-party providers.
+    pub fn opencode_lane(&self) -> OpenCodeLaneUsage {
+        self.models
+            .iter()
+            .filter(|m| m.provider_id == "opencode")
+            .fold(OpenCodeLaneUsage::default(), |acc, m| OpenCodeLaneUsage {
+                total_tokens: acc.total_tokens.saturating_add(m.total_tokens),
+                cost_usd: acc.cost_usd + m.cost_usd,
+            })
+    }
+
     /// Aggregate consumption on OpenCode's free model lane (`providerID ==
     /// "opencode"` with a `-free` / stealth free id, or zero-cost usage).
     /// This is local consumption ONLY: OpenCode enforces the free daily
@@ -264,10 +276,71 @@ impl OpenCodeUsageStats {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OpenCodeLaneUsage {
+    pub total_tokens: u64,
+    pub cost_usd: f64,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OpenCodeFreeLaneUsage {
     pub steps: u64,
     pub total_tokens: u64,
+}
+
+/// Read-only query counting user prompts (`?1` = min `time_created` ms)
+/// whose FIRST assistant reply in the same session used `opencode`.
+/// Returns an integer only — never reads prompt or message text.
+pub const FREE_PROMPTS_SQL: &str = "\
+SELECT COUNT(*)
+FROM session_message u
+WHERE u.type = 'user'
+  AND u.time_created >= ?1
+  AND (
+    SELECT CASE WHEN json_valid(a.data)
+      THEN json_extract(a.data, '$.model.providerID') END
+    FROM session_message a
+    WHERE a.session_id = u.session_id
+      AND a.type = 'assistant'
+      AND a.time_created >= u.time_created
+    ORDER BY a.time_created ASC
+    LIMIT 1
+  ) = 'opencode'";
+
+/// Read-only query for the latest free-lane HTTP 429 (`?1` = min
+/// `time_created` ms). Returns `(time_created_ms, retry_after_ms)` only.
+pub const LATEST_FREE_LIMIT_SQL: &str = "\
+SELECT m.time_created,
+       CASE WHEN json_valid(m.data)
+         THEN json_extract(m.data, '$.error.retryAfterMs') END
+FROM session_message m
+WHERE m.type IN ('assistant', 'idle')
+  AND m.time_created >= ?1
+  AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.error.status') END = 429
+  AND (
+    CASE WHEN json_valid(m.data)
+      THEN json_extract(m.data, '$.error.type') END LIKE '%free-limit%'
+    OR CASE WHEN json_valid(m.data)
+      THEN json_extract(m.data, '$.error.response.body') END LIKE '%FreeUsageLimitError%'
+    OR CASE WHEN json_valid(m.data)
+      THEN json_extract(m.data, '$.model.providerID') END = 'opencode'
+  )
+ORDER BY m.time_created DESC
+LIMIT 1";
+
+/// Convert a `(time_created_ms, retry_after_ms)` row from `LATEST_FREE_LIMIT_SQL`
+/// into an `OpenCodeFreeLimit` (falling back to next 00:10 UTC if absent).
+pub fn free_limit_from_db_row(
+    time_created_ms: i64,
+    retry_after_ms: Option<i64>,
+) -> OpenCodeFreeLimit {
+    let reset_ms = match retry_after_ms.filter(|ms| *ms > 0) {
+        Some(ms) => time_created_ms.saturating_add(ms),
+        None => fallback_free_reset_unix(time_created_ms / 1000) * 1000,
+    };
+    OpenCodeFreeLimit {
+        resets_at_unix: reset_ms / 1000,
+    }
 }
 
 #[derive(Deserialize)]
@@ -535,6 +608,10 @@ pub struct OpenCodeLocalData {
     pub today: OpenCodeUsageStats,
     pub week: OpenCodeUsageStats,
     pub free_limit: Option<OpenCodeFreeLimit>,
+    /// Provider-filtered prompt counts from read-only SQLite; `None` when
+    /// unavailable (never falls back to unfiltered `stats.prompts`).
+    pub free_prompts_today: Option<u64>,
+    pub free_prompts_week: Option<u64>,
 }
 
 /// Build a sanitized `ProviderSnapshot` from local OpenCode data only.
@@ -584,47 +661,53 @@ pub fn build_local_snapshot(
         }
     }
 
-    balances.push(Balance {
-        label: "balance.openCodeTokensToday".to_string(),
-        amount: data.today.total_tokens() as f64,
-        currency: "tokens".to_string(),
-    });
-    balances.push(Balance {
-        label: "balance.openCodeTokens7d".to_string(),
-        amount: data.week.total_tokens() as f64,
-        currency: "tokens".to_string(),
-    });
-    balances.push(Balance {
-        label: "balance.openCodeCost7d".to_string(),
-        amount: data.week.cost_usd,
-        currency: "USD".to_string(),
-    });
-
-    let free_today = data.today.free_lane();
-    let free_week = data.week.free_lane();
-    if free_today.total_tokens > 0 || free_week.total_tokens > 0 {
+    if data.limits.is_some() {
+        // Signed in to Console/Go: show OpenCode's own provider lane only.
+        let lane_today = data.today.opencode_lane();
+        let lane_week = data.week.opencode_lane();
         balances.push(Balance {
-            label: "balance.openCodeFreeTokensToday".to_string(),
-            amount: free_today.total_tokens as f64,
+            label: "balance.openCodeTokensToday".to_string(),
+            amount: lane_today.total_tokens as f64,
             currency: "tokens".to_string(),
         });
         balances.push(Balance {
-            label: "balance.openCodeFreeTokens7d".to_string(),
-            amount: free_week.total_tokens as f64,
+            label: "balance.openCodeTokens7d".to_string(),
+            amount: lane_week.total_tokens as f64,
             currency: "tokens".to_string(),
         });
-    }
-    if data.today.prompts > 0 || data.week.prompts > 0 {
         balances.push(Balance {
-            label: "balance.openCodePromptsToday".to_string(),
-            amount: data.today.prompts as f64,
-            currency: "prompts".to_string(),
+            label: "balance.openCodeCost7d".to_string(),
+            amount: lane_week.cost_usd,
+            currency: "USD".to_string(),
         });
-        balances.push(Balance {
-            label: "balance.openCodePrompts7d".to_string(),
-            amount: data.week.prompts as f64,
-            currency: "prompts".to_string(),
-        });
+    } else {
+        // Free lane only: never mix third-party tokens or global prompt counts.
+        let free_today = data.today.free_lane();
+        let free_week = data.week.free_lane();
+        if free_today.total_tokens > 0 || free_week.total_tokens > 0 {
+            balances.push(Balance {
+                label: "balance.openCodeFreeTokensToday".to_string(),
+                amount: free_today.total_tokens as f64,
+                currency: "tokens".to_string(),
+            });
+            balances.push(Balance {
+                label: "balance.openCodeFreeTokens7d".to_string(),
+                amount: free_week.total_tokens as f64,
+                currency: "tokens".to_string(),
+            });
+        }
+        if let (Some(today), Some(week)) = (data.free_prompts_today, data.free_prompts_week) {
+            balances.push(Balance {
+                label: "balance.openCodePromptsToday".to_string(),
+                amount: today as f64,
+                currency: "prompts".to_string(),
+            });
+            balances.push(Balance {
+                label: "balance.openCodePrompts7d".to_string(),
+                amount: week as f64,
+                currency: "prompts".to_string(),
+            });
+        }
     }
 
     let mut status = SnapshotStatus::Ok;
