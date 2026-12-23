@@ -116,7 +116,6 @@ impl SettingsView {
             let account_badge: Option<String> = match snap.auth_method.as_deref() {
                 Some("oauth") => Some(self.t("settings.authBadgeOauth")),
                 Some("key") => Some(self.t("settings.authBadgeKey")),
-                Some("local") => Some(self.t("settings.authBadgeLocal")),
                 _ => None,
             };
             let mut name_row = div()
@@ -644,7 +643,6 @@ impl SettingsView {
         let account_badge: Option<String> = match snap.auth_method.as_deref() {
             Some("oauth") => Some(self.t("settings.authBadgeOauth")),
             Some("key") => Some(self.t("settings.authBadgeKey")),
-            Some("local") => Some(self.t("settings.authBadgeLocal")),
             _ => None,
         };
         let mut name_row = div()

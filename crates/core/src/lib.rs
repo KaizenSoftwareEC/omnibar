@@ -131,12 +131,6 @@ pub struct ProviderSnapshot {
     pub detail_value: Option<i64>,
 }
 
-impl ProviderSnapshot {
-    pub fn sort_key(&self) -> &'static str {
-        self.provider.display_name()
-    }
-}
-
 /// Sort snapshots by provider display name (alphabetical, S1). The sort
 /// is stable: within a provider, the incoming order is the resolved
 /// registry order (implicit `default` first when unregistered, then

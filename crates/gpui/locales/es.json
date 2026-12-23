@@ -39,8 +39,7 @@
     "claudeFiveHour": "Límite de 5 horas de Claude/GPT",
     "groupGemini": "Gemini",
     "groupClaudeGpt": "Claude / GPT",
-    "monthly": "Mensual",
-    "budget": "Presupuesto"
+    "monthly": "Mensual"
   },
   "balance": {
     "extraUsageLeft": "Crédito extra restante",
@@ -120,7 +119,6 @@
     "confirmRemove": "Confirmar",
     "authBadgeOauth": "Sesión",
     "authBadgeKey": "Clave de acceso",
-    "authBadgeLocal": "Local",
     "kimiInternational": "Kimi internacional (kimi.ai)",
     "hotkeyCycle": "Rotar el proveedor visible",
     "hotkeyCapturing": "Pulsa un atajo… (Esc para cancelar)",
