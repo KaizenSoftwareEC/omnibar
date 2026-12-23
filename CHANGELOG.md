@@ -9,6 +9,17 @@ Development history before this changelog existed lives in
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-23
+
+### Removed
+
+- Removed the OpenCode provider and all local Windows/WSL reader logic
+  (local limits/stats reader, SQLite `opencode.db` reader, local account
+  metadata, free-limit bar, token charts and Remote/Local account picker
+  tabs). OmniBar now supports the four cloud API providers: Antigravity,
+  Claude, Codex and Kimi. Existing 1.2.x `settings.json` and `history.jsonl`
+  entries for OpenCode are ignored and pruned cleanly on upgrade.
+
 ## [1.1.3] - 2026-12-14
 
 ### Added
