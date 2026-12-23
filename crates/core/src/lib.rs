@@ -7,23 +7,12 @@ use std::collections::HashMap;
 
 pub mod alerts;
 pub mod auth;
-pub mod connectors;
 pub mod history;
 pub mod pace;
 pub mod providers;
 pub mod updates;
 use std::fmt;
 use std::sync::Mutex;
-
-/// How a provider obtains its credentials (S2): `Remote` providers log in
-/// directly against their cloud API; `Local` providers import credentials
-/// from AI tools installed on the user's machine (Windows or WSL).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ProviderKind {
-    Remote,
-    Local,
-}
 
 /// AI plan providers supported by OmniBar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -33,18 +22,16 @@ pub enum ProviderId {
     Claude,
     Codex,
     Kimi,
-    OpenCode,
 }
 
 impl ProviderId {
     /// All providers in display order: alphabetical by display name (S1).
-    pub fn all_ordered() -> [ProviderId; 5] {
+    pub fn all_ordered() -> [ProviderId; 4] {
         let mut all = [
             ProviderId::Antigravity,
             ProviderId::Claude,
             ProviderId::Codex,
             ProviderId::Kimi,
-            ProviderId::OpenCode,
         ];
         all.sort_by_key(|p| p.display_name());
         all
@@ -56,16 +43,6 @@ impl ProviderId {
             ProviderId::Claude => "Claude",
             ProviderId::Codex => "Codex",
             ProviderId::Kimi => "Kimi",
-            ProviderId::OpenCode => "OpenCode",
-        }
-    }
-
-    pub fn kind(&self) -> ProviderKind {
-        match self {
-            ProviderId::Antigravity | ProviderId::Claude | ProviderId::Codex | ProviderId::Kimi => {
-                ProviderKind::Remote
-            }
-            ProviderId::OpenCode => ProviderKind::Local,
         }
     }
 
@@ -76,7 +53,6 @@ impl ProviderId {
             ProviderId::Claude => "claude",
             ProviderId::Codex => "codex",
             ProviderId::Kimi => "kimi",
-            ProviderId::OpenCode => "opencode",
         }
     }
 }

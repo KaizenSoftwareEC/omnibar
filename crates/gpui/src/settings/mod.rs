@@ -10,7 +10,7 @@
 //!   interval, alert threshold, per-surface startup toggles.
 
 use crate::i18n::Locales;
-use core::{configured_panel_snapshots, ProviderId, ProviderKind, ProviderSnapshot, SecretStore};
+use core::{configured_panel_snapshots, ProviderId, ProviderSnapshot, SecretStore};
 use gpui::{
     div, px, rgb, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window,
@@ -254,10 +254,6 @@ pub struct SettingsView {
     login_account: Option<String>,
     /// Account awaiting remove confirmation.
     confirming_remove: Option<(ProviderId, String)>,
-    /// Local OpenCode environment detection state (Add Provider modal).
-    opencode_scanning: bool,
-    opencode_adding: bool,
-    opencode_envs: Option<Vec<service::OpenCodeEnvironmentInfo>>,
     /// Modal overlay currently open, if any.
     modal: Option<ModalKind>,
     modal_scroll: gpui::ScrollHandle,
@@ -557,9 +553,6 @@ impl SettingsView {
             capturing_hotkey: None,
             login_account: None,
             confirming_remove: None,
-            opencode_scanning: false,
-            opencode_adding: false,
-            opencode_envs: None,
             modal: None,
             modal_scroll: gpui::ScrollHandle::new(),
             rename_input,
@@ -954,9 +947,6 @@ impl SettingsView {
                         ProviderId::Kimi => {
                             start_kimi_login(&st, &acc).await.map(|info| info.user_code)
                         }
-                        // Local providers import from on-disk tools instead
-                        // of running a cloud OAuth flow (wired in T3).
-                        ProviderId::OpenCode => Err("detail.loginOpenCode".to_string()),
                     }
                 })
                 .await;
@@ -1055,60 +1045,6 @@ impl SettingsView {
                         SettingsView::spawn_refresh(view.state.clone(), cx);
                     }
                     _ => view.message = Some(view.t("auth.failed")),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// On-demand OpenCode environment scan across Windows and WSL (S1).
-    /// Runs only from the explicit Detect click in the Add Provider modal.
-    fn detect_opencode(&mut self, cx: &mut Context<Self>) {
-        if self.opencode_scanning || self.opencode_adding {
-            return;
-        }
-        self.opencode_scanning = true;
-        self.opencode_envs = None;
-        self.message = None;
-        let state = self.state.clone();
-        cx.spawn(async move |this, cx| {
-            let result = crate::tokio_runtime()
-                .spawn(async move { service::discover_opencode_environments(&state).await })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.opencode_scanning = false;
-                view.opencode_envs = Some(result.unwrap_or_default());
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Register a detected OpenCode environment as a Local account.
-    /// Settings only — no credential is read or written to the OS vault.
-    fn add_opencode_environment(&mut self, environment: String, cx: &mut Context<Self>) {
-        if self.opencode_scanning || self.opencode_adding {
-            return;
-        }
-        self.opencode_adding = true;
-        self.message = None;
-        let state = self.state.clone();
-        cx.spawn(async move |this, cx| {
-            let result = crate::tokio_runtime()
-                .spawn(async move { service::add_opencode_environment(&state, &environment).await })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.opencode_adding = false;
-                match result {
-                    Ok(Ok(_)) => {
-                        view.modal = None;
-                        view.selected = None;
-                        view.opencode_envs = None;
-                        SettingsView::spawn_refresh(view.state.clone(), cx);
-                    }
-                    Ok(Err(err)) => view.message = Some(err),
-                    Err(_) => view.message = Some(view.t("settings.saveFailed")),
                 }
                 cx.notify();
             });

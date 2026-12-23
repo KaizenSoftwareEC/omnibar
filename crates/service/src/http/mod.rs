@@ -375,10 +375,6 @@ pub(crate) async fn refresh_provider(
             )
             .await?
         }
-        // Local OpenCode imports never rotate shared OAuth refresh tokens.
-        ProviderId::OpenCode => {
-            return Err("local OpenCode credentials do not refresh in place".to_string());
-        }
     };
     if !(200..300).contains(&status) {
         return Err(format!("token refresh HTTP {status}"));

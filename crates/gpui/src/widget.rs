@@ -17,8 +17,8 @@ use service::{compute_snapshots, current_settings, AppState};
 use std::sync::Arc;
 
 /// Maximum account segments rendered (and measured) in the widget bar;
-/// matches the panel's `overview_max_providers` upper bound so a fifth
-/// provider (e.g. local OpenCode) is never silently dropped.
+/// matches the panel's `overview_max_providers` upper bound so extra
+/// accounts are never silently dropped.
 const MAX_WIDGET_ACCOUNTS: usize = 6;
 
 pub struct WidgetView {
@@ -890,13 +890,13 @@ mod tests {
     }
 
     #[test]
-    fn widget_size_covers_fifth_provider() {
+    fn widget_size_covers_fifth_account() {
         let five = vec![
             account(ProviderId::Antigravity, None, vec![("a", 10.0)]),
             account(ProviderId::Claude, None, vec![("a", 20.0)]),
             account(ProviderId::Codex, None, vec![("a", 30.0)]),
-            account(ProviderId::Kimi, None, vec![("a", 40.0)]),
-            account(ProviderId::OpenCode, None, vec![("a", 50.0)]),
+            account(ProviderId::Kimi, Some("Uno"), vec![("a", 40.0)]),
+            account(ProviderId::Kimi, Some("Dos"), vec![("a", 50.0)]),
         ];
         // Classic: 5 × 52px segments + 4 × 7px gaps + 2 × 10.5px padding.
         assert_eq!(widget_size(&five, &settings_for("classic")), (309.0, 45.0));

@@ -275,4 +275,21 @@ mod tests {
         let parsed = parse_history_lines(&format!("{line}\nnot json\n\n{line}\n"));
         assert_eq!(parsed.len(), 1);
     }
+
+    #[test]
+    fn parse_history_lines_skips_removed_provider_ids() {
+        let kimi = serde_json::to_string(&UsageSample {
+            provider: ProviderId::Kimi,
+            account_id: "default".to_string(),
+            window_id: "5h".into(),
+            window_label: "window.5h".into(),
+            used_percent: 10.0,
+            sampled_at_unix: 1000,
+        })
+        .unwrap();
+        let removed = r#"{"provider":"opencode","account_id":"acc-1","window_id":"5h","window_label":"5h","used_percent":40.0,"sampled_at_unix":1000}"#;
+        let parsed = parse_history_lines(&format!("{removed}\n{kimi}\n{removed}"));
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].provider, ProviderId::Kimi);
+    }
 }

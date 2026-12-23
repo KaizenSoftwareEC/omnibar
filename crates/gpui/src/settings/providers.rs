@@ -422,67 +422,47 @@ impl SettingsView {
             .flex_col()
             .gap_2()
             .child(div().text_sm().child(self.t("settings.selectProvider")));
-        for kind in [ProviderKind::Remote, ProviderKind::Local] {
-            let kind_key = match kind {
-                ProviderKind::Remote => "settings.kindRemote",
-                ProviderKind::Local => "settings.kindLocal",
+        let mut row = div().flex().flex_wrap().gap_2();
+        for provider in ProviderId::all_ordered() {
+            let active = self.selected == Some(provider);
+            let mut pick_btn =
+                Button::new(SharedString::from(format!("pick-{}", provider.vault_id())))
+                    .accessibility_label(provider.display_name().to_string())
+                    .compact()
+                    .child(crate::panel::provider_icon(provider, t.text))
+                    .child(div().child(provider.display_name().to_string()));
+            pick_btn = if active {
+                pick_btn.primary()
+            } else {
+                pick_btn.secondary()
             };
-            let mut row = div().flex().flex_wrap().gap_2();
-            for provider in ProviderId::all_ordered()
-                .into_iter()
-                .filter(|p| p.kind() == kind)
-            {
-                let active = self.selected == Some(provider);
-                let mut pick_btn =
-                    Button::new(SharedString::from(format!("pick-{}", provider.vault_id())))
-                        .accessibility_label(provider.display_name().to_string())
-                        .compact()
-                        .child(crate::panel::provider_icon(provider, t.text))
-                        .child(div().child(provider.display_name().to_string()));
-                pick_btn = if active {
-                    pick_btn.primary()
-                } else {
-                    pick_btn.secondary()
-                };
-                let ids_for_gen = existing_account_ids(
-                    &configured,
-                    provider,
-                    &current_settings(&self.state).provider_accounts,
-                );
-                // Any existing account (configured snapshot OR registry
-                // entry) means the picker must mint a fresh account id,
-                // never reuse the legacy "default" slot.
-                let already = !ids_for_gen.is_empty();
-                row = row.child(
-                    pick_btn.on_click(cx.listener(move |this, _event, window, cx| {
-                        this.selected = Some(provider);
-                        this.message = None;
-                        if provider.kind() == ProviderKind::Remote {
-                            // Land keyboard focus in the secret field so the
-                            // expanded form is ready to type into.
-                            let secret_handle = this.secret.read(cx).focus_handle(cx);
-                            window.focus(&secret_handle, cx);
-                        } else {
-                            this.opencode_envs = None;
-                        }
-                        this.login_account = if already {
-                            Some(super::generate_account_id(&ids_for_gen))
-                        } else {
-                            None
-                        };
-                        cx.notify();
-                    })),
-                );
-            }
-            picker = picker
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(t.text_dim))
-                        .child(self.t(kind_key)),
-                )
-                .child(row);
+            let ids_for_gen = existing_account_ids(
+                &configured,
+                provider,
+                &current_settings(&self.state).provider_accounts,
+            );
+            // Any existing account (configured snapshot OR registry
+            // entry) means the picker must mint a fresh account id,
+            // never reuse the legacy "default" slot.
+            let already = !ids_for_gen.is_empty();
+            row = row.child(
+                pick_btn.on_click(cx.listener(move |this, _event, window, cx| {
+                    this.selected = Some(provider);
+                    this.message = None;
+                    // Land keyboard focus in the secret field so the
+                    // expanded form is ready to type into.
+                    let secret_handle = this.secret.read(cx).focus_handle(cx);
+                    window.focus(&secret_handle, cx);
+                    this.login_account = if already {
+                        Some(super::generate_account_id(&ids_for_gen))
+                    } else {
+                        None
+                    };
+                    cx.notify();
+                })),
+            );
         }
+        picker = picker.child(row);
         root = root.child(picker);
         if let Some(provider) = self.selected {
             let method_key = format!("settings.method{}", provider.display_name());
@@ -499,11 +479,6 @@ impl SettingsView {
                             .child(self.t(&method_key)),
                     ),
             );
-            if provider.kind() == ProviderKind::Local {
-                form = form.child(self.opencode_environment_panel(cx));
-                root = root.child(form);
-                return root;
-            }
             form = form
                 .child(
                     div()
@@ -635,90 +610,6 @@ impl SettingsView {
             root = root.child(form);
         }
         root
-    }
-
-    /// Local OpenCode panel: explicit Detect button + detected Windows/WSL
-    /// environments to add as local accounts (never reads or imports keys).
-    fn opencode_environment_panel(&self, cx: &mut Context<Self>) -> Div {
-        let t = self.tokens();
-        let detect_label = if self.opencode_scanning {
-            self.t("settings.openCodeScanning")
-        } else if self.opencode_adding {
-            self.t("settings.openCodeAdding")
-        } else {
-            self.t("settings.openCodeDetect")
-        };
-        let mut panel = div().flex().flex_col().gap_2().child(
-            div().flex().gap_2().child(
-                Button::new("opencode-detect")
-                    .label(detect_label)
-                    .compact()
-                    .primary()
-                    .on_click(cx.listener(|this, _event, _window, cx| this.detect_opencode(cx))),
-            ),
-        );
-        let Some(envs) = &self.opencode_envs else {
-            return panel;
-        };
-        if envs.is_empty() {
-            return panel.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(t.text_dim))
-                    .child(self.t("settings.openCodeEmpty")),
-            );
-        }
-        for (idx, env) in envs.iter().enumerate() {
-            let status_key = if !env.running {
-                "settings.openCodeStopped"
-            } else if env.console_signed_in {
-                "settings.openCodeConsole"
-            } else {
-                "settings.openCodeLocalOnly"
-            };
-            let mut line = div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .p(px(8.0))
-                .rounded(px(6.0))
-                .bg(rgb(t.bar_track))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_sm().child(env.environment_label.clone()))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(t.text_dim))
-                                .child(self.t(status_key)),
-                        ),
-                );
-            if env.already_added {
-                line = line.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(t.text_dim))
-                        .child(self.t("settings.openCodeAdded")),
-                );
-            } else {
-                let environment = env.environment.clone();
-                line = line.child(
-                    Button::new(SharedString::from(format!("opencode-add-{idx}")))
-                        .label(self.t("settings.openCodeAdd"))
-                        .compact()
-                        .secondary()
-                        .on_click(cx.listener(move |this, _event, _window, cx| {
-                            this.add_opencode_environment(environment.clone(), cx);
-                        })),
-                );
-            }
-            panel = panel.child(line);
-        }
-        panel
     }
 
     /// Per-account configuration modal body: rename, widget-bar
@@ -941,18 +832,18 @@ mod tests {
     #[test]
     fn accounts_pane_order_follows_registry_not_stale_snapshot_order() {
         // Registry (user) order after moving Salema up:
-        // Kimi, OpenCode, Salema (antigravity default), Hitsu (antigravity acc).
+        // Kimi, Codex, Salema (antigravity default), Hitsu (antigravity acc).
         let settings = service::AppSettings {
             provider_accounts: vec![
                 meta("kimi", "default", None),
-                meta("opencode", "acc-oc", Some("OpenCode · WSL · Ubuntu")),
+                meta("codex", "acc-cx", Some("Trabajo")),
                 meta("antigravity", "default", Some("Salema")),
                 meta("antigravity", "acc-hitsu", Some("Hitsu")),
             ],
             ..Default::default()
         };
         // Stale snapshot order (pre-move fetch / coalesced cache):
-        // antigravity accounts first (Hitsu before Salema), then Kimi, OpenCode.
+        // antigravity accounts first (Hitsu before Salema), then Kimi, Codex.
         let snaps = vec![
             snap(
                 ProviderId::Antigravity,
@@ -968,9 +859,9 @@ mod tests {
             ),
             snap(ProviderId::Kimi, "default", None, SnapshotStatus::Ok),
             snap(
-                ProviderId::OpenCode,
-                "acc-oc",
-                Some("OpenCode · WSL · Ubuntu"),
+                ProviderId::Codex,
+                "acc-cx",
+                Some("Trabajo"),
                 SnapshotStatus::Ok,
             ),
             snap(
@@ -985,7 +876,7 @@ mod tests {
             keys(&ordered),
             vec![
                 (ProviderId::Kimi, "default".to_string()),
-                (ProviderId::OpenCode, "acc-oc".to_string()),
+                (ProviderId::Codex, "acc-cx".to_string()),
                 (ProviderId::Antigravity, "default".to_string()),
                 (ProviderId::Antigravity, "acc-hitsu".to_string()),
             ]
@@ -999,7 +890,7 @@ mod tests {
             ..Default::default()
         };
         let snaps = vec![
-            snap(ProviderId::OpenCode, "default", None, SnapshotStatus::Ok),
+            snap(ProviderId::Codex, "default", None, SnapshotStatus::Ok),
             snap(ProviderId::Kimi, "default", None, SnapshotStatus::Ok),
         ];
         let ordered = ordered_configured_snapshots(&snaps, &settings);
@@ -1007,7 +898,7 @@ mod tests {
             keys(&ordered),
             vec![
                 (ProviderId::Kimi, "default".to_string()),
-                (ProviderId::OpenCode, "default".to_string()),
+                (ProviderId::Codex, "default".to_string()),
             ]
         );
     }

@@ -76,13 +76,6 @@ pub struct AppState {
     /// loadCodeAssist call would otherwise double every Antigravity
     /// refresh for a label that changes on plan upgrades only.
     pub plan_cache: Mutex<HashMap<String, (std::time::Instant, String)>>,
-    /// Latest 7-day per-model token shares per local OpenCode account_id
-    /// (in-memory only; already parsed during `fetch_local_snapshot`).
-    pub opencode_model_cache:
-        Mutex<HashMap<String, Vec<core::connectors::opencode::OpenCodeModelShare>>>,
-    /// Latest 24h hourly + 7d daily OpenCode token buckets per account_id.
-    pub opencode_series_cache:
-        Mutex<HashMap<String, core::connectors::opencode::OpenCodeUsageSeries>>,
 }
 
 #[derive(Debug, Clone)]
@@ -293,8 +286,6 @@ impl AppState {
             fetch_cache: Mutex::new(None),
             expiry_cache: Mutex::new(None),
             plan_cache: Mutex::new(HashMap::new()),
-            opencode_model_cache: Mutex::new(HashMap::new()),
-            opencode_series_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -521,6 +512,73 @@ mod tests {
             .expect("seeded antigravity");
         assert_eq!(ag.account_label.as_deref(), Some("Salema"));
         assert!(!cache.contains_key(&(ProviderId::Kimi, "gone".to_string())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_from_config_dir_drops_legacy_local_provider_data() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "omnibar-legacy-local-test-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{
+                "language": "es",
+                "local_accounts": {"opencode:acc-1": {"connector": "opencode", "environment": "windows"}},
+                "provider_accounts": [
+                    {"provider": "opencode", "id": "acc-1"},
+                    {"provider": "kimi", "id": "default", "label": "Personal"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        let now = now_unix();
+        let mut lines = String::new();
+        for (provider, account, used) in [("opencode", "acc-1", 33.0), ("kimi", "default", 12.5)] {
+            lines.push_str(
+                &serde_json::json!({"provider":provider,"account_id":account,"window_id":"5h","window_label":"window.5h","used_percent":used,"sampled_at_unix":now})
+                    .to_string(),
+            );
+            lines.push('\n');
+        }
+        std::fs::write(dir.join("history.jsonl"), lines).unwrap();
+
+        let state = AppState::new();
+        state.load_from_config_dir(&dir);
+        {
+            let settings = state.settings.lock().unwrap();
+            assert_eq!(settings.language, "es");
+            assert_eq!(settings.provider_accounts.len(), 1);
+            assert_eq!(settings.provider_accounts[0].provider, "kimi");
+            assert_eq!(
+                settings.provider_accounts[0].label.as_deref(),
+                Some("Personal")
+            );
+        }
+        {
+            let history = state.history.lock().unwrap();
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0].provider, ProviderId::Kimi);
+        }
+        crate::settings::settings_update(
+            &state,
+            crate::settings::SettingsPatch {
+                language: Some("en".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let on_disk = std::fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(!on_disk.contains("local_accounts"));
+        assert!(!on_disk.contains("opencode"));
+        assert!(on_disk.contains("kimi"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
