@@ -89,7 +89,7 @@
 
 - [x] ✅ **Pace/burndown** `[CodexBar]`: ritmo de consumo con signo ("en déficit/en reserva"), "se agota en…" / "dura hasta el reset", modelo de días laborables y objetivo diario para cuotas mensuales (M) — motor puro en core desde el historial propio; panel de pace en el detalle del proveedor
   - Se puede calcular desde **nuestro propio historial** (ya guardamos muestras): no requiere logs locales.
-- [ ] ⚠️ **Stats locales de tokens** `[Kimi]`: hoy/ayer, 7 días, por modelo, tasa de salida 10 min, cache-hit — leyendo `sessions/**/wire.jsonl` y logs de Claude Code/Codex/OpenCode
+- [ ] ⚠️ **Stats locales de tokens** `[Kimi]`: hoy/ayer, 7 días, por modelo, tasa de salida 10 min, cache-hit — leyendo `sessions/**/wire.jsonl` y logs de Claude Code/Codex
 - [ ] ⚠️ **Dashboard Usage & Spend** `[CodexBar]`: rangos 7/30/90d/365d, gasto por modelo/proyecto/sesión, heatmap anual — escanea SQLite WAL de sesiones (25k sesiones / 256 MiB)
   - ⚠️ Ambas chocan con la decisión S3 del proyecto ("sin CLIs instalados, sin escanear logs"): solo entran si esa decisión se revisa explícitamente.
 - [ ] ➕ Heatmap / ledger diario más largo (hoy retenemos 30 días) `[CodexBar]` (M)

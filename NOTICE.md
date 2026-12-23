@@ -9,8 +9,8 @@ respective owners; no endorsement is implied.
 Provider marks are vendored as SVG in `crates/gpui/assets/providers/`,
 normalized to a `24×24` canvas with an 18-unit visible height centered
 at `y=12`. Full-color marks (Claude, Codex, Antigravity) are rendered by
-GPUI via resvg with authored fills preserved; monochrome marks (Kimi's K
-layer + `#1783FF` droplet layer, OpenCode) are rendered via GPUI's
+GPUI via resvg with authored fills preserved; Kimi's monochrome mark
+(`K` layer + `#1783FF` droplet layer) is rendered via GPUI's
 tintable `svg()` alpha mask using the active theme's text token (and
 brand blue for Kimi's droplet). Artwork comes from standard icon libraries:
 
@@ -20,12 +20,10 @@ brand blue for Kimi's droplet). Artwork comes from standard icon libraries:
 | Codex       | Official product glyph via LobeHub Icons (gradient, tile removed)        | `#7A9DFF`   |
 | Kimi        | Official logomark via LobeHub Icons (transparent K + blue droplet)       | `#1783FF`   |
 | Antigravity | Official color app icon via LobeHub Icons (masked Google gradient)       | `#3186FF`   |
-| OpenCode    | Official `Mark` glyph (`packages/ui/src/components/logo.tsx`, MIT)       | `currentColor` |
 
-Simple Icons artwork is CC0-1.0. theSVG collection and OpenCode artwork are
-distributed under MIT by their respective projects; the underlying
-trademarks remain property of Anthropic, OpenAI, Moonshot AI, Google and
-Anomaly Innovations respectively.
+Simple Icons artwork is CC0-1.0. theSVG collection artwork is
+distributed under MIT by its project; the underlying trademarks remain
+property of Anthropic, OpenAI, Moonshot AI and Google respectively.
 
 ## UI icons
 

@@ -1,9 +1,7 @@
 # OmniBar — Agent Guide
 
 Windows tray app (GPUI + Rust, single native binary, no WebView) showing AI
-provider quota/balance for Antigravity, Claude, Codex, Kimi (Remote) and
-OpenCode (Local: pure local Go/Console limits + usage stats on Windows/WSL,
-no keys imported). Read
+provider quota/balance for Antigravity, Claude, Codex and Kimi. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) for ground rules before writing code;
 this file is the map.
 
@@ -37,15 +35,11 @@ gradient for now.
 ## Invariants (do not break)
 
 - **Secrets never leave the service**: no UI surface reads stored
-  credentials back; login/paste flows are write-only for secrets. Local
-  connectors never export or store tool credentials at all: OpenCode reads
-  only local `usage/limits` + `stats`, detects on explicit click, and on
-  background refresh queries only already-running WSL distros. No logging
-  of tokens/responses (see SECURITY.md, AI_POLICY.md).
-- **Alphabetical provider order** (Antigravity, Claude, Codex, Kimi,
-  OpenCode) via `configured_panel_snapshots` in core; only *configured*
-  providers appear in panel/widget/provider rows (`auth_required` is
-  filtered there).
+  credentials back; login/paste flows are write-only for secrets. No
+  logging of tokens/responses (see SECURITY.md, AI_POLICY.md).
+- **Alphabetical provider order** (Antigravity, Claude, Codex, Kimi) via
+  `configured_panel_snapshots` in core; only *configured* providers
+  appear in panel/widget/provider rows (`auth_required` is filtered there).
 - **UI copy only via locale keys** in `crates/gpui/locales/en.json`
   + `es.json`; add to both in the same change or
   `node scripts/check-locales.mjs` fails. No hardcoded strings in views/tray.
@@ -72,8 +66,7 @@ gradient for now.
 - Icons: tray icon `assets/icon.png`; provider marks
   `assets/providers/*.svg` (normalized to `24×24` with an 18-unit visible
   height centered at `y=12`; full-color marks via cached resvg `img()`,
-  monochrome Kimi K/OpenCode via theme-tinted `svg().data()`, sources in
-  NOTICE.md).
+  Kimi via layered theme-tinted `svg().data()`, sources in NOTICE.md).
 - Packaging: `scripts/build-windows.ps1` (portable zip),
   `packaging/omnibar.iss` (Inno Setup installer, per-user).
 - Feature logbook: `odd/tasks/omnibar.md` (specs S#, tasks T#, log L#).
