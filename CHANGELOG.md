@@ -20,6 +20,13 @@ Development history before this changelog existed lives in
   Claude, Codex and Kimi. Existing 1.2.x `settings.json` and `history.jsonl`
   entries for OpenCode are ignored and pruned cleanly on upgrade.
 
+### Fixed
+
+- Start with Windows toggle no longer shows a stale cached state that can
+  disagree with the tray or registry, and enabling/disabling it now also
+  updates Task Manager's StartupApproved entry so Windows actually launches
+  the installed executable at sign-in.
+
 ## [1.1.3] - 2026-12-14
 
 ### Added

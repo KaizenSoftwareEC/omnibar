@@ -82,13 +82,10 @@ impl SettingsView {
                     .child(div().text_sm().child(self.t("settings.autostart")))
                     .child(
                         gpui_component::switch::Switch::new("toggle-autostart")
-                            .checked(self.autostart_on)
+                            .checked(crate::autostart::is_enabled())
                             .on_click(cx.listener(move |this, checked, _w, cx| {
                                 match crate::autostart::set_enabled(*checked) {
-                                    Ok(()) => {
-                                        this.autostart_on = *checked;
-                                        crate::tray::refresh_tray();
-                                    }
+                                    Ok(()) => crate::tray::refresh_tray(),
                                     Err(_) => this.message = Some(this.t("settings.configFailed")),
                                 }
                                 cx.notify()

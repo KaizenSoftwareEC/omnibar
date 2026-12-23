@@ -145,7 +145,9 @@ pub(crate) fn dispatch_tray_action(
         TrayAction::OpenSettings => open_settings_window(cx, shell),
         TrayAction::Refresh => refresh_now(cx, shell),
         TrayAction::ToggleAutostart => {
-            let _ = crate::autostart::set_enabled(!crate::autostart::is_enabled());
+            if let Err(err) = crate::autostart::set_enabled(!crate::autostart::is_enabled()) {
+                tracing::warn!(%err, "failed to toggle start-with-Windows");
+            }
             crate::tray::refresh_tray();
         }
         TrayAction::Quit => cx.quit(),

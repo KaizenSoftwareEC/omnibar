@@ -247,7 +247,6 @@ pub struct SettingsView {
     message: Option<String>,
     login_status: Option<String>,
     kimi_code: Option<String>,
-    autostart_on: bool,
     focus_handle: gpui::FocusHandle,
     capturing_hotkey: Option<HotkeySlot>,
     /// Target account for the open add/login form (None = legacy "default").
@@ -548,7 +547,6 @@ impl SettingsView {
             message: None,
             login_status: None,
             kimi_code: None,
-            autostart_on: crate::autostart::is_enabled(),
             focus_handle: cx.focus_handle(),
             capturing_hotkey: None,
             login_account: None,
@@ -1360,7 +1358,6 @@ impl SettingsView {
         };
         if page == Page::GeneralStartup {
             let _ = crate::autostart::set_enabled(false);
-            self.autostart_on = false;
         }
         self.apply(patch, cx);
         self.sync_control_states(window, cx);
