@@ -141,6 +141,7 @@ pub(super) fn label_for_window_seconds(secs: u64) -> String {
     match secs {
         18000 => "window.5h".into(),
         604800 => "window.7d".into(),
+        2_592_000 => "window.monthly".into(),
         3600 => "window.1h".into(),
         86400 => "window.1d".into(),
         s if s % 86400 == 0 => format!("{} day", s / 86400),

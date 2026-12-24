@@ -156,6 +156,82 @@ fn kimi_usage_with_weekly_reset_is_7d_not_duplicate_5h() {
 }
 
 #[test]
+fn kimi_usages_new_plan_monthly_and_5h_ignores_legacy_fields() {
+    let v = json!({
+        "user": {"membership": {"level": "LEVEL_PLUS"}},
+        "usages": {
+            "limit_5h": {"used_ratio": 0.0032, "reset_time": NOW + 10_800},
+            "limit_month_total": {"used_ratio": 0.0009, "reset_time": NOW + 20 * 86_400},
+            "limit_month_code": {"used_ratio": 0.0008, "reset_time": NOW + 20 * 86_400}
+        },
+        "limits": [
+            {"window": {"duration": 300}, "detail": {"limit": "100", "remaining": "100"}}
+        ],
+        "usage": {"limit": "100", "remaining": "100", "resetTime": NOW + 6 * 86_400},
+        "boosterWallet": {"status": "ACTIVE", "balance": {"amountLeft": "250000000", "unit": "CNY"}}
+    });
+    let snap = parse_kimi_usage(&v, NOW).unwrap();
+    assert_eq!(snap.plan.as_deref(), Some("LEVEL_PLUS"));
+    assert_eq!(snap.windows.len(), 2);
+    assert_eq!(snap.windows[0].id, "monthly");
+    assert_eq!(snap.windows[0].label, "window.monthly");
+    assert_eq!(snap.windows[0].window_seconds, Some(2_592_000));
+    assert!((snap.windows[0].used_percent - 0.09).abs() < 1e-9);
+    assert_eq!(snap.windows[0].resets_at_unix, Some(NOW + 20 * 86_400));
+    assert_eq!(snap.windows[1].id, "5h");
+    assert_eq!(snap.windows[1].label, "window.5h");
+    assert_eq!(snap.windows[1].window_seconds, Some(18_000));
+    assert!((snap.windows[1].used_percent - 0.32).abs() < 1e-9);
+    assert_eq!(snap.windows[1].resets_at_unix, Some(NOW + 10_800));
+    assert!(snap
+        .balances
+        .iter()
+        .any(|b| (b.amount - 2.5).abs() < 1e-9 && b.currency == "CNY"));
+}
+
+#[test]
+fn kimi_usages_legacy_plan_includes_7d_when_present() {
+    let v = json!({
+        "usages": {
+            "limit_5h": {"used_ratio": 0.1, "reset_time": NOW + 3_600},
+            "limit_7d": {"used_ratio": "0.45", "reset_time": NOW + 5 * 86_400},
+            "limit_month_total": {"used_ratio": 0.2, "reset_time": NOW + 25 * 86_400}
+        }
+    });
+    let snap = parse_kimi_usage(&v, NOW).unwrap();
+    assert_eq!(snap.windows.len(), 3);
+    assert_eq!(snap.windows[0].id, "monthly");
+    assert_eq!(snap.windows[0].window_seconds, Some(2_592_000));
+    assert!((snap.windows[0].used_percent - 20.0).abs() < 1e-9);
+    assert_eq!(snap.windows[1].id, "7d");
+    assert_eq!(snap.windows[1].window_seconds, Some(604_800));
+    assert!((snap.windows[1].used_percent - 45.0).abs() < 1e-9);
+    assert_eq!(snap.windows[2].id, "5h");
+    assert_eq!(snap.windows[2].window_seconds, Some(18_000));
+    assert!((snap.windows[2].used_percent - 10.0).abs() < 1e-9);
+}
+
+#[test]
+fn kimi_usages_post_reset_omitted_ratio_and_month_code_fallback() {
+    let v = json!({
+        "usages": {
+            "limit_5h": {"reset_time": NOW + 18_000},
+            "limit_7d": {},
+            "limit_month_code": {"used_ratio": 0.12, "reset_time": NOW + 28 * 86_400}
+        }
+    });
+    let snap = parse_kimi_usage(&v, NOW).unwrap();
+    assert_eq!(snap.windows.len(), 2);
+    assert_eq!(snap.windows[0].id, "monthly");
+    assert_eq!(snap.windows[0].label, "window.monthly");
+    assert_eq!(snap.windows[0].window_seconds, Some(2_592_000));
+    assert!((snap.windows[0].used_percent - 12.0).abs() < 1e-9);
+    assert_eq!(snap.windows[1].id, "5h");
+    assert_eq!(snap.windows[1].used_percent, 0.0);
+    assert_eq!(snap.windows[1].resets_at_unix, Some(NOW + 18_000));
+}
+
+#[test]
 fn antigravity_groups_remaining_fraction() {
     let v = json!({
         "groups": [
