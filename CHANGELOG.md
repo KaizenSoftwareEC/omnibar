@@ -9,6 +9,16 @@ Development history before this changelog existed lives in
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-23
+
+### Fixed
+
+- Kimi quota parser now reads the current `/coding/v1/usages` ratio schema
+  (`limit_5h`, `limit_month_total` / `limit_month_code`, and `limit_7d`
+  only when present on legacy plans) with legacy fields as fallback,
+  fixing the bogus weekly 7d bar and showing the monthly quota on new
+  Kimi plans.
+
 ## [1.3.0] - 2026-12-23
 
 ### Removed
